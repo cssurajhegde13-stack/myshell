@@ -185,6 +185,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
+/// Home and the tools: pages of the open dock, over the same line of buttons.
+pub fn docked(w: &What) -> bool {
+    matches!(w, What::Home | What::Tool(_))
+}
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
     matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
@@ -258,6 +262,21 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_dock_keeps_its_width_from_home_to_every_tool() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let st = State::new(Default::default(), look);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        for h in [600.0, 1080.0] {
+            let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h };
+            let home = size(&st, &sh, ctx, &What::Home);
+            for t in smooth_core::config::Tool::ALL {
+                let w = What::Tool(*t);
+                let s = size(&st, &sh, ctx, &w);
+                assert!(docked(&w) && s.0 == home.0 && s.1 <= h - 24.0, "{t:?} {s:?}");
+            }
+        }
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

@@ -189,31 +189,37 @@ pub fn alarms(ui: &mut Ui) {
 
 // The calendar.
 
-const DAY: f32 = 42.0;
+const DAY: f32 = 36.0;
 
+fn costs(st: &State) -> String {
+    month_cost(&st.own, st.day).iter().map(|(s, v)| money(s, *v)).collect::<Vec<_>>().join(" + ")
+}
+pub fn calendar_height(st: &State) -> f32 {
+    let bills = if costs(st).is_empty() { 0.0 } else { 42.0 };
+    let list = st.agenda(st.day).len().clamp(1, 3) as f32 * ENTRY;
+    22.0 + 6.0 * DAY + 10.0 + bills + 24.0 + 20.0 + 8.0 + list + 10.0 + 38.0 + 20.0
+}
 pub fn calendar(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
-    super::tools::head(ui, a, Tool::Calendar);
-    let mut left = a.cut_left(7.0 * DAY);
-    a.cut_left(20.0);
-    ui.p.fill(rect(a.x - 10.0, a.y, 1.0, a.h), 0.0, c.track);
     let today = st.today();
-    let mut h = left.cut_top(34.0);
+    // The month is the title: that it is a calendar can be seen.
+    let mut h = a.cut_top(30.0);
+    a.cut_top(14.0);
     ui.icon_button(h.cut_right(30.0), g::RIGHT, tr("Later"), Act::Day(st.day.add_months(1)));
     ui.icon_button(h.cut_right(30.0), g::LEFT, tr("Earlier"), Act::Day(st.day.add_months(-1)));
     if st.day != today {
-        ui.button(h.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
+        ui.button(h.cut_right(68.0).inset(2.0, 1.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    ui.text(&month_year(st.day), h.inset(6.0, 0.0), 15.0, 600, c.text);
+    ui.text(&month_year(st.day), h, 15.0, 600, c.text);
     let first = Date::new(st.day.y, st.day.m, 1).week_start(st.cfg.general.week_starts_monday);
-    for (i, r) in left.cut_top(26.0).columns(7, 0.0).into_iter().enumerate() {
+    for (i, r) in a.cut_top(22.0).columns(7, 0.0).into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
     for week in 0..6 {
-        for (i, r) in left.cut_top(DAY).columns(7, 0.0).into_iter().enumerate() {
+        for (i, r) in a.cut_top(DAY).columns(7, 0.0).into_iter().enumerate() {
             let d = first.add(week * 7 + i as i64);
             let on = d == st.day;
-            let q = r.center(37.0, 37.0);
+            let q = r.center(40.0, DAY - 2.0);
             if on {
                 ui.p.fill(q, 12.0, c.accent);
             } else if d == today {
@@ -234,14 +240,14 @@ pub fn calendar(ui: &mut Ui, a: &mut Rect) {
             ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
     }
-    // What the month costs.
-    let costs = month_cost(&st.own, st.day);
+    a.cut_top(10.0);
+    let costs = costs(st);
     if !costs.is_empty() {
-        let all: Vec<String> = costs.iter().map(|(s, v)| money(s, *v)).collect();
-        let r = left.cut_bottom(34.0);
+        let r = a.cut_top(34.0);
+        a.cut_top(8.0);
         ui.card(r);
         ui.text("Bills this month", r.inset(12.0, 0.0), 12.5, 400, c.dim);
-        ui.right(&all.join(" + "), r.inset(12.0, 0.0), 13.0, 600, c.text);
+        ui.right(&costs, r.inset(12.0, 0.0), 13.0, 600, c.text);
     }
     // The day.
     ui.text(&smooth_core::i18n::capital(&long_date(st.day)), a.cut_top(24.0), 15.0, 600, c.text);

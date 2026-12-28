@@ -545,7 +545,9 @@ impl App {
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
         } else if playing && self.panel() == Some(&What::Tool(Tool::Music)) {
             self.after(Tick::Second, self.music_step());
-        } else if home && playing || self.st.desk.watch.since.is_some() && self.panel() == Some(&What::Tool(Tool::Clock)) {
+        } else if self.st.desk.watch.since.is_some() {
+            self.after(Tick::Second, 1002 - self.st.desk.watch.time().subsec_millis() as u64);
+        } else if home && playing {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -1705,6 +1707,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
+            What::Quick(Quick::Call) => Island::Pill,
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
@@ -1727,6 +1730,10 @@ impl App {
             }
         }
         let fresh = self.panel() != Some(&what);
+        // From one tool to the next the dock stays open, so nothing is closed that would do this.
+        if fresh && self.panel() == Some(&What::Tool(Tool::Notes)) {
+            self.note_leave();
+        }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;

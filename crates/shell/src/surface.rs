@@ -822,6 +822,8 @@ impl Surface {
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
             change = views::Change::Page;
         }
+        // The line with the tools stands still while the page over it changes.
+        let still = views::docked(&self.what) && views::docked(what);
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         if change == views::Change::Content {
@@ -848,7 +850,10 @@ impl Surface {
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
-                    fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
+                    fade(v, Some(0.0), 1.0, into, if still { Duration::ZERO } else { out.mul_f32(0.5) })?;
+                    if still {
+                        continue;
+                    }
                     // It opens up together with the glass.
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
                     zoom(v, Some(0.95), 1.0, into * 3)?;

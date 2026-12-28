@@ -232,6 +232,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Quick(Quick::Call)
             }
         }
+        "pill-watch" => {
+            (st.code, st.timer) = (None, None);
+            st.desk.watch.since = Some(std::time::Instant::now());
+            What::Island(Island::Pill)
+        }
         "pill-download" => {
             (st.code, st.timer, st.track) = (None, None, None);
             st.own.clear();

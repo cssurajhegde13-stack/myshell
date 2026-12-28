@@ -3,12 +3,13 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::config::Tool;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
-const W: f32 = 456.0;
+pub const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 
@@ -39,14 +40,14 @@ fn agenda_height(st: &State) -> f32 {
 }
 
 fn tool_row(st: &State) -> bool {
-    st.cfg.home.tools && smooth_core::config::Tool::ALL.iter().any(|t| st.cfg.tools.on(*t))
+    st.cfg.home.tools && Tool::ALL.iter().any(|t| st.cfg.tools.on(*t))
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if tool_row(st) {
-        y += 36.0 + 10.0;
+        y += super::tools::DOCK;
     }
     if h.media && st.track.is_some() {
         y += 116.0 + 10.0;
@@ -66,7 +67,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut a = if tool_row(st) { super::tools::dock(ui, None) } else { ui.p.area().inset(PAD, PAD) };
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
@@ -80,17 +81,17 @@ pub fn draw(ui: &mut Ui) {
     }
     let time = st.clock(minutes(st.now));
     let w = ui.p.measure(&time, 30.0, 600) + 6.0;
-    ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
+    let r = head.cut_right(w);
+    ui.right(&time, r, 30.0, 600, c.text);
+    if st.cfg.tools.on(Tool::Clock) {
+        ui.spot(r.inset(-4.0, 5.0), super::tools::name(Tool::Clock), 11.0, Act::Open(What::Tool(Tool::Clock)));
+    }
     head.cut_right(10.0);
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if tool_row(st) {
-        super::tools::row(ui, a.cut_top(36.0));
-        a.cut_top(10.0);
-    }
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(116.0), true);
         a.cut_top(10.0);
     }
     if h.timer {
@@ -152,7 +153,8 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
-pub(super) fn media(ui: &mut Ui, r: Rect) {
+/// `more`: with the way to the volume of the app and the lyrics.
+pub(super) fn media(ui: &mut Ui, r: Rect, more: bool) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
@@ -173,6 +175,10 @@ pub(super) fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    if more && st.cfg.tools.on(Tool::Music) {
+        let b = top.cut_right(30.0);
+        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::NOTE, "Volume and lyrics", Act::Open(What::Tool(Tool::Music)));
+    }
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));

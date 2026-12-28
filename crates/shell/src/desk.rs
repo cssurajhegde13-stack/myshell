@@ -616,7 +616,8 @@ impl App {
             }
             _ => {}
         }
-        self.dirty |= topic::TOOLS;
+        // The pill shows the stopwatch.
+        self.dirty |= topic::TOOLS | topic::TIMER;
     }
     /// The keys of the panels behind Win+Alt. True if it was one.
     pub fn desk_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {

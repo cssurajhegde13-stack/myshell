@@ -74,6 +74,8 @@ pub mod g {
     pub const HOME: char = '\u{E80F}';
     pub const HIDE: char = '\u{ED1A}';
     pub const WINDOW: char = '\u{E8A7}';
+    pub const SPACES: char = '\u{E7C4}';
+    pub const PAD: char = '\u{E70B}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
     pub const STASH: char = '\u{F0E3}';

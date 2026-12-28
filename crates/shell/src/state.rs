@@ -435,6 +435,8 @@ pub enum Pill {
     Shot,
     Code,
     Timer,
+    /// The stopwatch runs.
+    Watch,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
@@ -745,6 +747,8 @@ impl State {
             Pill::Call
         } else if self.timer.is_some() {
             Pill::Timer
+        } else if self.desk.watch.since.is_some() {
+            Pill::Watch
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {

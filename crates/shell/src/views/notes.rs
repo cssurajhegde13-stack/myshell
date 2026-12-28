@@ -65,11 +65,6 @@ pub fn beside(sh: &Shared, text: &str, w: f32, at: usize, by: i32) -> usize {
     near(sh, &c, r, x)
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let _ = st;
-    (500.0, (ctx.h - 90.0).min(600.0))
-}
-
 pub fn draw(ui: &mut Ui, a: &mut Rect) {
     if ui.st.desk.open.is_some() {
         editor(ui, a)
@@ -127,7 +122,6 @@ fn editor(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut h = a.cut_top(32.0);
     a.cut_top(10.0);
-    ui.icon_button(h.cut_right(32.0), g::CLOSE, tr("Close"), Act::Close);
     ui.icon_button(h.cut_right(32.0), g::DELETE, tr("Delete"), Act::Do(Do::NoteDelete));
     ui.icon_button(h.cut_right(32.0), g::TODO, "Box to tick off", Act::Do(Do::NoteBox));
     ui.icon_button(h.cut_left(32.0), g::BACK, "All notes", Act::Do(Do::NoteList));

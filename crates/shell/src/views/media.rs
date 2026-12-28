@@ -34,7 +34,7 @@ pub fn music(ui: &mut Ui, a: &mut Rect) {
     if st.track.is_none() {
         return ui.empty(*a, g::NOTE, "Nothing is playing", "Start a song or a video in any app");
     }
-    super::home::media(ui, a.cut_top(116.0));
+    super::home::media(ui, a.cut_top(116.0), false);
     a.cut_top(10.0);
     let mut r = a.cut_top(44.0);
     a.cut_top(10.0);

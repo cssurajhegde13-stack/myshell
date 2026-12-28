@@ -24,7 +24,6 @@ pub fn draw(ui: &mut Ui) {
     let Some(k) = &st.call else { return ui.empty(a, g::MIC, "No call", "It shows up here while one goes on") };
     let mut h = a.cut_top(36.0);
     a.cut_top(12.0);
-    ui.icon_button(h.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
     ui.picture(&IconRef::App(k.exe.clone()), h.cut_left(34.0).center(30.0, 30.0));
     h.cut_left(10.0);
     ui.text(k.name, rect(h.x, h.y, h.w, 19.0), 14.5, 600, c.text);

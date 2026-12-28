@@ -132,6 +132,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Call => (format!("{}: on a call", st.call.as_ref()?.name), Act::Toggle(What::Quick(Quick::Call))),
             Pill::Download => (format!("Download: {}", st.downloads.first()?.name), Act::Toggle(What::Tool(smooth_core::config::Tool::Downloads))),
+            Pill::Watch => ("Stopwatch".into(), Act::Toggle(What::Tool(smooth_core::config::Tool::Clock))),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -693,6 +694,20 @@ fn pill(f: &mut Flow, st: &State) {
                 let r = r.center(30.0, 30.0);
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
+            });
+            f.gap(8.0);
+        }
+        Pill::Watch => {
+            let t = st.desk.watch.time().as_secs() as i64;
+            f.gap(14.0);
+            f.add(18.0, |ui, r| ui.p.icon(g::CLOCK, r, 15.0, c.accent));
+            f.gap(10.0);
+            f.sized(&countdown(t), if t < 3600 { "00:00" } else { "0:00:00" }, 15.0, 600, c.text);
+            f.gap(8.0);
+            f.text("Stopwatch", 12.5, 400, c.dim);
+            f.gap(10.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(30.0, 30.0), g::PAUSE, tr("Pause"), Act::Do(Do::Watch));
             });
             f.gap(8.0);
         }

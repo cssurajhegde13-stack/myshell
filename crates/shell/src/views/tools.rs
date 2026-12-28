@@ -2,7 +2,7 @@
 use crate::state::*;
 use crate::tools::{apps_of, layout_name};
 use crate::ui::*;
-use smooth_core::config::{Layout, Tool};
+use smooth_core::config::{Edge, Layout, Tool};
 use smooth_core::i18n::tr;
 use smooth_core::sets;
 use smooth_core::{rect, Rect};
@@ -24,8 +24,8 @@ pub fn name(t: Tool) -> &'static str {
 }
 pub fn glyph(t: Tool) -> char {
     match t {
-        Tool::Workspaces => g::WINDOW,
-        Tool::Notes => g::EDIT,
+        Tool::Workspaces => g::SPACES,
+        Tool::Notes => g::PAD,
         Tool::Calculator => g::CALC,
         Tool::Clock => g::CLOCK,
         Tool::Calendar => g::CALENDAR,
@@ -34,12 +34,42 @@ pub fn glyph(t: Tool) -> char {
         Tool::Mail => g::MAIL,
     }
 }
-/// The panels that are switched on, as a row of buttons.
-pub fn row(ui: &mut Ui, r: Rect) {
-    let on: Vec<Tool> = Tool::ALL.iter().copied().filter(|t| ui.st.cfg.tools.on(*t)).collect();
-    for (t, r) in on.iter().zip(r.columns(on.len().max(1), 6.0)) {
-        ui.button(r, Some(glyph(*t)), "", Kind::Normal, Act::Open(What::Tool(*t))).label = name(*t).into();
+/// As wide as Home, so that the dock keeps its size from one to the next.
+const W: f32 = super::home::W;
+/// The line of the open dock where the pill was: Home and the tools. It stays put while the rest changes.
+pub const DOCK: f32 = super::bar::PILL_H + 2.0;
+/// Between the content and that line.
+pub const FOOT: f32 = 12.0;
+const AROUND: f32 = PAD + HEAD + FOOT + DOCK;
+
+/// Cuts the line off and draws it. Gives back the place for the content.
+pub fn dock(ui: &mut Ui, now: Option<Tool>) -> Rect {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let r = if bottom { a.cut_bottom(DOCK) } else { a.cut_top(DOCK) };
+    ui.p.fill(rect(r.x + PAD, if bottom { r.y } else { r.bottom() - 1.0 }, r.w - 2.0 * PAD, 1.0), 0.0, c.line);
+    let tools = Tool::ALL.iter().copied().filter(|t| st.cfg.tools.on(*t) || now == Some(*t)).map(Some);
+    let all: Vec<Option<Tool>> = std::iter::once(None).chain(tools).collect();
+    for (t, r) in all.iter().zip(r.inset(PAD - 6.0, 7.0).columns(all.len(), 4.0)) {
+        let on = *t == now;
+        let (icon, label, to) = match t {
+            Some(t) => (glyph(*t), name(*t), What::Tool(*t)),
+            None => (g::HOME, tr("Home"), What::Home),
+        };
+        if on {
+            ui.p.fill(r, 13.0, c.accent.alpha(0.2));
+        }
+        ui.p.icon(icon, r, 16.0, if on { c.accent } else { c.text });
+        let key = t.and_then(|t| st.cfg.tools.letter(t));
+        let s = ui.spot(r, label, 13.0, Act::Open(to));
+        s.role = Role::Radio(on);
+        s.tip = Some(key.map_or(label.to_string(), |k| format!("{label} · Win + Alt + {k}")));
     }
+    let mut a = a.inset(PAD, 0.0);
+    a.cut_top(if bottom { PAD } else { FOOT });
+    a.cut_bottom(if bottom { FOOT } else { PAD });
+    a
 }
 pub fn about(t: Tool) -> &'static str {
     match t {
@@ -55,20 +85,22 @@ pub fn about(t: Tool) -> &'static str {
 }
 
 pub fn size(st: &State, ctx: Ctx, t: Tool) -> (f32, f32) {
-    let max = ctx.h - 90.0;
-    match t {
-        Tool::Workspaces => (430.0, (2.0 * PAD + HEAD + 48.0 + sets_height(st) + 8.0 + 88.0).min(max).min(680.0)),
-        Tool::Notes => super::notes::size(st, ctx),
-        Tool::Calculator => (330.0, max.min(600.0)),
-        Tool::Clock => (410.0, (2.0 * PAD + HEAD + super::times::clock_height(st)).min(max).min(660.0)),
-        Tool::Music => (430.0, (2.0 * PAD + HEAD + super::media::music_height(st)).min(max)),
-        Tool::Downloads => (420.0, (2.0 * PAD + HEAD + super::media::downloads_height(st)).min(max).min(600.0)),
-        Tool::Mail => (470.0, (2.0 * PAD + HEAD + super::mail::height(st)).min(max)),
-        Tool::Calendar => (700.0, max.min(2.0 * PAD + HEAD + 34.0 + 26.0 + 6.0 * 42.0 + 44.0)),
-    }
+    let max = ctx.h - 24.0;
+    let high = |h: f32| (AROUND + h).min(max);
+    let h = match t {
+        Tool::Workspaces => high((144.0 + sets_height(st)).min(600.0)),
+        Tool::Notes => high(500.0),
+        Tool::Calculator => high(442.0),
+        Tool::Clock => high(super::times::clock_height(st).min(580.0)),
+        Tool::Music => high(super::media::music_height(st)),
+        Tool::Downloads => high(super::media::downloads_height(st).min(520.0)),
+        Tool::Mail => high(super::mail::height(st)),
+        Tool::Calendar => high(super::times::calendar_height(st)),
+    };
+    (W, h)
 }
 pub fn draw(ui: &mut Ui, t: Tool) {
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut a = dock(ui, Some(t));
     match t {
         Tool::Workspaces => workspaces(ui, &mut a),
         Tool::Notes => super::notes::draw(ui, &mut a),
@@ -93,12 +125,11 @@ pub fn body(ui: &mut Ui, t: Tool) {
     }
 }
 
-/// The name of the panel. What is left of the line, for buttons at its end.
+/// What is on show. What is left of the line, for buttons at its end.
 pub fn head(ui: &mut Ui, a: &mut Rect, t: Tool) -> Rect {
-    let mut h = a.cut_top(30.0);
+    let h = a.cut_top(30.0);
     a.cut_top(HEAD - 30.0);
-    ui.icon_button(h.cut_right(30.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(name(t), h, 16.0, 600, ui.c.text);
+    ui.text(name(t), h, 15.0, 600, ui.c.text);
     h
 }
 // Workspaces.

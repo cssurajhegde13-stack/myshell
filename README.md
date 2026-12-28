@@ -39,7 +39,7 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ### Added in MyShell
 
-- Panels for workspaces, notes, a calculator, alarms and a stopwatch, a calendar with bills, music with lyrics (lrclib.net, off by default), downloads (browsers and Steam), and mail (Gmail, iCloud and other IMAP mailboxes; the password is in the Windows vault)
+- Tools inside the dock: the pill opens into them, and a line of buttons goes from Home to workspaces, notes, a calculator, alarms and a stopwatch, a calendar with bills, music with lyrics (lrclib.net, off by default), downloads (browsers and Steam), and mail (Gmail, iCloud and other IMAP mailboxes; the password is in the Windows vault)
 - Windows that share the screen, six styles of Alt+Tab, the mouse wheel over an app for its own volume
 - Calls in the pill: microphone, sound, devices, hang up
 - Ready-made looks and a picture behind the panels
