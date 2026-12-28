@@ -308,7 +308,11 @@ pub enum Act {
     /// Bring back the apps that were open last time.
     Reopen,
     Do(Do),
+    /// Dolby Atmos on or off.
+    Atmos(bool),
     Quit,
+    /// Close this shell and start the other one, by the script next to the program.
+    Switch,
     RestartExplorer,
 }
 
@@ -537,6 +541,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The script that goes to the other shell, if there is one.
+    pub other_shell: Option<std::path::PathBuf>,
     /// Apps that were open before the last sign-in and are not now.
     pub away: Vec<String>,
 
@@ -640,6 +646,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            other_shell: None,
             away: vec![],
             sets: vec![],
             set_open: None,

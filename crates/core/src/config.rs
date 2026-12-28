@@ -119,6 +119,8 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    /// Dolby Atmos, on or off.
+    Atmos,
     Tray,
     ShowDesktop,
 }
@@ -136,6 +138,7 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Atmos,
         Island::Tray,
         Island::ShowDesktop,
     ];

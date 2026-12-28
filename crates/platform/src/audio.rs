@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
+use windows::Foundation::TypedEventHandler;
+use windows::Media::Audio::{SpatialAudioDeviceConfiguration, SpatialAudioFormatSubtype};
+use windows::Media::Devices::{AudioDeviceRole, MediaDevice};
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::*;
@@ -38,6 +41,15 @@ pub struct Session {
     pub muted: bool,
     pub playing: bool,
 }
+/// Dolby Atmos on the output in use, which Windows calls spatial sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Atmos {
+    /// The output cannot do it, or Dolby Access is missing.
+    #[default]
+    No,
+    Off,
+    On,
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sound {
     pub volume: f32,
@@ -52,6 +64,7 @@ pub struct Sound {
     pub mic_muted: Option<bool>,
     /// The app whose volume was last changed with `AppStep`, and what it is now.
     pub app: Option<(String, f32)>,
+    pub atmos: Atmos,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -61,6 +74,7 @@ pub enum Cmd {
     Step(i32),
     ToggleMute,
     MicMute(bool),
+    Atmos(bool),
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
@@ -143,6 +157,46 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
     }
     fn OnGroupingParamChanged(&self, _: *const GUID, _: *const GUID) -> Result<()> {
         Ok(())
+    }
+}
+
+/// How Windows writes that no spatial sound is wanted. It refuses an empty text.
+const FLAT: &str = "{00000000-0000-0000-0000-000000000000}";
+
+/// The spatial sound of the output in use, and word when it changes.
+struct Space(SpatialAudioDeviceConfiguration, i64);
+impl Space {
+    fn new(changed: impl Fn() + Send + 'static) -> Result<Space> {
+        let c = SpatialAudioDeviceConfiguration::GetForDeviceId(&MediaDevice::GetDefaultAudioRenderId(AudioDeviceRole::Default)?)?;
+        let t = c.ConfigurationChanged(&TypedEventHandler::new(move |_, _| {
+            changed();
+            Ok(())
+        }))?;
+        Ok(Space(c, t))
+    }
+    fn kinds() -> impl Iterator<Item = HSTRING> {
+        [SpatialAudioFormatSubtype::DolbyAtmosForHeadphones(), SpatialAudioFormatSubtype::DolbyAtmosForHomeTheater(), SpatialAudioFormatSubtype::DolbyAtmosForSpeakers()].into_iter().flatten()
+    }
+    fn kind(&self) -> Option<HSTRING> {
+        self.0.IsSpatialAudioSupported().ok().filter(|s| *s)?;
+        Space::kinds().find(|k| self.0.IsSpatialAudioFormatSupported(k).unwrap_or(false))
+    }
+    fn now(&self) -> Atmos {
+        let now = self.0.DefaultSpatialAudioFormat().unwrap_or_default().to_string();
+        match self.kind() {
+            _ if Space::kinds().any(|k| k.to_string().eq_ignore_ascii_case(&now)) => Atmos::On,
+            Some(_) => Atmos::Off,
+            None => Atmos::No,
+        }
+    }
+    fn set(&self, on: bool) -> Result<()> {
+        let to = if on { self.kind().ok_or(Error::empty())? } else { HSTRING::from(FLAT) };
+        self.0.SetDefaultSpatialAudioFormatAsync(&to)?.join().map(|_| ())
+    }
+}
+impl Drop for Space {
+    fn drop(&mut self) {
+        let _ = self.0.RemoveConfigurationChanged(self.1);
     }
 }
 
@@ -257,6 +311,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut ear: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
+        let mut space: Option<(String, Space)> = None;
         let mut watch = false;
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
@@ -334,10 +389,22 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMute(*m, std::ptr::null());
                     }
                 }
+                Cmd::Atmos(on) => {
+                    if let Some((_, s)) = &space {
+                        let _ = s.set(*on);
+                    }
+                    // Whatever came of it is news: the button has already moved.
+                    last = Sound::default();
+                }
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }
-            let mut now = Sound { device: id, devices: devices(&e, eRender).unwrap_or_default(), mics: devices(&e, eCapture).unwrap_or_default(), app, ..Default::default() };
+            if space.as_ref().map_or("", |s| s.0.as_str()) != id {
+                let own = own.clone();
+                space = Space::new(move || drop(own.send(Cmd::Refresh))).ok().map(|s| (id.clone(), s));
+            }
+            let atmos = space.as_ref().map_or(Atmos::No, |s| s.1.now());
+            let mut now = Sound { atmos, device: id, devices: devices(&e, eRender).unwrap_or_default(), mics: devices(&e, eCapture).unwrap_or_default(), app, ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());

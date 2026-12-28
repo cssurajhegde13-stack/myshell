@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::audio::Atmos;
 use smooth_platform::power::Mode;
 use std::rc::Rc;
 
@@ -60,7 +61,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + atmos_height(st) + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
@@ -87,7 +88,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             let mut a = a;
             head(ui, &mut a, tr("Sound"), None);
             let st = ui.st;
-            ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
+            ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + atmos_height(st) + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
     }
@@ -429,6 +430,15 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let r = a.cut_top(44.0).inset(0.0, 2.0);
                 choice(ui, r, &d.name, d.id == st.sound.device, Act::Output(d.id.clone()));
             }
+            if atmos_height(st) > 0.0 {
+                a.cut_top(8.0);
+                let mut r = a.cut_top(44.0);
+                ui.card(r);
+                r = r.inset(14.0, 0.0);
+                let on = st.sound.atmos == Atmos::On;
+                ui.toggle(r.cut_right(46.0), 0.0, 12.0, on, "Dolby Atmos", Act::Atmos(!on));
+                ui.text("Dolby Atmos", r, 13.0, 600, c.text);
+            }
             a.cut_top(12.0);
             ui.text(tr("Apps"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
             a.cut_top(4.0);
@@ -439,6 +449,14 @@ pub fn body(ui: &mut Ui, q: Quick) {
     }
 }
 
+/// The switch for Dolby Atmos, on an output that can do it.
+fn atmos_height(st: &State) -> f32 {
+    if st.sound.atmos == Atmos::No {
+        0.0
+    } else {
+        52.0
+    }
+}
 fn session_height(st: &State) -> f32 {
     st.sound.sessions.len().max(1) as f32 * 56.0
 }

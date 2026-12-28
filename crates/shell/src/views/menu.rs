@@ -103,6 +103,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            if st.other_shell.is_some() {
+                v.insert(v.len() - 1, i(g::SWAP, crate::views::home::SWITCH, Act::Switch));
+            }
             v
         }
         Menu::Language => {

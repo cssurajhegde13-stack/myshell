@@ -10,6 +10,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
 pub const W: f32 = 456.0;
+pub const SWITCH: &str = "Switch to Refract";
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
 
@@ -72,6 +73,9 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    if st.other_shell.is_some() {
+        ui.icon_button(head.cut_right(36.0).center(34.0, 34.0), g::SWAP, SWITCH, Act::Switch);
+    }
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.p.fill(b, 15.0, c.accent.alpha(0.18));

@@ -119,7 +119,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 14] = [
+    let commands: [(&'static str, char, Act); 15] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -134,9 +134,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Weather", g::SUN, Act::Open(What::Weather)),
         ("Bring back last apps", g::WINDOW, Act::Reopen),
+        (crate::views::home::SWITCH, g::SWAP, Act::Switch),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() || matches!(act, Act::Reopen) && st.away.is_empty() {
+        if name == "Weather" && st.weather.is_none() || matches!(act, Act::Reopen) && st.away.is_empty() || matches!(act, Act::Switch) && st.other_shell.is_none() {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {

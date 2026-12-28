@@ -10,6 +10,7 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
+use smooth_platform::audio::Atmos;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -75,10 +76,14 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
+        if i == Island::Atmos && st.sound.atmos != Atmos::No {
+            s.role = Role::Toggle(st.sound.atmos == Atmos::On);
+        }
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Atmos if st.sound.atmos == Atmos::No => Some("This output cannot play Dolby Atmos. Click for its settings".into()),
             _ => None,
         };
     }
@@ -102,6 +107,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Atmos => atmos(st).1.into(),
         _ => String::new(),
     }
 }
@@ -146,6 +152,13 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Atmos => Some((
+            "Dolby Atmos".into(),
+            match st.sound.atmos {
+                Atmos::No => Act::Url("ms-settings:sound-defaultoutputproperties".into()),
+                a => Act::Atmos(a == Atmos::Off),
+            },
+        )),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -204,6 +217,15 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 }
 pub fn speed(v: f64) -> String {
     format!("{}{}", bytes(v as u64), tr("/s"))
+}
+
+/// What the island says about Dolby Atmos, and what someone who listens hears.
+fn atmos(st: &State) -> (&'static str, &'static str) {
+    match st.sound.atmos {
+        Atmos::On => ("Atmos on", "On"),
+        Atmos::Off => ("Atmos off", "Off"),
+        Atmos::No => ("No Atmos", "Not available"),
+    }
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -475,6 +497,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+        }
+        Island::Atmos => {
+            let on = st.sound.atmos == Atmos::On;
+            let col = if on { c.accent } else { c.dim };
+            f.gap(12.0);
+            // Sound all around.
+            f.add(20.0, |ui, r| {
+                ui.p.circle(r.cx(), r.cy(), 2.4, col);
+                ui.p.ring(r.cx(), r.cy(), 5.6, 1.5, 1.0, col, c.track);
+                ui.p.ring(r.cx(), r.cy(), 9.2, 1.5, 1.0, col.alpha(if on { 0.7 } else { 0.5 }), c.track);
+            });
+            f.gap(8.0);
+            f.sized(atmos(st).0, "Atmos off", 13.0, 600, if on { c.text } else { c.dim });
+            f.gap(13.0);
         }
         Island::Wallpaper => {
             f.x = 5.0;

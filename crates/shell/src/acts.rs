@@ -316,6 +316,11 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.dirty |= topic::SOUND;
             }
+            Act::Atmos(on) => {
+                self.st.sound.atmos = if on { audio::Atmos::On } else { audio::Atmos::Off };
+                let _ = self.to.audio.send(audio::Cmd::Atmos(on));
+                self.dirty |= topic::SOUND;
+            }
             Act::MuteApp(exe, on) => {
                 for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
                     s.muted = on;
@@ -416,6 +421,12 @@ impl App {
             Act::Reopen => self.spaces_reopen(),
             Act::Do(d) => self.do_it(d),
             Act::Quit => self.quit(),
+            Act::Switch => {
+                if let Some(p) = &self.st.other_shell {
+                    util::run("wscript.exe", &format!("\"{}\"", p.display()), false);
+                    self.close(false);
+                }
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();
