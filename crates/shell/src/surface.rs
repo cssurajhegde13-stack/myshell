@@ -40,6 +40,8 @@ fn strip(i: i32, total: f32, k: f32) -> (f32, f32) {
 fn tile(k: f32) -> f32 {
     (TILE * k).round() / k
 }
+/// How far the glow around text on clear glass reaches.
+const HALO: f32 = 5.0;
 /// How much an icon grows right under the pointer.
 const GROWTH: f32 = 1.4;
 
@@ -123,6 +125,7 @@ impl Body {
                     *out = ui.out;
                 })
             })?;
+            l.halo(cx.st.pal.halo, HALO * k)?;
             if fresh {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
@@ -320,6 +323,7 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
+        self.chrome.halo(cx.st.pal.halo, HALO * k)?;
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
@@ -743,7 +747,11 @@ impl Page {
 
     /// Bring what is selected in the scrolled part into view.
     pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
-        match self.body.as_mut().and_then(|b| Some((b.out.ring?.0, b))) {
+        if let Some((r, b)) = self.body.as_mut().and_then(|b| Some((b.out.centre?, b))) {
+            let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+            return b.go(cx, w, r.cy() - b.area.h * 0.42, spring);
+        }
+        match self.body.as_mut().and_then(|b| Some((b.out.ring.map(|r| r.0).or(b.out.caret)?, b))) {
             Some((r, b)) => b.show(cx, w, r),
             None => Ok(()),
         }

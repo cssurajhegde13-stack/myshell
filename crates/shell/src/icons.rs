@@ -12,6 +12,9 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// The one behind the panels.
+pub const BACK: &str = "back:";
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {
@@ -19,6 +22,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix(BIG) {
         return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
+    }
+    if let Some(p) = key.strip_prefix(BACK) {
+        return image::load(p, 1400).ok();
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();

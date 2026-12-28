@@ -4,7 +4,7 @@ use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
-use smooth_platform::{apps, taskbar, util};
+use smooth_platform::{apps, pane, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -76,6 +76,10 @@ pub fn install() -> Done {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
+        // The part for File Explorer. Everything else works without it.
+        if let Some(f) = pane::file() {
+            std::fs::copy(f, to.with_file_name(pane::FILE)).map_err(wrong)?;
+        }
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
@@ -133,6 +137,8 @@ pub fn uninstall() -> Done {
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
     crate::update::clean_beside(&to);
+    let _ = std::fs::remove_file(to.with_file_name(pane::FILE));
+    pane::clean(&util::data_dir(), None);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("MYSHELL_HOME").is_none() && util::data_dir().exists();

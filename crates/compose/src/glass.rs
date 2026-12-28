@@ -34,6 +34,8 @@ pub enum Backdrop {
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
+    /// Nothing at all: what is behind the window is seen as it is, and only the edge bends the light.
+    Clear,
     Solid,
 }
 
@@ -48,7 +50,7 @@ impl GlassStyle {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
+        let px = shadow_pixels(n, reach, corner, strength, matches!(backdrop, Backdrop::Clear));
         let layer = gfx.layer()?;
         layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
         layer.stretch()?;
@@ -59,7 +61,8 @@ impl GlassStyle {
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+/// `hollow`: none of it under the glass, where it would be seen.
+fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32, hollow: bool) -> Vec<u8> {
     let half = n as f32 / 2.0;
     let edge = half - reach;
     let mut out = Vec::with_capacity((n * n * 4) as usize);
@@ -71,7 +74,8 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
             // A wide soft fall-off plus a tight contact shadow.
             let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
             let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
-            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
+            let seen = if hollow { (d + 0.5).clamp(0.0, 1.0) * 0.6 } else { 1.0 };
+            let a = ((soft + tight) * strength * seen).clamp(0.0, 1.0);
             out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
         }
     }
@@ -106,6 +110,8 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// The thick edge of clear glass.
+    edge: RefCell<Vec<Visual>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -181,6 +187,7 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            edge: RefCell::new(vec![]),
         })
     }
 
@@ -217,10 +224,13 @@ impl Glass {
                 }
             }
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Clear => self.backdrop.SetBrush(None)?,
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
+        let clear = matches!(s.backdrop, Backdrop::Clear);
+        self.edge(clear.then_some(s.shadow_reach / 34.0), p)?;
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live);
+            let live = clear || matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
@@ -256,8 +266,95 @@ impl Glass {
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        let drop = if clear { 0.0 } else { (r * 0.18).round() };
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {drop}, 0)")))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// Clear glass is seen by its edge: there the light of what is behind runs together, and catches the lamp above.
+    fn edge(&self, scale: Option<f32>, p: &Palette) -> Result<()> {
+        let c = &self.gfx.compositor;
+        let kids = self.backdrop.Parent()?.Children()?;
+        for v in self.edge.take() {
+            kids.Remove(&v)?;
+        }
+        let Some(k) = scale else { return Ok(()) };
+        let round = h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))");
+        let line = |at: Option<&HSTRING>, width: f32, brush: &CompositionBrush| -> Result<CompositionSpriteShape> {
+            let geo = c.CreateRoundedRectangleGeometry()?;
+            if let Some(at) = at {
+                geo.StartAnimation(h!("Offset"), &self.expr(at)?)?;
+            }
+            geo.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+            geo.StartAnimation(h!("CornerRadius"), &self.expr(round)?)?;
+            let l = c.CreateSpriteShapeWithGeometry(&geo)?;
+            l.SetStrokeThickness(width)?;
+            l.SetStrokeBrush(brush)?;
+            Ok(l)
+        };
+        // Lines of many widths on top of each other make a band that fades inwards.
+        let band = c.CreateShapeVisual()?;
+        band.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+        let thin = c.CreateColorBrushWithColor(ui_color(Color::WHITE.alpha(0.3)))?.cast()?;
+        for i in 1..=7 {
+            band.Shapes()?.Append(&line(None, i as f32 * 2.6 * k, &thin)?)?;
+        }
+        let mask = c.CreateVisualSurface()?;
+        mask.SetSourceVisual(&band)?;
+        mask.StartAnimation(h!("SourceSize"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+        let mut edge: Vec<Visual> = vec![];
+        if let Ok(behind) = c.CreateHostBackdropBrush() {
+            // Two texts on top of each other cannot be read. What is as high as a panel softens what is behind it.
+            let v = c.CreateSpriteVisual()?;
+            v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+            v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+            let soft = (p.tint.0.a * 9.0).min(0.85);
+            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Clamp((g.h - {}) / {}, 0, 1) * {soft}", 60.0 * k, 60.0 * k)))?)?;
+            v.SetBrush(&behind)?;
+            kids.InsertAbove(&v, &self.backdrop)?;
+            edge.push(v.cast()?);
+            // White text needs something darker than a white page. Only there, and only with some tint allowed.
+            let b = CompositionEffectSourceParameter::Create(h!("behind"))?;
+            let brush = c.CreateEffectFactory(&Effect::against(b.cast()?, !p.dark)?)?.CreateBrush()?;
+            brush.SetSourceParameter(h!("behind"), &behind)?;
+            let v = c.CreateSpriteVisual()?;
+            v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+            v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+            v.SetBrush(&brush)?;
+            v.SetOpacity((p.tint.0.a * 5.5).min(0.5))?;
+            kids.InsertBelow(&v, &self.tint)?;
+            edge.push(v.cast()?);
+        }
+        if let Ok(behind) = c.CreateHostBackdropBrush() {
+            let (b, m) = (CompositionEffectSourceParameter::Create(h!("behind"))?, CompositionEffectSourceParameter::Create(h!("band"))?);
+            let light = Effect::saturation(b.cast::<IGraphicsEffectSource>()?, 1.9);
+            let brush = c.CreateEffectFactory(&Effect::within(light.cast()?, m.cast()?))?.CreateBrush()?;
+            brush.SetSourceParameter(h!("behind"), &behind)?;
+            brush.SetSourceParameter(h!("band"), &c.CreateSurfaceBrushWithSurface(&mask)?)?;
+            let v = c.CreateSpriteVisual()?;
+            v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+            v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+            v.SetBrush(&brush)?;
+            kids.InsertBelow(&v, &self.tint)?;
+            edge.push(v.cast()?);
+        }
+        let shine = c.CreateShapeVisual()?;
+        shine.SetSize(self.rim.Size()?)?;
+        let at = h!("Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)");
+        // Brightest where the lamp shines on it, and where it leaves the glass on the other side.
+        for (width, much) in [(14.0, 0.10), (7.0, 0.16), (3.0, 0.75)] {
+            let g = c.CreateLinearGradientBrush()?;
+            g.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            g.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+            for (stop, part) in [(0.0, 1.0), (0.34, 0.22), (0.66, 0.16), (1.0, 0.8)] {
+                g.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(stop, ui_color(Color::WHITE.alpha(p.rim.a * much * part)))?)?;
+            }
+            shine.Shapes()?.Append(&line(Some(at), width * k, &g.cast()?)?)?;
+        }
+        kids.InsertAbove(&shine, &self.tint)?;
+        edge.push(shine.cast()?);
+        self.edge.replace(edge);
+        Ok(())
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

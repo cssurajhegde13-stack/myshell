@@ -26,8 +26,16 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
-    /// Which limit of an account stands for all of them.
-    Number { Fullest, Session, Week }
+    /// What Alt+Tab looks like.
+    Switch { Grid, Carousel, Ribbon, List, Map, Icons }
+);
+choice!(
+    /// How windows share the screen: one large and the others beside it, side by side, in rows, or each half as big as the one before.
+    Layout { Main, Columns, Grid, Spiral }
+);
+choice!(
+    /// Which limit of an account stands for all of them, or both the one for 5 hours and the one for the week.
+    Number { Both, Fullest, Session, Week }
 );
 choice!(
     /// What the numbers and rings of the AI limits stand for.
@@ -49,8 +57,16 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Live, Clear, Wallpaper, Solid });
+choice!(
+    /// What the folder windows of File Explorer are made of. Anything but `Off` puts code of ours into Explorer.
+    Folders { Off, Clear, Frosted }
+);
 choice!(Theme { Dark, Light, Auto });
+choice!(
+    /// The mouse pointer, in all programs. `Windows` leaves it alone.
+    Cursor { Windows, Glass, Dark, Light, Accent, Neon, Dot }
+);
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -142,6 +158,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub tools: Tools,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -162,6 +179,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// Keep which apps are open and where, to bring them back after the next sign-in.
+    pub remember_apps: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +190,13 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// The same for clear glass: 0 (nothing) – 0.6.
+    pub smoke: f32,
+    pub folders: Folders,
+    /// How dark the clear and the frosted glass of folder windows are: 0 (nothing) – 0.9 each.
+    pub folders_clear: f32,
+    pub folders_frosted: f32,
+    pub cursor: Cursor,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -178,6 +204,9 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// A picture behind the panels, and how much of it shows: 0.05 – 0.9.
+    pub picture: String,
+    pub picture_shows: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -236,6 +265,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// The panels behind Win+Alt as a row of buttons.
+    pub tools: bool,
     pub focus_minutes: i64,
 }
 
@@ -295,11 +326,109 @@ pub struct Ai {
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
+    /// The same by account, where it is not `number`.
+    pub limits: BTreeMap<String, Number>,
     pub count: Count,
     pub detail: Detail,
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
+}
+
+/// A panel that opens with Win+Alt and a letter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tool {
+    Workspaces,
+    Notes,
+    Calculator,
+    Clock,
+    Calendar,
+    Music,
+    Downloads,
+    Mail,
+}
+impl Tool {
+    pub const ALL: &'static [Tool] = &[Tool::Workspaces, Tool::Notes, Tool::Calculator, Tool::Clock, Tool::Calendar, Tool::Music, Tool::Downloads, Tool::Mail];
+    /// Its name in the settings file.
+    pub fn id(self) -> String {
+        format!("{self:?}").to_lowercase()
+    }
+    fn usual(self) -> char {
+        match self {
+            Tool::Workspaces => 'W',
+            Tool::Notes => 'N',
+            Tool::Calculator => 'C',
+            Tool::Clock => 'T',
+            // Where Windows opens its own calendar.
+            Tool::Calendar => 'D',
+            Tool::Music => 'S',
+            Tool::Mail => 'E',
+            // As in browsers.
+            Tool::Downloads => 'J',
+        }
+    }
+}
+
+/// What can be opened with Win+Alt and a letter, and other helpers. Each has its own switch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tools {
+    /// Panels that are switched off.
+    pub off: Vec<Tool>,
+    /// Other letters than the usual ones, by `Tool::id`; an empty one is none.
+    pub letters: BTreeMap<String, String>,
+    /// Ctrl+Alt+G makes windows share the screen.
+    pub tiling: bool,
+    pub layout: Layout,
+    pub switcher: Switch,
+    /// The mouse wheel over an app on the bar changes its volume.
+    pub wheel: bool,
+    /// Say when an entry of the user's own in the calendar begins or a bill is due.
+    pub remind: bool,
+    /// Ask lrclib.net for the words of what plays.
+    pub lyrics: bool,
+    /// Show a call in the pill.
+    pub calls: bool,
+    /// The address of the mailbox to read; empty for none. Its password is in the Windows vault.
+    pub mail: String,
+    pub mail_tell: bool,
+}
+impl Default for Tools {
+    fn default() -> Self {
+        Self {
+            off: vec![],
+            letters: BTreeMap::new(),
+            tiling: true,
+            layout: Layout::Main,
+            switcher: Switch::Grid,
+            wheel: true,
+            remind: true,
+            lyrics: false,
+            calls: true,
+            mail: String::new(),
+            mail_tell: true,
+        }
+    }
+}
+
+impl Tools {
+    pub fn on(&self, t: Tool) -> bool {
+        !self.off.contains(&t)
+    }
+    pub fn letter(&self, t: Tool) -> Option<char> {
+        match self.letters.get(&t.id()) {
+            Some(s) => s.chars().next().map(|c| c.to_ascii_uppercase()).filter(char::is_ascii_uppercase),
+            None => Some(t.usual()),
+        }
+    }
+    pub fn toggle(&mut self, t: Tool) {
+        if self.on(t) {
+            self.off.push(t);
+        } else {
+            self.off.retain(|x| *x != t);
+        }
+    }
 }
 
 impl Default for General {
@@ -317,6 +446,18 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            remember_apps: true,
+        }
+    }
+}
+impl Look {
+    /// The colours for these settings.
+    pub fn palette(&self, dark: bool, accent: Color) -> crate::color::Palette {
+        let p = crate::color::Palette::new(dark, accent, self.tint);
+        if self.glass == Glass::Clear {
+            p.clear(self.smoke)
+        } else {
+            p
         }
     }
 }
@@ -326,12 +467,19 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            smoke: 0.08,
+            folders: Folders::Off,
+            folders_clear: 0.3,
+            folders_frosted: 0.55,
+            cursor: Cursor::Windows,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            picture: String::new(),
+            picture_shows: 0.35,
         }
     }
 }
@@ -361,7 +509,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, tools: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -392,10 +540,14 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Both, limits: BTreeMap::new(), count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
+    /// Which limits of an account are on the bar.
+    pub fn number(&self, id: &str) -> Number {
+        self.limits.get(id).copied().unwrap_or(self.number)
+    }
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
         match self.count {
@@ -435,6 +587,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            tools: section(&t, "tools"),
         };
         c.repair();
         c
@@ -456,6 +609,11 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        for (v, usual) in [(&mut self.look.folders_clear, 0.3), (&mut self.look.folders_frosted, 0.55)] {
+            *v = if v.is_finite() { v.clamp(0.0, crate::folders::DARKEST) } else { usual };
+        }
+        self.look.picture_shows = if self.look.picture_shows.is_finite() { self.look.picture_shows.clamp(0.05, 0.9) } else { 0.35 };
+        self.look.smoke = if self.look.smoke.is_finite() { self.look.smoke.clamp(0.0, 0.6) } else { 0.08 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -528,6 +686,12 @@ mod tests {
             assert_eq!(c.general.language, lang);
         }
         assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
+    }
+    #[test]
+    fn explorer_is_left_alone_unless_asked() {
+        assert_eq!(Config::parse("").look.folders, Folders::Off);
+        assert_eq!(Config::parse("[look]\nfolders = \"mirror\"\n").look.folders, Folders::Off);
+        assert_eq!(Config::parse("[look]\nfolders = \"frosted\"\n").look.folders, Folders::Frosted);
     }
     #[test]
     fn one_bad_value_costs_one_value() {

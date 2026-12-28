@@ -5,7 +5,7 @@ use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::color::{rgb, Color};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
@@ -147,6 +147,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "switcher" => What::Switcher,
+        _ if name.starts_with("switcher-") => {
+            use smooth_core::config::Switch;
+            st.cfg.tools.switcher = Switch::ALL.iter().copied().find(|s| format!("{s:?}").to_lowercase() == name[9..])?;
+            for (i, h) in st.switch.iter().enumerate() {
+                st.stands.insert(*h, [[0, 0, 1920, 1040], [100, 90, 1100, 800], [960, 0, 1920, 1040], [700, 300, 1500, 900]][i % 4]);
+            }
+            st.selected = 1;
+            What::Switcher
+        }
+        _ if name.starts_with("tool-") => {
+            let t = smooth_core::config::Tool::ALL.iter().copied().find(|t| name[5..].starts_with(&t.id()))?;
+            crate::views::tools::demo(st, &name[5..]);
+            What::Tool(t)
+        }
+        "picture" => {
+            st.cfg.look.picture = r"C:\Windows\Web\Wallpaper\Windows\img0.jpg".into();
+            What::Home
+        }
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
@@ -202,6 +220,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Main)
         }
         "sound" => What::Quick(Quick::Sound),
+        "call" | "pill-call" => {
+            st.code = None;
+            st.sound.mics = vec![smooth_platform::audio::Device { id: "m".into(), name: "Microphone (USB Audio)".into(), headphones: false }];
+            st.sound.mic = "m".into();
+            st.sound.mic_muted = Some(name == "pill-call");
+            st.call = Some(Call { exe: "Notes".into(), name: "Discord", since: Instant::now() - std::time::Duration::from_secs(200), deaf: false, quiet: false });
+            if name == "pill-call" {
+                What::Island(Island::Pill)
+            } else {
+                What::Quick(Quick::Call)
+            }
+        }
+        "pill-download" => {
+            (st.code, st.timer, st.track) = (None, None, None);
+            st.own.clear();
+            st.events.clear();
+            st.downloads = vec![smooth_core::downloads::Item { name: "A Large Game".into(), have: 3_400_000_000, total: Some(9_000_000_000), speed: 21_000_000.0, key: "steam:1".into() }];
+            What::Island(Island::Pill)
+        }
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
@@ -518,7 +555,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.pal = st.cfg.look.palette(dark, st.accent);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -585,11 +622,13 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
+        app: None,
         volume: 0.62,
         muted: false,
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
+        ..Default::default()
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
@@ -648,7 +687,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
-    st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
+    st.own = vec![OwnEvent::new("Call the bank", day.at(17 * 60 + 30))];
     st.weather = Some(Weather {
         temp: 17.0,
         feels: 15.4,
@@ -663,7 +702,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
     st.accounts = vec![
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
-        plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
+        plan("codex", "ChatGPT", "ChatGPT", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
     st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();

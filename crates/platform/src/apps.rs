@@ -349,6 +349,13 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+/// The program that opens web pages.
+pub fn browser() -> Option<String> {
+    let mut buf = [0u16; 520];
+    let mut n = buf.len() as u32;
+    unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, w!("https"), w!("open"), Some(PWSTR(buf.as_mut_ptr())), &mut n) }.ok().ok()?;
+    Some(crate::util::text(&buf)).filter(|s| s.contains(":\\"))
+}
 pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
@@ -513,7 +520,7 @@ impl Drop for Source {
 fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
-fn steam_dirs() -> Vec<PathBuf> {
+pub fn steam_dirs() -> Vec<PathBuf> {
     steam_libs().into_iter().map(|l| l.join("steamapps")).filter(|d| d.is_dir()).take(8).collect()
 }
 

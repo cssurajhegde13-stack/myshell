@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Tool};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version, UPDATES};
@@ -69,6 +69,7 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Mail,
     Limits,
     Agents,
     /// Is there a new version?
@@ -83,6 +84,16 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    // For `spaces`: write down what is open, ask, start the next app, put its window right, and stop waiting.
+    Note,
+    Offer,
+    Reopen,
+    Settle,
+    Reopened,
+    /// Look at the windows that share the screen.
+    Tile,
+    /// An alarm has rung long enough.
+    Hush,
 }
 
 struct TrayMenu {
@@ -107,6 +118,7 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub notes: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -167,6 +179,8 @@ pub struct App {
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
+    /// The mouse pointer there is now: style, accent colour and size.
+    pub skin: Option<(smooth_core::config::Cursor, Color, u32)>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -233,6 +247,10 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    pub spaces: crate::spaces::Spaces,
+    pub tiles: crate::tools::Tiles,
+    /// There only when folder windows are, or have been, made of glass.
+    pub folders: Option<smooth_platform::pane::Panes>,
     quit: bool,
 }
 
@@ -259,6 +277,7 @@ impl App {
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
+        st.sets = store::load(&file("workspaces.json"));
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -290,6 +309,7 @@ impl App {
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
+            skin: None,
             used_up: HashMap::new(),
             agents_at: None,
             hover: None,
@@ -330,6 +350,9 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            spaces: Default::default(),
+            tiles: Default::default(),
+            folders: None,
             quit: false,
         };
         a.tidy();
@@ -337,6 +360,9 @@ impl App {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
         }
+        a.desk_load();
+        a.downloads_watch();
+        a.mail_begin();
         a.look();
         a.windows();
         a.build()?;
@@ -355,6 +381,7 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        a.spaces_begin();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -516,7 +543,9 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if playing && self.panel() == Some(&What::Tool(Tool::Music)) {
+            self.after(Tick::Second, self.music_step());
+        } else if home && playing || self.st.desk.watch.since.is_some() && self.panel() == Some(&What::Tool(Tool::Clock)) {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -550,13 +579,15 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                self.desk_look();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Tool(Tool::Music))) { topic::MEDIA } else { 0 };
+                self.reveal |= self.panel() == Some(&What::Tool(Tool::Music));
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -611,6 +642,7 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
+            Tick::Hush => self.hush(false),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -672,6 +704,7 @@ impl App {
                     self.after(Tick::Github, 60 * 60_000);
                 }
             }
+            Tick::Mail => self.mail_look(),
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
@@ -697,6 +730,12 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
+            Tick::Note => self.spaces_note(),
+            Tick::Offer => self.spaces_offer(),
+            Tick::Reopen => self.spaces_next(),
+            Tick::Settle => self.spaces_settle(),
+            Tick::Reopened => self.spaces_done(),
+            Tick::Tile => self.tile_windows(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
@@ -760,6 +799,12 @@ impl App {
                 if what == 0x14 {
                     self.wallpaper();
                 }
+                // Whether apps are dark is not part of the look below.
+                self.folders();
+                // SPI_SETCURSORS, and the size of the pointer.
+                if matches!(what, 0x57 | 0x2029) {
+                    self.skin_lost();
+                }
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
@@ -773,7 +818,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Github, Tick::Mail] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -807,10 +852,12 @@ impl App {
                 }
             }
             Ev::Ending => {
+                self.spaces_ending();
                 self.screen_time();
                 self.save();
             }
             Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::Reopen) => self.spaces_reopen(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -935,6 +982,8 @@ impl App {
                 }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                self.reveal |= self.panel() == Some(&What::Tool(Tool::Music));
+                self.lyrics_wanted();
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -949,9 +998,13 @@ impl App {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
+                    let of_app = s.app.is_some() && st.sound.app != s.app;
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    if of_app {
+                        self.app_volume_shown();
+                    }
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
@@ -977,6 +1030,7 @@ impl App {
             }
             Msg::InUse(v) => {
                 st.in_use = v;
+                self.call_look();
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
@@ -988,6 +1042,7 @@ impl App {
                     self.after(Tick::Windows, 40);
                 }
             }
+            Msg::Folders(e) => self.folders_event(e),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
@@ -1166,6 +1221,18 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
+            Msg::NoHangUp => {
+                self.desk_do(Do::CallGo);
+                self.say("Hang up there", "Its button could not be pressed from here");
+            }
+            Msg::Mail(who, e) => self.mail_event(who, e),
+            Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
+            Msg::Lyrics(song, found) => self.lyrics_came(song, found),
+            Msg::Downloads(e) => self.downloads_came(e),
+            Msg::Finished(v) => {
+                self.st.finished = v;
+                self.dirty |= topic::TOOLS;
+            }
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1197,7 +1264,12 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = cfg.look.palette(dark, accent);
+        // Windows' own switch for transparency wins, and then the colours have to fit solid glass.
+        if !self.st.look.transparency {
+            self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        }
+        self.skin();
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1207,6 +1279,7 @@ impl App {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
     }
     pub fn restyle(&mut self) {
+        self.folders();
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
@@ -1306,7 +1379,7 @@ impl App {
             self.volume_shown();
         }
     }
-    fn take_keys(&self) {
+    pub fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
@@ -1319,7 +1392,8 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        let tools = self.tool_keys(on);
+        if tools || win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1441,6 +1515,9 @@ impl App {
                 self.pass_to(h);
             }
         }
+        self.spaces_windows();
+        self.tile_windows();
+        self.folders();
     }
 
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
@@ -1692,7 +1769,7 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
+        let watch = matches!(w, What::Quick(Quick::Sound | Quick::Call));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
@@ -1705,6 +1782,10 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::Tool(t) => self.desk_open(*t),
+            What::Switcher if self.st.cfg.tools.switcher == smooth_core::config::Switch::Map => {
+                self.st.stands = self.st.switch.iter().filter_map(|h| Some((*h, wins::seen(*h)?))).collect();
+            }
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
@@ -1754,6 +1835,9 @@ impl App {
         if p.what == What::Switcher {
             self.clear_switch();
         }
+        if p.what == What::Tool(Tool::Notes) {
+            self.note_leave();
+        }
         self.commit_field();
         self.set_field(None);
         self.forget_password();
@@ -1784,6 +1868,7 @@ impl App {
     pub fn forget_password(&mut self) {
         self.st.wifi_ask = None;
         self.st.drafts.remove(&Field::WifiPassword);
+        self.st.drafts.remove(&Field::MailKey);
     }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
@@ -2134,11 +2219,17 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.tools.clone(), c.general.remember_apps)
         };
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
+        }
+        if was.tools != now.tools {
+            self.downloads_watch();
+            self.mail_begin();
+            self.lyrics_wanted();
+            self.call_look();
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
@@ -2162,6 +2253,9 @@ impl App {
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
+        }
+        if now.general.remember_apps != was.general.remember_apps {
+            self.spaces_switched(now.general.remember_apps);
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
@@ -2187,8 +2281,8 @@ impl App {
 
     pub fn save(&mut self) {
         let u = std::mem::take(&mut self.unsaved);
+        let mut ok = self.notes_save();
         let st = &self.st;
-        let mut ok = true;
         if u.config {
             ok &= st.cfg.save(&file("config.toml")).is_ok();
         }
@@ -2215,8 +2309,11 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.tiles_return();
         self.screen_time();
         self.save();
+        self.folders_leave();
+        self.skin_leave();
         audio::stop_listening();
         keys::stop();
         tray::stop();

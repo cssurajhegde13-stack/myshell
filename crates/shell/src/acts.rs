@@ -261,6 +261,9 @@ impl App {
             Act::Session(s) => {
                 self.close(false);
                 self.save();
+                if matches!(s, Session::SignOut | Session::Restart | Session::ShutDown) {
+                    self.spaces_ending();
+                }
                 match s {
                     Session::Lock => util::session::lock(),
                     Session::Sleep => util::session::sleep(),
@@ -410,6 +413,8 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::Reopen => self.spaces_reopen(),
+            Act::Do(d) => self.do_it(d),
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
@@ -533,11 +538,20 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::SetName => self.set_save(text),
+            Field::SetPage => self.set_page(&text),
+            Field::NoteBook => self.note_book(&text),
+            Field::Calc => self.calc_done(),
+            Field::Alarm => self.alarm_add(&text),
+            Field::Mail => self.set_field(Some(Field::MailKey)),
+            Field::MailKey => self.mail_join(),
+            Field::Note | Field::NoteFind => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
                 let page = if f == Field::Agenda { self.st.day } else { today };
-                let Some(e) = quickadd::parse(&text, today, page) else { return };
+                let (plain, every, cost) = if f == Field::Agenda { smooth_core::store::bill(&text) } else { (text.clone(), Default::default(), None) };
+                let Some(e) = quickadd::parse(&plain, today, page) else { return };
                 let day = e.day;
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
@@ -545,7 +559,7 @@ impl App {
                         self.todos_changed();
                     }
                     (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+                        self.st.own.push(OwnEvent { every, cost, ..OwnEvent::new(&e.title, day.at(m.unwrap_or(0))) });
                         self.events_changed();
                         if f == Field::Todo {
                             self.st.day = day;
@@ -646,6 +660,6 @@ impl App {
         let today = self.st.today();
         self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
-        self.st.own.retain(|e| e.start > old);
+        self.st.own.retain(|e| e.start > old || e.every != Default::default());
     }
 }

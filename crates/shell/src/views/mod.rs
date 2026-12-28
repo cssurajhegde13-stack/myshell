@@ -1,12 +1,18 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod call;
 pub mod clips;
 pub mod home;
+pub mod mail;
+pub mod media;
 pub mod menu;
+pub mod notes;
 pub mod quick;
 pub mod settings;
 pub mod start;
 pub mod switcher;
+pub mod times;
+pub mod tools;
 pub mod update;
 pub mod welcome;
 pub mod widgets;
@@ -42,6 +48,7 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const TOOLS: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -53,6 +60,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
+        What::Tool(t) => tools::name(*t).into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
@@ -94,11 +102,12 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
+        What::Tool(_) => TOOLS | VIEW | EDIT | ICONS | LISTS | AGENDA | TIMER | CLOCK | MEDIA | SOUND,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | TOOLS,
     }
 }
 
@@ -169,6 +178,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
+        What::Tool(t) => tools::size(st, ctx, *t),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
@@ -197,6 +207,13 @@ pub fn radius(w: &What, h: f32) -> f32 {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    let look = &ui.st.cfg.look;
+    if !look.picture.is_empty() && !matches!(w, What::Island(_) | What::Tip(_) | What::Menu(_) | What::Carried(_) | What::Code | What::Shot) {
+        if let Some(b) = ui.st.icon(&format!("{}{}", crate::icons::BACK, look.picture)) {
+            let a = ui.p.area();
+            ui.p.image(&b, a, radius(w, a.h), look.picture_shows);
+        }
+    }
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
@@ -209,6 +226,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
+        What::Tool(t) => tools::draw(ui, *t),
         What::Tip(t) => {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {
@@ -231,6 +249,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
+        What::Tool(t) => tools::body(ui, *t),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

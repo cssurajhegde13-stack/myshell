@@ -3,6 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
 use smooth_core::layout::land;
+use smooth_core::workspace::{fit, Place, Shape};
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -316,6 +317,94 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
 }
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
+}
+/// Where a window stands, to `put` it there another time.
+pub fn stands(h: isize) -> Option<(Place, Shape)> {
+    let edges = |r: RECT| [r.left, r.top, r.right, r.bottom];
+    unsafe {
+        let w = hwnd(h);
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(w, &mut p).ok()?;
+        let normal = edges(p.rcNormalPosition);
+        // One that fills the screen, such as a browser with a video, comes back as large as that is without it.
+        if IsIconic(w).as_bool() {
+            return Some((normal, Shape::Minimized));
+        } else if IsZoomed(w).as_bool() || fullscreen(h).is_some() {
+            return Some((normal, Shape::Maximized));
+        }
+        // Not the place it would go back to: that of a window snapped to a side is another one.
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        Some((edges(r), Shape::Normal))
+    }
+}
+/// `false` when Windows does not allow it.
+pub fn put(h: isize, place: Place, shape: Shape) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        let rc = |[left, top, right, bottom]: Place| RECT { left, top, right, bottom };
+        let mut place = place;
+        if MonitorFromRect(&rc(place), MONITOR_DEFAULTTONULL).is_invalid() {
+            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(MonitorFromRect(&rc(place), MONITOR_DEFAULTTONEAREST), &mut i).as_bool() {
+                place = fit(place, [i.rcWork.left, i.rcWork.top, i.rcWork.right, i.rcWork.bottom]);
+            }
+        }
+        if shape != Shape::Normal || IsIconic(w).as_bool() || IsZoomed(w).as_bool() {
+            let show = match shape {
+                Shape::Normal => SW_SHOWNOACTIVATE,
+                Shape::Maximized => SW_SHOWMAXIMIZED,
+                Shape::Minimized => SW_SHOWMINNOACTIVE,
+            };
+            let p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, flags: WPF_ASYNCWINDOWPLACEMENT, showCmd: show.0 as u32, rcNormalPosition: rc(place), ..Default::default() };
+            if SetWindowPlacement(w, &p).is_err() {
+                return false;
+            }
+        }
+        // On a screen with another scale it changes its size by itself, so it is told twice.
+        let [l, t, r, b] = place;
+        shape != Shape::Normal || (0..2).all(|_| SetWindowPos(w, None, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok())
+    }
+}
+/// The part of a screen that windows may fill.
+pub fn work(monitor: isize) -> Option<Place> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let r = unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut i).as_bool() }.then_some(i.rcWork)?;
+    Some([r.left, r.top, r.right, r.bottom])
+}
+/// Whether the user could give it another size.
+pub fn sizable(h: isize) -> bool {
+    unsafe { GetWindowLongW(hwnd(h), GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0 }
+}
+pub fn maximized(h: isize) -> bool {
+    unsafe { IsZoomed(hwnd(h)).as_bool() }
+}
+/// What is seen of a window: without the invisible edges that are there to be grabbed.
+pub fn seen(h: isize) -> Option<Place> {
+    unsafe {
+        let mut r = RECT::default();
+        DwmGetWindowAttribute(hwnd(h), DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+        Some([r.left, r.top, r.right, r.bottom])
+    }
+}
+/// Put it where exactly this will be seen of it. `false` when Windows does not allow it.
+pub fn tile(h: isize, p: Place) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        if IsZoomed(w).as_bool() || IsIconic(w).as_bool() {
+            // Not later: its edges are others afterwards.
+            let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(w, SW_RESTORE);
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(w, &mut r).is_err() {
+            return false;
+        }
+        let q = seen(h).unwrap_or([r.left, r.top, r.right, r.bottom]);
+        let edge = |x: i32| x.clamp(0, 40);
+        let (l, t, rr, b) = (p[0] - edge(q[0] - r.left), p[1] - edge(q[1] - r.top), p[2] + edge(r.right - q[2]), p[3] + edge(r.bottom - q[3]));
+        SetWindowPos(w, None, l, t, rr - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok()
+    }
 }
 pub fn minimize(h: isize) {
     unsafe {

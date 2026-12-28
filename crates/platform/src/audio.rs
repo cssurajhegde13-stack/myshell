@@ -12,6 +12,18 @@ use windows::Win32::Media::Audio::Endpoints::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
 
+/// Start or stop the alarm sound of Windows, again and again until it is stopped.
+pub fn ring(on: bool) {
+    let dir = std::env::var("WINDIR").unwrap_or("C:\\Windows".into());
+    let file = HSTRING::from(format!("{dir}\\Media\\Alarm01.wav"));
+    unsafe {
+        let _ = match on {
+            true => PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC | SND_LOOP),
+            false => PlaySoundW(PCWSTR::null(), None, SND_ASYNC),
+        };
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Device {
     pub id: String,
@@ -34,6 +46,12 @@ pub struct Sound {
     pub device: String,
     pub devices: Vec<Device>,
     pub sessions: Vec<Session>,
+    /// The microphone for calls, and whether it is off; `None` without one.
+    pub mic: String,
+    pub mics: Vec<Device>,
+    pub mic_muted: Option<bool>,
+    /// The app whose volume was last changed with `AppStep`, and what it is now.
+    pub app: Option<(String, f32)>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -42,9 +60,12 @@ pub enum Cmd {
     /// Change by hundredths.
     Step(i32),
     ToggleMute,
+    MicMute(bool),
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
+    /// Change by hundredths, for the first of these programs that has made a sound.
+    AppStep(Vec<String>, i32),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
 }
@@ -128,9 +149,9 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
 fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
-fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
+fn devices(e: &IMMDeviceEnumerator, flow: EDataFlow) -> Result<Vec<Device>> {
     unsafe {
-        let c = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let c = e.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
         let mut out = vec![];
         for i in 0..c.GetCount()? {
             let d = c.Item(i)?;
@@ -234,25 +255,30 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let on_device: IMMNotificationClient = refresh().into();
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
+        let mut ear: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
         let mut next = Cmd::Refresh;
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
         loop {
-            let current = e.GetDefaultAudioEndpoint(eRender, eMultimedia).ok();
-            let id = current.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
-            if open.as_ref().map_or("", |o| o.2.as_str()) != id {
-                if let Some(o) = open.take() {
-                    let _ = o.1.UnregisterControlChangeNotify(&on_volume);
-                }
-                if let Some(d) = current {
-                    if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
-                        let _ = v.RegisterControlChangeNotify(&on_volume);
-                        open = Some((d, v, id.clone()));
+            let mut id = String::new();
+            for (at, flow, role) in [(&mut ear, eCapture, eCommunications), (&mut open, eRender, eMultimedia)] {
+                let current = e.GetDefaultAudioEndpoint(flow, role).ok();
+                id = current.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
+                if at.as_ref().map_or("", |o| o.2.as_str()) != id {
+                    if let Some(o) = at.take() {
+                        let _ = o.1.UnregisterControlChangeNotify(&on_volume);
+                    }
+                    if let Some(d) = current {
+                        if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                            let _ = v.RegisterControlChangeNotify(&on_volume);
+                            *at = Some((d, v, id.clone()));
+                        }
                     }
                 }
             }
+            let mut app = last.app.clone();
             if let Some((d, v, _)) = &open {
                 match &next {
                     Cmd::Volume(x) => {
@@ -280,6 +306,17 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                             let _ = s.SetMute(*m, std::ptr::null());
                         }
                     }
+                    Cmd::AppStep(exes, n) => {
+                        let all = controls(d).unwrap_or_default();
+                        if let Some(exe) = exes.iter().find(|e| all.iter().any(|c| c.2.eq_ignore_ascii_case(e))) {
+                            for (_, s, _) in all.iter().filter(|c| c.2.eq_ignore_ascii_case(exe)) {
+                                let x = (((s.GetMasterVolume().unwrap_or(1.0) * 100.0).round() + *n as f32) / 100.0).clamp(0.0, 1.0);
+                                let _ = s.SetMasterVolume(x, std::ptr::null());
+                                let _ = s.SetMute(x <= 0.001, std::ptr::null());
+                                app = Some((exe.clone(), x));
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -292,16 +329,25 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         }
                     }
                 }
+                Cmd::MicMute(m) => {
+                    if let Some((_, v, _)) = &ear {
+                        let _ = v.SetMute(*m, std::ptr::null());
+                    }
+                }
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            let mut now = Sound { device: id, devices: devices(&e, eRender).unwrap_or_default(), mics: devices(&e, eCapture).unwrap_or_default(), app, ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
                 if watch {
                     now.sessions = sessions(d);
                 }
+            }
+            if let Some((_, v, id)) = &ear {
+                now.mic.clone_from(id);
+                now.mic_muted = v.GetMute().ok().map(|m| m.as_bool());
             }
             if now != last {
                 last = now.clone();
@@ -322,6 +368,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     (Cmd::Refresh, _) | (Cmd::Volume(_), Cmd::Volume(_)) => next = c,
                     (Cmd::Session(a, _), Cmd::Session(b, _)) if a == b => next = c,
                     (Cmd::Step(a), Cmd::Step(b)) => next = Cmd::Step(a + b),
+                    (Cmd::AppStep(a, x), Cmd::AppStep(b, y)) if a == b => next = Cmd::AppStep(a.clone(), x + y),
                     _ => {
                         kept = Some(c);
                         break;

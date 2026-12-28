@@ -1,0 +1,20 @@
+[package]
+name = "smooth-pane"
+description = "Clear glass for File Explorer: the part that runs inside of it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "myshell_pane"
+crate-type = ["cdylib"]
+
+[features]
+# Writes what it sees to %TEMP%\myshell-pane.log, for development.
+log = []
+
+[dependencies]
+windows.workspace = true
+windows-core.workspace = true

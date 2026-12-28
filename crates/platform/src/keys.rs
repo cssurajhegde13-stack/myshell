@@ -35,6 +35,10 @@ pub enum Key {
     Mute,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// Win+Alt and a letter or number.
+    Tool(u16),
+    /// Ctrl+Alt and a key, for windows that share the screen.
+    Tile(u16),
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -44,6 +48,10 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+/// Which keys together with Win+Alt are ours, see `place`.
+pub static TOOLS: AtomicU64 = AtomicU64::new(0);
+/// Whether Ctrl+Alt+G is ours; with 2 also the keys that move windows which share the screen.
+pub static TILES: AtomicU32 = AtomicU32::new(0);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -54,6 +62,15 @@ static SNIP: AtomicU64 = AtomicU64::new(0);
 pub fn since_snip() -> Option<u64> {
     let t = SNIP.load(Relaxed);
     (t != 0).then(|| unsafe { GetTickCount64() }.saturating_sub(t) / 1000)
+}
+
+/// Numbers and letters, each a bit of `TOOLS`.
+pub fn place(vk: u16) -> u64 {
+    match vk {
+        0x30..=0x39 => 1 << (vk - 0x30),
+        0x41..=0x5A => 1 << (vk - 0x41 + 10),
+        _ => 0,
+    }
 }
 
 /// What to do with one key event. No system calls, so it can be tested.
@@ -118,6 +135,8 @@ struct On {
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
+    tools: u64,
+    tiles: u32,
 }
 
 /// The modifiers as Windows sees them.
@@ -207,7 +226,7 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
-                    if active && !self.used && (on.win || on.win_only || self.kept) {
+                    if active && (self.kept || !self.used && (on.win || on.win_only)) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
                         if !self.kept && !self.with {
@@ -264,8 +283,21 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
         }
+        // With the left Alt only: the right one together with Ctrl types letters on many keyboards.
+        let left = self.alt && self.down[VK_LMENU.0 as usize] && !self.down[VK_RMENU.0 as usize];
+        if on.tiles > 0 && left && !self.win && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+            let more = on.tiles > 1 && matches!(v, VK_L | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_OEM_PLUS | VK_OEM_MINUS);
+            if v == VK_G || more {
+                self.alt_kept = true;
+                return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Tile(vk)) };
+            }
+        }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if self.alt && !ctrl && !self.shift && on.tools & place(vk) != 0 {
+                (self.kept, self.alt_kept) = (true, true);
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Tool(vk)) };
+            }
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
@@ -355,6 +387,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
+                    tools: TOOLS.load(Relaxed),
+                    tiles: TILES.load(Relaxed),
                 };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
@@ -436,7 +470,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false, tools: 0, tiles: 0 };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -459,7 +493,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false, tools: 0, tiles: 0 };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -508,7 +542,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false, tools: 0, tiles: 0 };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -554,6 +588,31 @@ mod tests {
         // Nothing else is touched when only this is on.
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn tools_and_tiles() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        let on = On { tools: place(0x4E) | place(0x31), tiles: 1, ..ALL };
+        for keys in [[(LWIN, true), (ALT, true)], [(ALT, true), (LWIN, true)]] {
+            let mut m = Machine::default();
+            run(&mut m, &on, &keys);
+            let v = run(&mut m, &on, &[(0x4E, true), (0x4E, true), (0x4E, false), (ALT, false), (LWIN, false)]);
+            assert_eq!(v[0], Verdict { swallow: true, mask: true, key: Some(Key::Tool(0x4E)) });
+            assert_eq!((v[1].key, v[1].swallow, v[2].swallow), (None, true, true));
+            // Neither Start nor a menu of the window in front opens afterwards.
+            assert!(v[3].mask && v[4].mask && v[4].key.is_none());
+        }
+        // Letters that nobody asked for stay with Windows, as Win+Alt+R does.
+        assert!(run(&mut Machine::default(), &on, &[(LWIN, true), (ALT, true), (0x52, true), (0x52, false)]).iter().all(|v| !v.swallow && v.key.is_none()));
+        let press = [(CTRL, true), (ALT, true), (VK_G.0, true), (VK_G.0, false), (VK_LEFT.0, true), (VK_LEFT.0, false)];
+        let v = run(&mut Machine::default(), &on, &press);
+        assert_eq!((v[2].key, v[2].swallow, v[4].swallow), (Some(Key::Tile(VK_G.0)), true, false));
+        let v = run(&mut Machine::default(), &On { tiles: 2, ..on }, &press);
+        assert_eq!(v[4].key, Some(Key::Tile(VK_LEFT.0)));
+        // AltGr types.
+        let on = On { tiles: 2, ..ALL };
+        assert!(run(&mut Machine::default(), &on, &[(CTRL, true), (VK_RMENU.0, true), (VK_G.0, true), (VK_L.0, true)]).iter().all(|v| !v.swallow));
+        assert!(run(&mut Machine::default(), &ALL, &press).iter().all(|v| !v.swallow));
     }
     #[test]
     fn sound_shortcut() {

@@ -269,6 +269,7 @@ impl Overlay {
                 self.wall = Some(l);
                 Backdrop::Wallpaper(brush)
             }
+            None if st.cfg.look.glass == smooth_core::config::Glass::Clear => Backdrop::Clear,
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;

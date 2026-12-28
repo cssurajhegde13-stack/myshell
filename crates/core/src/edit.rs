@@ -1,4 +1,4 @@
-//! A single-line text field without the drawing. Positions count characters, not bytes.
+//! A text field without the drawing, of one line unless it is told otherwise. Positions count characters, not bytes.
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preedit {
@@ -16,6 +16,8 @@ pub struct TextBox {
     pub anchor: usize,
     /// Active input-method composition, not yet committed to `text`.
     pub preedit: Option<Preedit>,
+    /// It keeps line breaks, and a line has a start and an end of its own.
+    pub lines: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,7 +33,7 @@ pub enum Move {
 impl TextBox {
     pub fn new(text: &str) -> Self {
         let n = text.chars().count();
-        Self { text: text.into(), caret: n, anchor: n, preedit: None }
+        Self { text: text.into(), caret: n, anchor: n, preedit: None, lines: false }
     }
     pub fn len(&self) -> usize {
         self.text.chars().count()
@@ -43,7 +45,7 @@ impl TextBox {
         self.preedit.as_ref().is_some_and(|p| !p.text.is_empty())
     }
     pub fn set(&mut self, text: &str) {
-        *self = Self::new(text);
+        *self = Self { lines: self.lines, ..Self::new(text) };
     }
     pub fn selection(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
@@ -111,12 +113,16 @@ impl TextBox {
         self.preedit = None;
     }
     pub fn insert(&mut self, s: &str) {
-        // One line only: pasted line breaks become spaces.
-        let clean = Self::clean_line(s);
+        let clean = if self.lines {
+            s.replace("\r\n", "\n").replace('\t', "    ").chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect()
+        } else {
+            // Pasted line breaks become spaces.
+            Self::clean_line(s)
+        };
         let (a, b) = self.selection();
         // Nothing that is typed here is longer; a whole log pasted by mistake is.
-        const MOST: usize = 2000;
-        let clean: String = clean.chars().take(MOST.saturating_sub(self.len() - (b - a))).collect();
+        let most: usize = if self.lines { 200_000 } else { 2000 };
+        let clean: String = clean.chars().take(most.saturating_sub(self.len() - (b - a))).collect();
         self.replace(a, b, &clean);
     }
     fn to(&self, m: Move) -> usize {
@@ -125,6 +131,8 @@ impl TextBox {
         match m {
             Move::Left => i.saturating_sub(1),
             Move::Right => (i + 1).min(c.len()),
+            Move::Start if self.lines => c[..i].iter().rposition(|c| *c == '\n').map_or(0, |k| k + 1),
+            Move::End if self.lines => c[i..].iter().position(|c| *c == '\n').map_or(c.len(), |k| i + k),
             Move::Start => 0,
             Move::End => c.len(),
             Move::WordLeft => {
@@ -214,6 +222,19 @@ mod tests {
         assert_eq!(t.text, "one 3");
         t.insert("a\r\nb");
         assert_eq!(t.text, "one a b3");
+    }
+    #[test]
+    fn several_lines() {
+        let mut t = TextBox { lines: true, ..Default::default() };
+        t.insert("one\r\ntwo three\nfour");
+        assert_eq!(t.text, "one\ntwo three\nfour");
+        t.place(8, false);
+        t.go(Move::Start, false);
+        assert_eq!(t.caret, 4);
+        t.go(Move::End, true);
+        assert_eq!(t.selected(), "two three");
+        t.set("a\nb");
+        assert!(t.lines);
     }
     #[test]
     fn ime_composition_and_commit() {

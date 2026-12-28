@@ -3,6 +3,15 @@ use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
 
+/// Put a file into the Recycle Bin.
+pub fn recycle(path: &std::path::Path) -> bool {
+    use windows::Win32::UI::Shell::*;
+    // Two zeros end the list of names.
+    let from: Vec<u16> = path.to_string_lossy().encode_utf16().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16, ..Default::default() };
+    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub name: String,

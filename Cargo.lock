@@ -140,6 +140,14 @@ name = "smooth-motion"
 version = "0.6.0"
 
 [[package]]
+name = "smooth-pane"
+version = "0.6.0"
+dependencies = [
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "smooth-platform"
 version = "0.6.0"
 dependencies = [

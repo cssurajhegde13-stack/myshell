@@ -4,6 +4,7 @@ use windows::core::*;
 use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
 use windows::Win32::Foundation::E_INVALIDARG;
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COMPOSITE_MODE_DESTINATION_IN;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 
@@ -16,16 +17,30 @@ pub enum Value {
 pub struct Effect {
     id: GUID,
     values: Vec<Value>,
-    source: IGraphicsEffectSource,
+    sources: Vec<IGraphicsEffectSource>,
 }
 
 impl Effect {
     pub fn saturation(source: IGraphicsEffectSource, amount: f32) -> IGraphicsEffect {
-        Effect { id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], source }.into()
+        Effect { id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], sources: vec![source] }.into()
     }
     pub fn blur(source: IGraphicsEffectSource, sigma: f32) -> IGraphicsEffect {
         // Deviation, optimisation (balanced), border (hard: no transparent edge creeping in).
-        Effect { id: CLSID_D2D1GaussianBlur, values: vec![Value::F32(sigma), Value::U32(1), Value::U32(1)], source }.into()
+        Effect { id: CLSID_D2D1GaussianBlur, values: vec![Value::F32(sigma), Value::U32(1), Value::U32(1)], sources: vec![source] }.into()
+    }
+    /// Black where the picture is bright and nothing where it is dark; `light`: white where it is dark.
+    pub fn against(source: IGraphicsEffectSource, light: bool) -> Result<IGraphicsEffect> {
+        let plain = |id, source| -> IGraphicsEffect { Effect { id, values: vec![], sources: vec![source] }.into() };
+        if !light {
+            return Ok(plain(CLSID_D2D1LuminanceToAlpha, source));
+        }
+        let dark = plain(CLSID_D2D1LuminanceToAlpha, plain(CLSID_D2D1Invert, source).cast()?);
+        Ok(plain(CLSID_D2D1Invert, dark.cast()?))
+    }
+    /// The picture where the mask is.
+    pub fn within(picture: IGraphicsEffectSource, mask: IGraphicsEffectSource) -> IGraphicsEffect {
+        let mode = D2D1_COMPOSITE_MODE_DESTINATION_IN.0 as u32;
+        Effect { id: CLSID_D2D1Composite, values: vec![Value::U32(mode)], sources: vec![picture, mask] }.into()
     }
 }
 
@@ -55,10 +70,10 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
             None => Err(E_INVALIDARG.into()),
         }
     }
-    fn GetSource(&self, _: u32) -> Result<IGraphicsEffectSource> {
-        Ok(self.source.clone())
+    fn GetSource(&self, i: u32) -> Result<IGraphicsEffectSource> {
+        self.sources.get(i as usize).cloned().ok_or_else(|| E_INVALIDARG.into())
     }
     fn GetSourceCount(&self) -> Result<u32> {
-        Ok(1)
+        Ok(self.sources.len() as u32)
     }
 }

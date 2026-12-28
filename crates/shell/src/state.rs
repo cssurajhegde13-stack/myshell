@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Layout, Tool};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -45,6 +45,8 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// A panel that opens with Win+Alt and a letter.
+    Tool(Tool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +57,7 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
+    Call,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,13 +85,14 @@ pub enum Page {
     Search,
     Alerts,
     Keys,
+    Tools,
     Ai,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Tools, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -116,6 +120,23 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// A new workspace, and a web page for one.
+    SetName,
+    SetPage,
+    /// A note, the search among them, and a new folder for them.
+    Note,
+    NoteFind,
+    NoteBook,
+    Calc,
+    Alarm,
+    /// The mailbox to join, and its password.
+    Mail,
+    MailKey,
+}
+impl Field {
+    pub fn secret(self) -> bool {
+        matches!(self, Field::WifiPassword | Field::MailKey)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +146,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    FolderTint,
+    Picture,
     IconSize,
 }
 
@@ -146,6 +169,58 @@ pub enum Claude {
     Off,
     App,
     Code,
+}
+
+/// What the panels behind Win+Alt can do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    /// Windows share the screen, or stop doing so.
+    Tile,
+    Layout(Layout),
+    SetOpen(usize),
+    SetMore(usize),
+    SetSave,
+    SetUpdate(usize),
+    SetQuiet(usize),
+    SetAlone(usize),
+    SetPageDrop(usize, usize),
+    SetDrop(usize, String),
+    SetDelete(usize),
+    /// Wait for a letter for this one.
+    Letter(Tool),
+    NoteNew,
+    /// Its folder and file.
+    NoteShow(String, String),
+    NoteList,
+    NoteBook(Option<String>),
+    NoteName,
+    NoteMove,
+    NoteDelete,
+    /// Tick what starts at this position.
+    NoteTick(usize),
+    NoteBox,
+    Calc(char),
+    CalcUse(String),
+    CalcClear,
+    AlarmOn(usize),
+    AlarmDay(usize, usize),
+    AlarmDelete(usize),
+    /// Whether it is to ring again soon.
+    AlarmStop(bool),
+    Watch,
+    WatchLap,
+    /// Choose a picture for behind the panels.
+    Picture,
+    CallMic,
+    CallSound,
+    CallGo,
+    CallEnd,
+    MailJoin,
+    MailLook,
+    MailRead(u32),
+    MailBack,
+    MailSeen(u32, bool),
+    MailLeave,
 }
 
 /// What happens when something is clicked.
@@ -230,6 +305,9 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    /// Bring back the apps that were open last time.
+    Reopen,
+    Do(Do),
     Quit,
     RestartExplorer,
 }
@@ -268,6 +346,16 @@ impl Timer {
 
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
+pub struct Call {
+    pub exe: String,
+    pub name: &'static str,
+    pub since: Instant,
+    /// The sound of the program is off.
+    pub deaf: bool,
+    /// The microphone was switched off here.
+    pub quiet: bool,
+}
+#[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
     pub note: os::notify::Note,
     pub until: Instant,
@@ -281,6 +369,14 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// Bring back the apps of last time.
+    Reopen,
+    /// Stop the alarm.
+    Alarm,
+    /// Show this file in its folder.
+    File(String),
+    /// Read this letter; 0 for the list.
+    Mail(u32),
 }
 
 /// What is known about new versions.
@@ -342,6 +438,8 @@ pub enum Pill {
     Media,
     /// When it starts, and its title.
     Next(i64, String),
+    Download,
+    Call,
     Idle,
 }
 
@@ -368,6 +466,8 @@ pub struct State {
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
+    /// The mouse pointers to choose from, in the accent colour they were drawn for.
+    pub faces: RefCell<Option<(Color, crate::pointer::Faces)>>,
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
@@ -382,6 +482,7 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    pub call: Option<Call>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -434,6 +535,27 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// Apps that were open before the last sign-in and are not now.
+    pub away: Vec<String>,
+
+    // Behind Win+Alt.
+    pub sets: Vec<smooth_core::sets::Set>,
+    /// The workspace that is being changed.
+    pub set_open: Option<usize>,
+    /// A workspace has switched notifications off.
+    pub quiet_set: bool,
+    pub tiling: bool,
+    /// Where the windows in the switcher stand: left, top, right, bottom.
+    pub stands: HashMap<isize, [i32; 4]>,
+    /// The settings wait for a letter.
+    pub letter: Option<Tool>,
+    pub desk: crate::desk::Desk,
+    /// The title and artist they belong to, and the words.
+    pub lyrics: ((String, String), smooth_core::lyrics::Lyrics),
+    pub lyrics_ask: bool,
+    pub downloads: Vec<smooth_core::downloads::Item>,
+    pub finished: Vec<os::downloads::Done>,
+    pub post: crate::post::Post,
 }
 
 impl State {
@@ -441,7 +563,7 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: cfg.look.palette(true, accent),
             cfg,
             look,
             accent,
@@ -459,6 +581,7 @@ impl State {
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),
+            faces: Default::default(),
             wanted: Default::default(),
             track: None,
             players: vec![],
@@ -472,6 +595,7 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            call: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -514,6 +638,19 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            away: vec![],
+            sets: vec![],
+            set_open: None,
+            quiet_set: false,
+            tiling: false,
+            stands: Default::default(),
+            letter: None,
+            desk: Default::default(),
+            lyrics: Default::default(),
+            lyrics_ask: false,
+            downloads: vec![],
+            finished: vec![],
+            post: Default::default(),
         }
     }
     pub fn today(&self) -> Date {
@@ -604,12 +741,16 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.call.is_some() {
+            Pill::Call
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
+        } else if !self.downloads.is_empty() {
+            Pill::Download
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -638,9 +779,10 @@ impl State {
     }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
+        let days = [self.today(), self.today().add(1)];
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
         // Without a time they are kept at midnight.
-        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
+        let own = self.own.iter().filter(|e| minutes(e.start) != 0).flat_map(|e| days.into_iter().filter_map(|d| Some((e.on(d)?, e.title.as_str()))));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
@@ -652,7 +794,7 @@ impl State {
             .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
             .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
             .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
+        v.extend(self.own.iter().enumerate().filter_map(|(i, e)| e.on(day).map(|t| (t, t, e.title.clone(), crate::desk::about(e), Some(i)))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
@@ -702,7 +844,7 @@ mod tests {
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        let own = |title: &str, start| OwnEvent { title: title.into(), start };
+        let own = |title: &str, start| OwnEvent::new(title, start);
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));

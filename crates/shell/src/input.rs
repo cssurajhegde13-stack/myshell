@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Island, Switch, Tool};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -53,7 +53,7 @@ const WINDOW_DRAG: f32 = 14.0;
 const NOTCH: f32 = 92.0;
 
 impl App {
-    fn index(&self, win: isize) -> Option<usize> {
+    pub fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
     }
 
@@ -169,7 +169,7 @@ impl App {
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
-                self.place_caret(n, slot, f, x, true);
+                self.place_caret(n, slot, f, (x, y), true);
             }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Island(i) => {
@@ -385,7 +385,7 @@ impl App {
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
-                self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
+                self.place_caret(n, slot, *f, (x, y), win::held(VK_SHIFT));
                 Grab::Text(*f, slot)
             }
             _ => {
@@ -549,7 +549,14 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Clear => self.set(|c| c.look.smoke = 0.6 * v),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::FolderTint => self.set(|c| {
+                if let Some(t) = smooth_core::folders::tint(&mut c.look) {
+                    *t = smooth_core::folders::DARKEST * v;
+                }
+            }),
+            Slide::Picture => self.set(|c| c.look.picture_shows = 0.05 + 0.85 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -606,7 +613,10 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if self.app_wheel(n, slot, place, delta) {
+            return;
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -643,10 +653,15 @@ impl App {
     // Text.
 
     /// The field that has the caret when nothing else does.
-    fn home_field(&self) -> Option<Field> {
+    pub fn home_field(&self) -> Option<Field> {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Tool(Tool::Notes) => Some(if self.st.desk.open.is_some() { Field::Note } else { Field::NoteFind }),
+            What::Tool(Tool::Calculator) => Some(Field::Calc),
+            What::Tool(Tool::Clock) => Some(Field::Alarm),
+            What::Tool(Tool::Calendar) => Some(Field::Agenda),
+            What::Tool(Tool::Mail) if self.st.cfg.tools.mail.is_empty() => Some(Field::Mail),
             _ => None,
         }
     }
@@ -677,15 +692,20 @@ impl App {
         }
         self.dirty |= topic::EDIT;
     }
-    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, select: bool) {
+    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, (x, y): (f32, f32), select: bool) {
         if self.composing() {
             self.cancel_ime();
         }
-        let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
+        let Some((r, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, s.rect.y), q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
-        let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
-        t.place(sh.char_at(&shown, size, 400, x - left), select);
+        if f == Field::Note {
+            let at = crate::views::notes::at(&sh, &t.text, r.w, x - r.x, y - r.y);
+            t.place(at, select);
+        } else {
+            let shown = if f.secret() { "•".repeat(t.len()) } else { t.text.clone() };
+            t.place(sh.char_at(&shown, size, 400, x - r.x), select);
+        }
         self.dirty |= topic::EDIT;
     }
     /// Typing into a field; `true` when it changed the text.
@@ -704,7 +724,7 @@ impl App {
             VK_C | VK_X | VK_INSERT if ctrl => {
                 let s = t.selected();
                 // A password is never copied out.
-                if !s.is_empty() && f != Field::WifiPassword {
+                if !s.is_empty() && !f.secret() {
                     clipboard::write(host, &clipboard::Clip::Text(s));
                     if k == VK_X {
                         t.insert("");
@@ -779,6 +799,8 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Note => self.note_edited(),
+            Field::Calc => self.calc_edited(),
             _ => {}
         }
     }
@@ -792,10 +814,18 @@ impl App {
             return;
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+        if self.letter_chosen(k) {
+            self.key_used = true;
+            return;
+        }
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }
         let menu = self.shown.menu.is_some();
+        if !menu && self.desk_key(k, ctrl, shift) {
+            self.key_used = true;
+            return;
+        }
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
@@ -1087,6 +1117,12 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Tool(k) => {
+                if let Some(w) = self.tool_key(k) {
+                    toggle(self, w, false);
+                }
+            }
+            Key::Tile(k) => self.tile_key(k),
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
@@ -1153,6 +1189,8 @@ impl App {
             VK_ESCAPE => return self.end_switch(true),
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
+            // In the others the windows are one after the other.
+            VK_UP | VK_DOWN if !matches!(self.st.cfg.tools.switcher, Switch::Grid | Switch::Map) => return self.choose(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
@@ -1270,7 +1308,7 @@ impl App {
             }
             (Ask::Text(t), Act::Field(f)) => {
                 self.set_field(Some(*f));
-                self.st.drafts.insert(*f, TextBox::new(&t));
+                self.st.drafts.entry(*f).or_default().set(&t);
                 self.dirty |= topic::EDIT;
                 self.edited(*f);
             }

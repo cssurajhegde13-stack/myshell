@@ -36,6 +36,8 @@ pub enum Turn {
     Fresh,
 }
 const NEARLY: f32 = 90.0;
+/// Codex is a part of ChatGPT and counts against its plan.
+const CHATGPT: &str = "ChatGPT";
 
 /// What happened between two readings of the same limit, in per cent.
 pub fn turn(was: f32, is: f32) -> Option<Turn> {
@@ -78,10 +80,30 @@ impl Plan {
         let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
         let from = from.into_iter().map(|w| w.current(now));
         match which {
-            Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
+            Number::Fullest | Number::Both => from.max_by(|a, b| a.used.total_cmp(&b.used)),
             Number::Session => from.min_by_key(|w| w.length),
             Number::Week => from.min_by_key(|w| (w.length - 7 * DAY).abs()),
         }
+    }
+}
+
+impl Plan {
+    /// Whether the last reading still says something about a limit. Once its time was up it started over, and what has been used since
+    /// then nobody here knows.
+    pub fn knows(&self, w: &Window, now: i64) -> bool {
+        let age = now - self.seen;
+        let over = (w.resets_at > 0 && now >= w.resets_at) || (w.length > 0 && age >= w.length);
+        !over || age <= 1800
+    }
+    /// The limits to show on the bar, the shortest first.
+    pub fn bar(&self, which: Number, now: i64) -> Vec<Window> {
+        if which != Number::Both {
+            return self.main(which, now).into_iter().collect();
+        }
+        let mut v: Vec<_> = [Number::Session, Number::Week].iter().filter_map(|n| self.main(*n, now)).collect();
+        // Some plans have only one.
+        v.dedup_by_key(|w| w.length);
+        v
     }
 }
 
@@ -219,7 +241,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
             windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
         }
-        (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
+        (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: CHATGPT.into(), maker: CHATGPT.into(), windows, seen, spare: 0 })
     })
 }
 
@@ -249,6 +271,7 @@ pub fn t3(json: &str) -> Option<Plan> {
     let maker = match driver {
         "claudeAgent" => "Claude".into(),
         "opencode" => "OpenCode".into(),
+        "codex" => CHATGPT.into(),
         d => crate::i18n::capital(d),
     };
     let id = match instance {
@@ -261,7 +284,7 @@ pub fn t3(json: &str) -> Option<Plan> {
     }
     Some(Plan {
         id: id.into(),
-        name: if text("displayName").is_empty() { maker.clone() } else { text("displayName").into() },
+        name: if ["", "Codex"].contains(&text("displayName")) { maker.clone() } else { text("displayName").into() },
         maker,
         windows,
         seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
@@ -269,13 +292,29 @@ pub fn t3(json: &str) -> Option<Plan> {
     })
 }
 
+/// What Anthropic answers when a program asks for the limits of an account, kept in a file by that program.
+fn claude_account(v: &Value, seen: i64) -> Option<Plan> {
+    let win = |k: &str, length: i64| {
+        let w = v.get(k)?;
+        let used = num(w, &["utilization"])?.clamp(0.0, 100.0) as f32;
+        Some(Window { label: String::new(), used, resets_at: w.get("resets_at").and_then(moment).unwrap_or(0), length })
+    };
+    let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
+    (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
+    // Windows PowerShell puts a mark in front.
+    let json = json.trim_start_matches('\u{feff}');
     if let Some(p) = t3(json) {
         return vec![p];
     }
     let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    if let Some(p) = claude_account(&v, seen) {
+        return vec![p];
+    }
     let list = match v.get("accounts").unwrap_or(&v) {
         Value::Array(a) => a.clone(),
         one => vec![one.clone()],
@@ -333,6 +372,34 @@ mod tests {
         }
         assert_eq!(merge(vec![line(100_500, 95_000), app()])[0].windows[0].resets_at, 0, "that one was over before");
         assert_eq!(merge(vec![app(), line(120_000, 102_000)])[0].windows, [win(5.0, 120_000, 18000)], "a newer one counts whole");
+    }
+    #[test]
+    fn reads_what_a_program_was_told_about_the_account() {
+        let f = "\u{feff}{\"five_hour\":{\"utilization\":4.0,\"resets_at\":\"1970-01-02T00:00:00+00:00\"},\"seven_day\":{\"utilization\":14.0,\"resets_at\":null},\"seven_day_opus\":null}";
+        let p = own(f, "x.json", 50);
+        assert_eq!((p.len(), p[0].id.as_str(), p[0].seen), (1, "claude", 50));
+        assert_eq!(p[0].windows, [win(4.0, DAY, 18000), win(14.0, 0, 7 * DAY)]);
+    }
+    #[test]
+    fn an_old_reading_does_not_pretend_to_know() {
+        let p = Plan { seen: 1000, ..Default::default() };
+        let (told, untold) = (win(30.0, 5000, 18000), win(30.0, 0, 18000));
+        assert!(p.knows(&told, 4999) && !p.knows(&told, 5001));
+        assert!(p.knows(&told, 2000) && p.knows(&untold, 18999) && !p.knows(&untold, 19000));
+        // Read a moment before the end: next to nothing can have been used since.
+        assert!(Plan { seen: 4000, ..p }.knows(&told, 5001));
+    }
+    #[test]
+    fn the_bar_can_show_both_limits() {
+        let plan = |windows| Plan { windows, ..Default::default() };
+        let (five, week) = (win(30.0, 900, 18000), win(5.0, 9000, 7 * DAY));
+        let p = plan(vec![week.clone(), five.clone()]);
+        assert_eq!(p.bar(Number::Both, 0), [five.clone(), week.clone()]);
+        assert_eq!((p.bar(Number::Week, 0), p.bar(Number::Session, 0)), (vec![week.clone()], vec![five]));
+        assert_eq!(plan(vec![week.clone()]).bar(Number::Both, 0), [week], "one limit is not shown twice");
+        assert_eq!(plan(vec![]).bar(Number::Both, 0), []);
+        let c = crate::config::Config::parse("[ai]\nnumber = \"week\"\n[ai.limits]\ncodex = \"both\"\n").ai;
+        assert_eq!((c.number("claude"), c.number("codex")), (Number::Week, Number::Both));
     }
     #[test]
     fn reads_the_last_codex_line() {

@@ -178,6 +178,16 @@ impl Layer {
     pub fn stretch(&self) -> Result<()> {
         self.brush.SetStretch(CompositionStretch::Fill)
     }
+    /// A soft glow in this colour around everything that is painted, so that it can be read on whatever is behind.
+    pub fn halo(&self, col: Option<smooth_shapes::color::Color>, blur: f32) -> Result<()> {
+        let Some(col) = col else { return self.visual.SetShadow(None) };
+        let s = self.gfx.compositor.CreateDropShadow()?;
+        s.SetMask(&self.brush)?;
+        s.SetBlurRadius(blur)?;
+        s.SetColor(crate::glass::ui_color(col.alpha(1.0)))?;
+        s.SetOpacity(col.a)?;
+        self.visual.SetShadow(&s)
+    }
     /// The device was replaced since this was painted.
     pub fn stale(&self) -> bool {
         self.painted.get() != self.gfx.generation()

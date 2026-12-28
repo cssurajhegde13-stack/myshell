@@ -140,6 +140,8 @@ pub struct Palette {
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
     pub rim: Color,
+    /// Around text, where the glass is too clear to read on.
+    pub halo: Option<Color>,
     pub good: Color,
     pub warn: Color,
     pub bad: Color,
@@ -169,6 +171,7 @@ impl Palette {
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
                 rim: Color::WHITE.alpha(0.16),
+                halo: None,
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
@@ -197,10 +200,24 @@ impl Palette {
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
                 rim: Color::WHITE.alpha(0.7),
+                halo: None,
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),
             }
+        }
+    }
+    /// For glass that hides nothing of what is behind it. `smoke` is how much of a tint is left, 0 for none.
+    pub fn clear(self, smoke: f32) -> Self {
+        let (smoke, w) = (smoke.clamp(0.0, 0.6), |a| Color::WHITE.alpha(a));
+        let own = if self.dark { Color::BLACK } else { Color::WHITE };
+        let p = Self { tint: (own.alpha(smoke), own.alpha(smoke)), rim: w(0.62), halo: Some(own.alpha(0.85)), ..self };
+        if p.dark {
+            // On a picture, grey is harder to read than on dark glass.
+            Self { dim: w(0.86), faint: w(0.68), card: w(0.09), track: w(0.22), well: w(0.10), raised: w(0.26), glow: w(0.13), line: w(0.18), ..p }
+        } else {
+            let b = |a| Color::BLACK.alpha(a);
+            Self { dim: b(0.8), faint: b(0.62), card: w(0.3), track: b(0.16), well: w(0.26), raised: w(0.8), glow: w(0.3), line: b(0.14), ..p }
         }
     }
 }
@@ -232,6 +249,18 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn clear_glass_hides_nothing_and_helps_the_text() {
+        for dark in [true, false] {
+            let was = Palette::new(dark, vivid(rgb(0x3366cc)), 0.62);
+            assert!(was.halo.is_none());
+            let p = was.clear(0.0);
+            assert_eq!((p.tint.0.a, p.tint.1.a), (0.0, 0.0));
+            // What is around the text is its opposite.
+            assert!(p.text.contrast(p.halo.unwrap().alpha(1.0)) > 15.0);
+            assert_eq!(was.clear(9.0).tint.0.a, 0.6);
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {

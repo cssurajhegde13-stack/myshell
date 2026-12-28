@@ -254,6 +254,8 @@ pub fn window_name(w: &Window) -> String {
     match w.length / DAY {
         _ if !w.label.is_empty() => &w.label,
         _ if w.length == 0 => tr("Limit"),
+        _ if w.length == 5 * 3600 => "5-hour limit",
+        _ if w.length == 7 * DAY => "Weekly limit",
         0 | 1 => tr("Session"),
         2..=10 => tr("Week"),
         _ => tr("Month"),
@@ -297,6 +299,11 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     }
     ui.out.body = Some((a, plans_height(st)));
 }
+/// The program of the service an account is with.
+pub fn app_of(st: &State, p: &Plan) -> Option<IconRef> {
+    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
+    app.map(|a| IconRef::App(a.id.clone()))
+}
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
@@ -304,10 +311,10 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
+    let app = app_of(st, p);
     let icon = h.cut_left(22.0);
     match app {
-        Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
+        Some(a) => ui.picture(&a, icon),
         None => letter(ui.p, &c, &p.maker, icon),
     }
     h.cut_left(9.0);
@@ -327,9 +334,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        let known = p.knows(&w, now);
+        let shown = if known { shown } else { 0.0 };
+        ui.right(&if known { percent(shown) } else { "–".into() }, t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
         let left = w.resets_at - now;
         let when = match left {
+            _ if !known => "not known since the last reset".into(),
             _ if w.resets_at == 0 => String::new(),
             1.. => tr("resets in {}").replace("{}", &span(left)),
             _ => tr("just reset").into(),

@@ -6,9 +6,18 @@ Like Smooth, it is free software under the [GNU GPL, version 3](LICENSE); `motio
 What is different so far:
 
 - its own name, program file (`myshell.exe`), settings folder (`%LOCALAPPDATA%\MyShell`, or `MYSHELL_HOME`) and entries in Windows, so it does not touch an installed Smooth;
-- it does not look for updates, because those would be Smooth's.
+- it does not look for updates, because those would be Smooth's;
+- it remembers which apps are open and where, and offers to bring them back after the next sign-in (*Settings → General*, or `myshell --reopen`);
+- the glass can be clear (*Settings → Appearance → Background*): what is behind it is seen as it is, and only the edge bends the light;
+- the folder windows of File Explorer can be made of glass too (*Settings → Appearance → File Explorer*, with a tint of its own; dark mode only).
+- the mouse pointer can have another look in all programs (*Settings → Appearance → Mouse pointer*); quitting MyShell brings back the usual one.
+- the AI limits show the 5-hour and the weekly one side by side, and each account has a choice of what is on the bar (*Settings → AI limits*).
 
-`cargo build -p smooth-shell --profile fast` builds `target\fast\myshell.exe`. The crates keep their names, so that changes to Smooth can be merged.
+**About the glass in File Explorer.** Windows has no setting for it, so MyShell loads a small library of its own (`myshell_pane.dll`, `crates/pane`) into Explorer.
+This is an exception to what is said about other programs below, and it is off until you switch it on. No file of Windows is changed. If Explorer crashes, it switches itself off.
+A big update of Windows may break it. How it is done was learnt from two [Windhawk mods](https://github.com/ramensoftware/windhawk-mods): *Windows 11 File Explorer Styler* by m417z (GPL-3.0) and *Translucent Windows* by Undisputed00x.
+
+`cargo build -p smooth-shell -p smooth-pane --profile fast` builds `target\fast\myshell.exe` and `target\fast\myshell_pane.dll`, which belongs next to it. The crates keep their names, so that changes to Smooth can be merged.
 Everything below is the original description of Smooth.
 
 ---
@@ -27,6 +36,13 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
+
+### Added in MyShell
+
+- Panels for workspaces, notes, a calculator, alarms and a stopwatch, a calendar with bills, music with lyrics (lrclib.net, off by default), downloads (browsers and Steam), and mail (Gmail, iCloud and other IMAP mailboxes; the password is in the Windows vault)
+- Windows that share the screen, six styles of Alt+Tab, the mouse wheel over an app for its own volume
+- Calls in the pill: microphone, sound, devices, hang up
+- Ready-made looks and a picture behind the panels
 
 ## What it does
 

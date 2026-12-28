@@ -11,6 +11,7 @@ This is the map: what the parts are, which rules hold them together, and the rea
    there, on its own thread and at the refresh rate of each screen. A busy program does not make a movement stutter.
 4. **What can be decided without Windows is decided in `core`** and has tests.
 5. **No guest code in other programs.** No injection, no hooks inside other processes, no changed system files.
+   MyShell has one exception, `crates/pane`: glass for File Explorer, which is off unless it is asked for and goes off when Explorer crashes.
 
 ## Crates
 
@@ -21,6 +22,7 @@ compose  glass, text, small moving parts     ┘
 core     settings, dates, search, parsers, which button belongs to which window
 platform windows, keys, sound, media, network, notifications, taskbar, tray
 shell    state, views, input, and the loop that ties them together
+pane     the library that runs inside File Explorer (MyShell only)
 ```
 
 `compose` knows nothing about the shell, `platform` draws nothing, and `core` has no Windows in it.

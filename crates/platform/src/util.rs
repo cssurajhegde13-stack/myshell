@@ -167,6 +167,10 @@ pub fn typed_languages() -> Vec<String> {
     let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
 }
+/// Whether apps are dark; the taskbar has a setting of its own.
+pub fn dark_apps() -> bool {
+    reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
+}
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
@@ -237,6 +241,10 @@ pub fn cursor() -> (i32, i32) {
 /// Whether a key was pressed since this was last asked, whoever has the keyboard.
 pub fn pressed(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(k.0 as i32) != 0 }
+}
+/// Whether it is held down now.
+pub fn down(k: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(k.0 as i32) < 0 }
 }
 pub fn monitor_at(x: i32, y: i32) -> isize {
     unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST).0 as isize }
@@ -316,6 +324,28 @@ pub fn idle_seconds() -> u32 {
     }
 }
 
+/// A number for this sign-in, which stays the same until the user signs out or the computer restarts. The time since the start of
+/// the computer would not do: with fast startup it goes on when the computer is shut down.
+pub fn signed_in() -> i64 {
+    use windows::Win32::Security::Authentication::Identity::*;
+    use windows::Win32::Security::*;
+    unsafe {
+        let mut t = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_err() {
+            return 0;
+        }
+        let (mut s, mut n) = (TOKEN_STATISTICS::default(), 0);
+        let known = GetTokenInformation(t, TokenStatistics, Some(&mut s as *mut _ as _), size_of::<TOKEN_STATISTICS>() as u32, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        let mut d: *mut SECURITY_LOGON_SESSION_DATA = std::ptr::null_mut();
+        if !known || LsaGetLogonSessionData(&s.AuthenticationId, &mut d).is_err() || d.is_null() {
+            return 0;
+        }
+        let at = (*d).LogonTime;
+        let _ = LsaFreeReturnBuffer(d as _);
+        at
+    }
+}
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {
@@ -383,6 +413,13 @@ pub fn give_back() {
     let how = HEAP_OPTIMIZE_RESOURCES_INFORMATION { Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, Flags: 0 };
     unsafe {
         let _ = HeapSetInformation(None, HeapOptimizeResources, Some(&how as *const _ as _), size_of_val(&how));
+    }
+}
+
+/// The sound Windows makes when it has something to say.
+pub fn beep() {
+    unsafe {
+        let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
     }
 }
 

@@ -119,7 +119,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 14] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -133,13 +133,20 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Weather", g::SUN, Act::Open(What::Weather)),
+        ("Bring back last apps", g::WINDOW, Act::Reopen),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() {
+        if name == "Weather" && st.weather.is_none() || matches!(act, Act::Reopen) && st.away.is_empty() {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+        }
+    }
+    for t in smooth_core::config::Tool::ALL.iter().copied().filter(|t| st.cfg.tools.on(*t)) {
+        let name = crate::views::tools::name(t);
+        if let Some(s) = search::score(q, name) {
+            v.push(hit(name, smooth_core::APP, IconRef::Glyph(crate::views::tools::glyph(t)), tr("Command"), Act::Open(What::Tool(t)), s - 28));
         }
     }
     for (name, url, glyph) in PAGES {

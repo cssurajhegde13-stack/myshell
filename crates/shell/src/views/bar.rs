@@ -97,7 +97,7 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let all: Vec<_> = on_bar(st).map(|(p, all)| format!("{} {}", p.name, all.iter().map(|w| format!("{} {}", short(w), share(st, p, w))).collect::<Vec<_>>().join(", "))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
@@ -119,6 +119,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Reopen => Act::Reopen,
+                        To::File(p) => Act::Reveal(p.clone()),
+                        To::Mail(uid) => Act::Do(Do::MailRead(*uid)),
+                        To::Alarm => Act::Do(Do::AlarmStop(false)),
                     },
                 )
             }
@@ -126,6 +130,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
+            Pill::Call => (format!("{}: on a call", st.call.as_ref()?.name), Act::Toggle(What::Quick(Quick::Call))),
+            Pill::Download => (format!("Download: {}", st.downloads.first()?.name), Act::Toggle(What::Tool(smooth_core::config::Tool::Downloads))),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
@@ -144,12 +150,29 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     }
 }
 
-/// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+/// The AI accounts on the bar, each with the limits to show of it.
+fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, Vec<smooth_core::usage::Window>)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).map(|(p, _)| (p, p.bar(st.cfg.ai.number(&p.id), utc(st)))).filter(|x| !x.1.is_empty())
 }
 
+/// How far a limit of an account is used, or a dash when the last reading is too old to say.
+fn share(st: &State, p: &smooth_core::usage::Plan, w: &smooth_core::usage::Window) -> String {
+    match p.knows(w, utc(st)) {
+        true => percent(st.cfg.ai.shown(w.used / 100.0)),
+        false => "–".into(),
+    }
+}
+/// How long a limit runs, in the fewest letters.
+fn short(w: &smooth_core::usage::Window) -> String {
+    match w.length {
+        _ if !w.label.is_empty() => w.label.clone(),
+        0 => tr("Limit").into(),
+        n if n == 7 * 86400 => "week".into(),
+        n if n < 86400 => format!("{}h", (n + 1800) / 3600),
+        n => format!("{}d", n / 86400),
+    }
+}
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
@@ -376,29 +399,53 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let mut any = false;
             let cfg = &st.cfg.ai;
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
-                // One small thing, quiet until a limit is nearly used up. The rest is a click away.
+                // One small thing, quiet until a limit is nearly used up. The rest is a click away. Where an account has two limits
+                // to show, it has a mark of its own.
                 f.x = (f.h - 24.0) / 2.0;
-                f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
-                        let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
-                    }
-                });
+                let all: Vec<_> = on_bar(st).map(|x| x.1).collect();
+                let marks = if all.iter().any(|x| x.len() > 1) { all } else { vec![all.concat()] };
+                for (n, mark) in marks.iter().enumerate() {
+                    f.gap(if n > 0 { 6.0 } else { 0.0 });
+                    f.add(24.0, |ui, r| {
+                        for (i, w) in mark.iter().take(3).enumerate() {
+                            let v = w.used / 100.0;
+                            ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                        }
+                    });
+                }
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
-            for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
-                let shown = cfg.shown(v);
-                f.gap(if any { 12.0 } else { 0.0 });
+            for (p, all) in on_bar(st) {
+                f.gap(if any { 14.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                // Two rings are hard to tell from two others. Without the name, the icon says whose they are.
+                let face = super::widgets::app_of(st, p).filter(|_| cfg.detail == Detail::Numbers);
+                f.add(20.0, |ui, r| {
+                    if let Some(i) = &face {
+                        return ui.picture(i, r.center(20.0, 20.0));
+                    }
+                    let two = all.len() > 1;
+                    for (i, w) in all.iter().enumerate() {
+                        let v = w.used / 100.0;
+                        ui.p.ring(r.cx(), r.cy(), if two { 9.0 - 4.2 * i as f32 } else { 8.5 }, if two { 2.5 } else { 3.0 }, cfg.shown(v), load_color(&c, v), load_track(&c, v));
+                    }
+                });
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                for (i, w) in all.iter().enumerate() {
+                    f.gap(if i > 0 { 8.0 } else { 0.0 });
+                    // Two numbers have to say which is which.
+                    if all.len() > 1 {
+                        f.text(&short(w), 12.5, 400, c.dim);
+                        f.gap(4.0);
+                    }
+                    let v = w.used / 100.0;
+                    f.sized(&share(st, p, w), "88%", 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+                }
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);
@@ -717,6 +764,55 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
+        }
+        Pill::Call => {
+            let Some(k) = &st.call else { return };
+            f.gap(10.0);
+            f.add(28.0, |ui, r| ui.picture(&IconRef::App(k.exe.clone()), r.center(28.0, 28.0)));
+            f.gap(10.0);
+            let sub = super::call::long(k);
+            let w = f.sh.measure(k.name, 13.0, 600, None).0.max(f.sh.measure(&sub, 11.5, 400, None).0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(k.name, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            f.gap(10.0);
+            let mic = st.sound.mic_muted == Some(true);
+            let two = [
+                (if mic { g::MIC_OFF } else { g::MIC }, mic, if mic { "Turn the microphone on" } else { "Turn the microphone off" }, Do::CallMic),
+                (if k.deaf { g::MUTE } else { g::HEADPHONES }, k.deaf, if k.deaf { "Turn the sound on" } else { "Turn the sound off" }, Do::CallSound),
+            ];
+            for (glyph, off, label, act) in two {
+                f.add(32.0, |ui, r| {
+                    let r = r.center(30.0, 30.0);
+                    ui.p.icon(glyph, r, 15.0, if off { c.warn } else { c.text });
+                    ui.spot(r, label, 15.0, Act::Do(act));
+                });
+            }
+            f.gap(8.0);
+        }
+        Pill::Download => {
+            let Some(i) = st.downloads.first() else { return };
+            f.gap(10.0);
+            f.add(28.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, i.share().unwrap_or(0.0), c.accent, c.track);
+                ui.p.icon(g::DOWNLOAD, r, 11.0, c.dim);
+            });
+            f.gap(10.0);
+            let mut sub = match i.share() {
+                Some(s) => percent(s),
+                None => bytes(i.have),
+            };
+            if i.speed > 1000.0 {
+                sub += &format!(" · {}/s", bytes(i.speed as u64));
+            }
+            let name = if st.downloads.len() > 1 { format!("{} (+{})", i.name, st.downloads.len() - 1) } else { i.name.clone() };
+            let w = f.sh.measure(&name, 13.0, 600, None).0.ceil() + 2.0;
+            f.add(w.clamp(130.0, 210.0), |ui, r| {
+                ui.text(&name, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            f.gap(18.0);
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;

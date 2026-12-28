@@ -34,6 +34,7 @@ pub enum Msg {
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
+    Folders(os::pane::Event),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
@@ -67,6 +68,15 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    ChosenPicture(String),
+    /// Of whose mailbox.
+    Mail(String, os::mail::Event),
+    /// The button for ending the call was not found.
+    NoHangUp,
+    /// For which title and artist, and what was found.
+    Lyrics((String, String), smooth_core::lyrics::Lyrics),
+    Downloads(os::downloads::Event),
+    Finished(Vec<os::downloads::Done>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -528,6 +538,26 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     });
 }
 
+pub fn choose_picture(link: &Link) {
+    let link = link.clone();
+    thread("picture", move || {
+        if let Some(p) = crate::pick::file() {
+            link.send(Msg::ChosenPicture(p));
+        }
+    });
+}
+pub fn lyrics(link: &Link, song: (String, String), duration: f64) {
+    use smooth_core::lyrics;
+    let link = link.clone();
+    thread("lyrics", move || {
+        let found = os::web::get(&lyrics::url(&song.0, &song.1)).map(|j| lyrics::choose(&j, duration)).unwrap_or_default();
+        link.send(Msg::Lyrics(song, found));
+    });
+}
+pub fn finished(link: &Link) {
+    let link = link.clone();
+    thread("finished", move || link.send(Msg::Finished(os::downloads::recent(12))));
+}
 /// Let the user choose a picture for an app.
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
