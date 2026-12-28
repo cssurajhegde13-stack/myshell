@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
+/// Whether to look for new versions at all. Off: the releases below are those of Smooth, and one of them would take the place of this program.
+/// Before this is switched on, `REPO` and `FILE` have to name releases of our own.
+pub const UPDATES: bool = false;
 /// Where releases come from.
 pub const REPO: &str = "fursonek/smooth";
 /// The file of a release that is the program.

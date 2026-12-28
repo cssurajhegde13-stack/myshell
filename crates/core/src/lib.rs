@@ -25,4 +25,6 @@ pub mod usage;
 pub use smooth_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth";
+pub const APP: &str = "MyShell";
+/// The program this one is made from. Its name is what the texts and their translations are written with, see `i18n::tr`.
+pub const ORIGIN: &str = "Smooth";

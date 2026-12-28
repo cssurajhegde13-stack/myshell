@@ -8,7 +8,7 @@
 //! commas between them. They are understood next to the English ones.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// What the user's setting says to follow the system.
 pub const AUTO: &str = "auto";
@@ -292,7 +292,16 @@ pub fn decimal_comma() -> bool {
 }
 
 pub fn tr(en: &'static str) -> &'static str {
-    current().texts().one.get(en).copied().unwrap_or(en)
+    named(current().texts().one.get(en).copied().unwrap_or(en))
+}
+/// Our name instead of the one the texts were written with. The files in `lang/` stay as they are, so changes to them can still be taken over.
+fn named(t: &'static str) -> &'static str {
+    static DONE: Mutex<Option<HashMap<&'static str, &'static str>>> = Mutex::new(None);
+    if !t.contains(crate::ORIGIN) {
+        return t;
+    }
+    let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+    done.get_or_insert_default().entry(t).or_insert_with(|| t.replace(crate::ORIGIN, crate::APP).leak())
 }
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {
@@ -460,6 +469,12 @@ mod tests {
         set_language("fr");
         assert_eq!([plural(0, "day", "days"), plural(1, "day", "days"), plural(2, "day", "days")], ["0 jour", "1 jour", "2 jours"].map(String::from));
         set_language("en");
+    }
+    #[test]
+    fn texts_carry_our_name() {
+        assert_eq!(named("Smooth is still running"), "MyShell is still running");
+        assert_eq!(named("Smoothを更新"), "MyShellを更新");
+        assert_eq!(named("Settings"), "Settings");
     }
     #[test]
     fn catalogs_are_whole() {

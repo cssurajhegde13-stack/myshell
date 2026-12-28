@@ -1,3 +1,18 @@
+# MyShell
+
+**This is a changed version of [Smooth](https://github.com/fursonek/smooth) 0.6.0 by fursonek and contributors.** Changes began on 29 December 2026.
+Like Smooth, it is free software under the [GNU GPL, version 3](LICENSE); `motion`, `shapes` and `compose` stay under MIT or Apache 2.0.
+
+What is different so far:
+
+- its own name, program file (`myshell.exe`), settings folder (`%LOCALAPPDATA%\MyShell`, or `MYSHELL_HOME`) and entries in Windows, so it does not touch an installed Smooth;
+- it does not look for updates, because those would be Smooth's.
+
+`cargo build -p smooth-shell --profile fast` builds `target\fast\myshell.exe`. The crates keep their names, so that changes to Smooth can be merged.
+Everything below is the original description of Smooth.
+
+---
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
