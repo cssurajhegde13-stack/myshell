@@ -235,6 +235,30 @@ impl Palette {
         let halo = if self.dark { Color::BLACK } else { Color::WHITE }.alpha(0.85 * (1.0 - more).powi(2));
         Self { tint: (own.alpha(a), own.alpha(a)), halo: (halo.a > 0.03).then_some(halo), ..p }
     }
+    /// For glass that takes the colours of what is behind it and darkens them: from 0, just enough to read on a white
+    /// page, to 1, nearly black. In a light theme it is the other way round.
+    pub fn deep(self, more: f32) -> Self {
+        let w = |a| Color::WHITE.alpha(a);
+        let a = 0.46 + 0.48 * more.clamp(0.0, 1.0);
+        if self.dark {
+            Self {
+                tint: (Color::BLACK.alpha(a), Color::BLACK.alpha(a)),
+                rim: w(0.09),
+                dim: w(0.72),
+                faint: w(0.5),
+                card: w(0.09),
+                track: w(0.14),
+                well: w(0.09),
+                raised: w(0.2),
+                glow: w(0.09),
+                line: w(0.1),
+                ..self
+            }
+        } else {
+            let t = Color::WHITE.alpha((a + 0.1).min(0.96));
+            Self { tint: (t, t), dim: Color::BLACK.alpha(0.7), faint: Color::BLACK.alpha(0.54), ..self }
+        }
+    }
     /// For glass that blurs what is behind it and keeps its colours. White letters have to be readable on a white page
     /// too, so some of the tint stays: `more` goes from 0, that little, to 1, nearly solid.
     pub fn frosted(self, more: f32) -> Self {
@@ -277,6 +301,19 @@ mod tests {
                 }
             }
             assert!(was.frosted(0.0).tint.0.a < was.frosted(0.5).tint.0.a && was.frosted(9.0) == was.frosted(1.0));
+        }
+    }
+    #[test]
+    fn deep_glass_can_be_read_on_whatever_is_behind_it() {
+        for dark in [true, false] {
+            let was = Palette::new(dark, vivid(rgb(0x3366cc)), 0.62);
+            let worst = if dark { Color::WHITE } else { Color::BLACK };
+            for more in [0.0, 0.1, 1.0] {
+                let p = was.deep(more);
+                let seen = worst.mix(p.tint.0.alpha(1.0), p.tint.0.a);
+                assert!(p.text.contrast(seen) >= 3.0, "{dark} {more}: {}", p.text.contrast(seen));
+            }
+            assert!(was.deep(0.0).tint.0.a < was.deep(0.5).tint.0.a && was.deep(9.0) == was.deep(1.0));
         }
     }
     #[test]

@@ -312,9 +312,34 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.glow = None;
         s.value = v;
     }
+    /// A tall slider: full where it is white, with its value written in it.
+    pub fn level(&mut self, r: Rect, value: f32, glyph: char, label: &str, slide: Slide) {
+        let v = value.clamp(0.0, 1.0);
+        let (q, full) = ((r.h * 0.34).min(17.0), self.c.text);
+        let on = if self.c.dark { smooth_core::color::rgb(0x141416) } else { Color::WHITE };
+        self.p.fill(r, q, self.c.track);
+        let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
+        self.p.clip(fill);
+        self.p.fill(r, q, full);
+        self.p.unclip();
+        self.p.icon(glyph, rect(r.x + 2.0, r.y, r.h, r.h), 19.0, on);
+        let n = rect(r.right() - 58.0, r.y, 42.0, r.h);
+        self.right(&format!("{}", (v * 100.0).round() as u32), n, 14.0, 600, if fill.right() > n.right() - 12.0 { on } else { full });
+        let s = self.spot(r, label, q, Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        let mut room = r.inset(3.0, 3.0);
+        let mut cells = room.columns(items.len(), 3.0);
+        // Words of very different length share the room by what they need.
+        let need: Vec<f32> = items.iter().map(|i| self.p.measure(&i.0, 12.5, 600) + 10.0).collect();
+        if need.iter().zip(&cells).any(|(n, c)| *n > c.w) {
+            let spare = (room.w - 3.0 * (items.len() - 1) as f32 - need.iter().sum::<f32>()) / items.len() as f32;
+            cells = need.iter().map(|n| (room.cut_left(n + spare), room.cut_left(3.0)).0).collect();
+        }
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);

@@ -11,6 +11,13 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+const HEAD: f32 = 34.0;
+const WIDE: f32 = 64.0;
+const TILE: f32 = 60.0;
+const LEVEL: f32 = 48.0;
+const GAP: f32 = 8.0;
+/// Three rows of small tiles and what is under them.
+const TILES: f32 = 3.0 * TILE + 2.0 * GAP;
 /// The part about staying awake in the power panel.
 /// The devices that say how full they are.
 fn charged(st: &State) -> impl Iterator<Item = (&str, u8)> {
@@ -69,7 +76,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 3.0 * 62.0 + 2.0 * 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + HEAD + 2.0 * (WIDE + GAP) + TILES + 12.0 + sliders * (LEVEL + GAP) + if n > 0.0 { 28.0 + n * 42.0 } else { 0.0 } + 4.0 + 40.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -131,30 +138,31 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
 #[allow(clippy::too_many_arguments)]
 fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
-    ui.p.fill(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card });
-    let s = ui.spot(r, &format!("{title}: {sub}"), 17.0, act);
+    ui.p.fill(r, 21.0, c.card);
+    let s = ui.spot(r, &format!("{title}: {sub}"), 21.0, act);
     s.role = Role::Toggle(on);
-    let mut a = r.inset(11.0, 0.0);
-    let i = a.cut_left(36.0).center(36.0, 36.0);
-    ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
-    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
-    a.cut_left(10.0);
+    let mut a = r.inset(12.0, 0.0);
+    let i = a.cut_left(42.0).center(42.0, 42.0);
+    ui.p.circle(i.cx(), i.cy(), 21.0, if on { c.accent } else { c.track });
+    ui.p.icon(glyph, i, 18.0, if on { c.on_accent } else { c.text });
+    a.cut_left(13.0);
     if let Some(m) = more {
-        let b = a.cut_right(22.0);
-        ui.p.icon(g::RIGHT, b, 11.0, c.dim);
-        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &format!("{title}: {}", tr("more")), 17.0, m);
+        let b = a.cut_right(26.0);
+        ui.p.icon(g::RIGHT, b, 14.0, c.dim);
+        ui.spot(rect(b.x - 10.0, r.y, r.right() - b.x + 10.0, r.h), &format!("{title}: {}", tr("more")), 21.0, m);
     }
-    ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
-    ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
+    ui.text(title, rect(a.x, a.cy() - 19.0, a.w, 19.0), 14.0, 700, c.text);
+    ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 17.0), 12.5, 400, c.dim);
 }
 
 pub(super) fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
     let c = ui.c;
     let lit = on == Some(true);
-    ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
-    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
-    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
-    let s = ui.spot(r, label, 15.0, act);
+    let ink = if lit { c.on_accent } else { c.text };
+    ui.p.fill(r, 18.0, if lit { c.accent } else { c.card });
+    ui.p.icon(glyph, rect(r.x, r.y + (r.h - 60.0) / 2.0 + 9.0, r.w, 24.0), 18.0, ink);
+    ui.center(label, rect(r.x + 3.0, r.bottom() - (r.h - 60.0) / 2.0 - 25.0, r.w - 6.0, 16.0), 11.0, 600, ink);
+    let s = ui.spot(r, label, 18.0, act);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
@@ -171,15 +179,16 @@ pub fn mode_name(m: Mode) -> &'static str {
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
-    let row = a.cut_top(62.0).columns(2, 8.0);
+    top(ui, a.cut_top(HEAD));
+    let row = a.cut_top(WIDE);
     let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
     match n.wifi {
         Some(on) if n.wireless || n.name.is_empty() => {
-            wide(ui, row[0], if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
+            wide(ui, row, if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
         }
         w => wide(
             ui,
-            row[0],
+            row,
             net_glyph(st),
             tr("Network"),
             name,
@@ -188,6 +197,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
             w.map(|_| Act::Open(What::Quick(Quick::Wifi))),
         ),
     }
+    a.cut_top(GAP);
     let bt = n.bluetooth.unwrap_or(false);
     let named;
     let sub = match n.devices.iter().find(|d| d.connected) {
@@ -202,52 +212,40 @@ fn main(ui: &mut Ui, mut a: Rect) {
         },
         None => tr("On"),
     };
-    wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
-    a.cut_top(8.0);
-    let row = a.cut_top(62.0).columns(2, 8.0);
-    let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
-    wide(
-        ui,
-        row[0],
-        if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER },
-        tr("Sound"),
-        out.map_or(tr("No output"), |d| &d.name),
-        !st.sound.muted && out.is_some(),
-        Act::Mute,
-        Some(Act::Open(What::Quick(Quick::Sound))),
-    );
-    let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
-    let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
-    wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
-    a.cut_top(8.0);
-    let row = a.cut_top(62.0).columns(2, 8.0);
-    let on = st.awake.is_some();
-    wide(ui, row[0], g::CUP, "Stay awake", &awake(st), on, Act::Awake((!on).then_some(0)), Some(Act::Open(What::Quick(Quick::Power))));
-    wide(ui, row[1], g::TEXT, "Copy text", "From the screen", false, Act::ScreenWords, None);
-    a.cut_top(12.0);
-    if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
-        a.cut_top(10.0);
-    }
-    let mut volume = a.cut_top(38.0);
-    let button = volume.cut_right(38.0);
-    volume.cut_right(6.0);
-    ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
-    a.cut_top(10.0);
+    wide(ui, a.cut_top(WIDE), g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
+    a.cut_top(GAP);
 
+    // The mixer takes the place of the tiles, so that the volume stays under the pointer.
     let label = tr("Volume mixer");
-    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
-    toggle.role = Role::Toggle(st.mixer);
-    toggle.tip = Some(label.into());
-
-    // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(152.0);
+    let mut tiles = a.cut_top(TILES);
+    a.cut_top(12.0);
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-        tiles.cut_bottom(12.0);
         ui.out.body = Some((tiles, session_height(st)));
     } else {
         shortcuts(ui, tiles);
+    }
+    let beside = |ui: &mut Ui, r: Rect, glyph: char, label: &str, act: Act| {
+        ui.p.fill(r, 17.0, ui.c.card);
+        ui.p.icon(glyph, r, 17.0, ui.c.text);
+        ui.spot(r, label, 17.0, act).tip = Some(label.into());
+    };
+    let mut volume = a.cut_top(LEVEL);
+    let button = volume.cut_right(LEVEL);
+    volume.cut_right(GAP);
+    ui.level(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, volume_glyph(st), tr("Volume"), Slide::Volume);
+    beside(ui, button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
+    if let Some(s) = ui.out.spots.last_mut() {
+        s.role = Role::Toggle(st.mixer);
+    }
+    a.cut_top(GAP);
+    if let Some(s) = brightness(st, ui.ctx) {
+        let mut light = a.cut_top(LEVEL);
+        let button = light.cut_right(LEVEL);
+        light.cut_right(GAP);
+        ui.level(light, s.level, g::SUN, tr("Brightness"), Slide::Brightness(s.monitor));
+        beside(ui, button, g::NIGHT, tr("Night light"), Act::Url("ms-settings:nightlight".into()));
+        a.cut_top(GAP);
     }
     let icons = tray(st);
     if !icons.is_empty() {
@@ -261,21 +259,48 @@ fn main(ui: &mut Ui, mut a: Rect) {
                 tray_icon(ui, *i, r.center(38.0, 38.0));
             }
         }
-        a.cut_top(8.0);
     }
-    let mut foot = a.cut_top(36.0);
-    ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
-    ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
-    ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+    a.cut_top(4.0);
+    let foot = a.cut_top(40.0).columns(2, GAP);
+    for (r, label, page) in [(foot[0], "Look", Page::Look), (foot[1], "All settings", Page::General)] {
+        ui.p.fill(r, 17.0, c.card);
+        ui.center(label, r, 13.0, 600, c.text);
+        ui.spot(r, label, 17.0, Act::Open(What::Settings(page)));
+    }
+}
+
+/// How full the battery is, or else the day, and what ends the session.
+fn top(ui: &mut Ui, a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = rect(a.x + 4.0, a.y - 4.0, a.w - 4.0, 30.0);
+    ui.icon_button(a.cut_right(32.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
+    ui.icon_button(a.cut_right(32.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+    let big = match &st.battery {
+        Some(b) => smooth_core::i18n::percent(b.percent),
+        None => st.clock(smooth_core::date::minutes(st.now)),
+    };
+    ui.text(&big, a.cut_left(ui.p.measure(&big, 20.0, 700) + 2.0), 20.0, 700, c.text);
+    a.cut_left(10.0);
     if let Some(b) = &st.battery {
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, c.text);
-        foot.cut_left(6.0);
-        let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
-        ui.text(&(smooth_core::i18n::percent(b.percent) + &left), foot, 12.5, 400, c.dim);
-    } else if let Some(m) = st.in_use.microphone.first() {
-        ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
-        foot.cut_left(6.0);
-        ui.text(&tr("{} is listening").replace("{}", &st.app_name(m)), foot, 12.5, 400, c.dim);
+        ui.p.icon(battery_glyph(b), a.cut_left(24.0), 18.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+        a.cut_left(9.0);
+    }
+    if let Some(m) = st.in_use.microphone.first() {
+        ui.p.icon(g::MIC, a.cut_left(16.0), 14.0, c.warn);
+        a.cut_left(5.0);
+        return ui.text(&tr("{} is listening").replace("{}", &st.app_name(m)), a, 12.5, 400, c.dim);
+    }
+    let sub = st.battery.as_ref().map_or_else(|| smooth_core::i18n::long_date(smooth_core::date::Date::of(st.now)), battery_says);
+    ui.text(&sub, a, 12.5, 400, c.dim);
+}
+
+fn battery_says(b: &smooth_platform::power::Battery) -> String {
+    if b.charging {
+        tr("Charging").to_string()
+    } else if b.plugged {
+        tr("Plugged in").to_string()
+    } else {
+        b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::i18n::span(m as i64 * 60)))
     }
 }
 
@@ -291,27 +316,34 @@ fn awake(st: &State) -> String {
 fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
-    let tiles: [(char, &str, Option<bool>, Act); 8] = [
+    let up = st.awake.is_some();
+    let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
+    let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
+    let tiles: [(char, &str, Option<bool>, Act); 12] = [
+        (if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER }, tr("Sound"), None, Act::Open(What::Quick(Quick::Sound))),
+        (if saver { g::LEAF } else { g::SPEED }, tr("Power"), saver.then_some(true), Act::Open(What::Quick(Quick::Power))),
+        (g::CUP, "Stay awake", Some(up), Act::Awake((!up).then_some(0))),
         (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
+        (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
+        (g::TEXT, "Copy text", None, Act::ScreenWords),
+        (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
         (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
             let dark = c.dark;
             Act::Set(Rc::new(move |c| c.look.theme = if dark { smooth_core::config::Theme::Light } else { smooth_core::config::Theme::Dark }))
         }),
-        (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
-        (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
+        (g::MUTE, tr("Mute"), Some(st.sound.muted), Act::Mute),
         (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
     ];
     let mut it = tiles.into_iter();
-    for _ in 0..2 {
-        for r in a.cut_top(66.0).columns(4, 8.0) {
+    for _ in 0..3 {
+        for r in a.cut_top(TILE).columns(4, GAP) {
             if let Some((gl, l, on, act)) = it.next() {
                 small(ui, r, gl, l, on, act);
             }
         }
-        a.cut_top(8.0);
+        a.cut_top(GAP);
     }
 }
 
@@ -373,14 +405,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
         ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, col, c.track);
         r.cut_left(12.0);
         ui.text(&smooth_core::i18n::percent(b.percent), rect(r.x, r.cy() - 21.0, r.w, 22.0), 17.0, 600, c.text);
-        let sub = if b.charging {
-            tr("Charging").to_string()
-        } else if b.plugged {
-            tr("Plugged in").to_string()
-        } else {
-            b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::i18n::span(m as i64 * 60)))
-        };
-        ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
+        ui.text(&battery_says(b), rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
     }
     if let Some(m) = st.mode {
         ui.text(tr("Mode"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);

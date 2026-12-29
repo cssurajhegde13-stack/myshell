@@ -331,7 +331,7 @@ fn make(h: HWND, dpi: u32) -> Result<Sheet> {
             let root = c.CreateContainerVisual()?;
             root.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
             root.SetOpacity(0.0)?;
-            let lens = liquid::lens(&c, &expr, &behind, k, Some(SOFT))?;
+            let (lens, _) = liquid::lens(&c, &expr, &behind, k, Some(SOFT))?;
             lens.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             root.Children()?.InsertAtTop(&lens)?;
             let geo = c.CreateRoundedRectangleGeometry()?;

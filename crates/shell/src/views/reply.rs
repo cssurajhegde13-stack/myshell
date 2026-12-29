@@ -104,6 +104,9 @@ pub fn peek(ui: &mut Ui) {
         f.cut_right(8.0);
     }
     ui.button(f.cut_right(84.0), None, tr("Open"), Kind::Normal, super::bar::leads(t));
+    // The cross above clears the message, this only puts it away.
+    f.cut_right(8.0);
+    ui.button(f.cut_right(84.0), None, tr("Close"), Kind::Normal, Act::Close);
     let all = words(ui.p.shared(), &whole(t));
     if all > 0.0 {
         a.cut_bottom(12.0);

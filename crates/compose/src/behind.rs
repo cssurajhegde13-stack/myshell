@@ -2,6 +2,7 @@
 //! comes heavily blurred. What is used here is what the system's own task view is made of, found by number instead of
 //! by name, so every step may fail; then there is no such picture and the glass is made without.
 use std::ffi::c_void;
+use std::sync::{Arc, Mutex};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -89,7 +90,7 @@ pub struct Behind {
 }
 
 /// Every window's content is live, but where they are is only looked up when somebody asks.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Ask {
     id: isize,
     /// Our own windows, which are not to be seen in it.
@@ -98,6 +99,55 @@ pub struct Ask {
     under: Option<isize>,
     /// The screen: left, top, width, height.
     screen: (i32, i32, i32, i32),
+    /// Where on the desktop somebody looks through it.
+    places: Arc<Mutex<Vec<RECT>>>,
+}
+impl PartialEq for Ask {
+    fn eq(&self, o: &Ask) -> bool {
+        (self.id, &self.without, self.under, self.screen) == (o.id, &o.without, o.under, o.screen)
+    }
+}
+
+fn meet(a: &RECT, b: &RECT) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+fn holds(a: &RECT, b: &RECT) -> bool {
+    a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
+}
+/// Which of these windows, the topmost first, can be seen at these places: where they are, and whether nothing shines
+/// through them.
+fn seen(places: &[RECT], windows: impl Iterator<Item = Option<(RECT, bool)>>) -> Vec<bool> {
+    let mut open = places.to_vec();
+    let look = |w: Option<(RECT, bool)>| {
+        let Some((r, solid)) = w.filter(|(r, _)| open.iter().any(|p| meet(p, r))) else { return false };
+        if solid {
+            open.retain(|p| !holds(&r, p));
+        }
+        true
+    };
+    windows.map(look).collect()
+}
+/// Where a window is, and whether nothing shines through it. `None` if there is nothing to see of it.
+fn place(h: HWND) -> Option<(RECT, bool)> {
+    unsafe {
+        let style = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        // What lets every click through is a shadow, or the drawings of some helper, as large as the screen and mostly empty.
+        if style.contains(WS_EX_TRANSPARENT) || cloaked != 0 || IsIconic(h).as_bool() {
+            return None;
+        }
+        // Without the frame nobody sees, which reaches a few pixels further.
+        let mut r = RECT::default();
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(h, &mut r).ok()?;
+        }
+        // Folder windows can be made of glass, too.
+        let mut class = [0u16; 32];
+        let n = GetClassNameW(h, &mut class) as usize;
+        let folder = String::from_utf16_lossy(&class[..n]) == "CabinetWClass";
+        Some((r, !folder && !style.contains(WS_EX_LAYERED)))
+    }
 }
 
 impl Ask {
@@ -106,6 +156,13 @@ impl Ask {
         let Some(update) = call(164) else { return false };
         let (x, y, w, h) = self.screen;
         let mut without: Vec<HWND> = self.without.iter().map(|h| HWND(*h as _)).collect();
+        // Kept to the end: two at a time could leave the older answer standing.
+        let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(h) = self.under {
+            let mut r = RECT::default();
+            let _ = unsafe { GetWindowRect(HWND(h as _), &mut r) };
+            *places = vec![r];
+        }
         let mut next = self.under.map(|h| HWND(h as _));
         // The order may change on the way, so there has to be an end.
         for _ in 0..2000 {
@@ -115,6 +172,13 @@ impl Ask {
             }
             next = unsafe { GetWindow(h, GW_HWNDPREV) }.ok().filter(|h| !h.is_invalid());
         }
+        // Every window in the picture is drawn again for each of the hundreds of pieces that a lens is made of, seen or
+        // not, and that for every picture on the screen. So only those are in it that can be seen through the glass.
+        let after = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDNEXT) }.ok().filter(|h| !h.is_invalid());
+        let first = unsafe { GetTopWindow(None) }.ok();
+        let others: Vec<HWND> = std::iter::successors(first, after).take(4000).filter(|h| unsafe { IsWindowVisible(*h) }.as_bool() && !without.contains(h)).collect();
+        let shown = seen(&places, others.iter().map(|h| place(*h)));
+        without.extend(others.iter().zip(shown).filter(|(_, s)| !s).map(|(h, _)| *h));
         let (from, size) = (RECT { left: x, top: y, right: x + w, bottom: y + h }, SIZE { cx: w, cy: h });
         unsafe {
             let update = std::mem::transmute::<unsafe extern "system" fn() -> isize, Update>(update);
@@ -157,7 +221,8 @@ impl Behind {
                 return None;
             }
             let v = IUnknown::from_raw(v);
-            let ask = Ask { id, without, under, screen };
+            let whole = RECT { left: screen.0, top: screen.1, right: screen.0 + screen.2, bottom: screen.1 + screen.3 };
+            let ask = Ask { id, without, under, screen, places: Arc::new(Mutex::new(vec![whole])) };
             let made = (|| -> Result<Visual> {
                 let host = dev.CreateVisual()?;
                 // The windows, then the desktop under them.
@@ -180,6 +245,15 @@ impl Behind {
     pub fn holds(&self) -> bool {
         unsafe { IsWindow(Some(self.desktop.win)) }.as_bool()
     }
+    /// Where glass is on this screen, in its pixels: left, top, right, bottom.
+    pub fn look_at(&self, places: &[(i32, i32, i32, i32)]) {
+        let (x, y, ..) = self.ask.screen;
+        let new: Vec<RECT> = places.iter().map(|p| RECT { left: x + p.0, top: y + p.1, right: x + p.2, bottom: y + p.3 }).collect();
+        let was = std::mem::replace(&mut *self.ask.places.lock().unwrap_or_else(|e| e.into_inner()), new.clone());
+        if was != new {
+            self.ask.again();
+        }
+    }
     pub fn ask(&self) -> Ask {
         self.ask.clone()
     }
@@ -189,6 +263,21 @@ impl Drop for Behind {
         unsafe {
             let _ = DwmUnregisterThumbnail(self.ask.id);
         }
+    }
+}
+
+/// Two pictures: one for the bar and one for what opens over the windows. With only one, every piece of the bar would
+/// draw the windows behind a panel.
+pub struct Both {
+    pub low: Behind,
+    pub high: Behind,
+}
+impl Both {
+    pub fn new(c: &Compositor, show: isize, input: isize, screen: (i32, i32, i32, i32)) -> Option<Both> {
+        Some(Both { low: Behind::new(c, show, input, screen)?, high: Behind::new(c, show, input, screen)? })
+    }
+    pub fn holds(&self) -> bool {
+        self.low.holds() && self.high.holds()
     }
 }
 
@@ -202,4 +291,24 @@ fn build() -> u32 {
         f(&mut v);
     }
     v.3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_what_reaches_under_the_glass_counts() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let bar = r(0, 1030, 1920, 1076);
+        assert!(!meet(&bar, &r(0, 0, 1920, 1022)) && !meet(&bar, &r(0, 0, 1920, 1030)));
+        assert!(meet(&bar, &r(0, 0, 1920, 1031)) && meet(&bar, &r(500, 900, 700, 1060)) && meet(&bar, &r(-9, -9, 1929, 1089)));
+        assert!(!meet(&bar, &r(1920, 900, 2500, 1080)));
+        let panel = r(500, 200, 900, 1076);
+        let (max, small, wide) = (r(0, 0, 1920, 1080), r(600, 300, 700, 400), r(0, 0, 1920, 1022));
+        // Nothing under a window that fills the place; everything under one that shines through or leaves some of it free.
+        assert_eq!(seen(&[panel], [Some((small, true)), None, Some((max, true)), Some((small, true))].into_iter()), [true, false, true, false]);
+        assert_eq!(seen(&[panel], [Some((max, false)), Some((wide, true)), Some((small, true))].into_iter()), [true, true, true]);
+        assert_eq!(seen(&[bar], [Some((wide, true)), Some((max, true)), Some((max, true))].into_iter()), [false, true, false]);
+        assert_eq!(seen(&[], [Some((max, true))].into_iter()), [false]);
+    }
 }

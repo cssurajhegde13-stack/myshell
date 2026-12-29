@@ -68,11 +68,20 @@ Three things move on layers of their own, so that they never have to know about 
   pointer is. A carrier that is called back halfway turns around where it is.
 - An app icon is two visuals. The outer one glides along the bar and grows under the pointer, by an expression; the inner one is squashed by a click
   and hops.
-- The highlight of a button is squeezed, and a round light clipped to the button spreads from the click. It is thrown away afterwards.
+- A page comes in piece by piece (`compose/entry.rs`). While it is painted, the painter notes what is where; `core/cascade.rs` puts what overlaps
+  or nearly touches together and tells each piece when to set out: what is closest to the bar first. Every piece is a window onto the same painted
+  surface, so nothing is painted twice, and when all have arrived they are thrown away and the page itself is shown. Rings fill up after their piece.
 
 To put a moving value somewhere *at once*, start an animation of a millisecond (`glass::put`). Stopping the old one and setting the value looks right
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
+
+One picture of all lenses of liquid glass takes 60 to 80 ms, so they rest while anything moves (`glass::still`). They are hidden directly
+and not by a formula or an animation: those take effect one picture later, and that one picture was what every panel had to wait for. The main loop
+shows them again (`glass::wake`), a little later after something closed, because the next thing is often opened at once.
+
+A lens draws the windows behind it once for each of its pieces, seen or not. So the picture behind (`behind.rs`) only has the windows
+that can be seen through the glass, and the bar has a picture of its own (`Both`).
 
 If Windows is set to show no animations, values jump and only short fades remain.
 

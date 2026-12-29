@@ -11,9 +11,9 @@ use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const W: f32 = 920.0;
+pub const W: f32 = 940.0;
 pub const H: f32 = 620.0;
-const NAV: f32 = 216.0;
+const NAV: f32 = 236.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
@@ -227,7 +227,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(
                 tr("Background"),
                 "What shows through the glass",
-                picks!(cfg.look.glass, look.glass; "Liquid" => Glass::Liquid, tr("Live") => Glass::Live, "Frosted" => Glass::Frosted, "Clear" => Glass::Clear, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+                picks!(cfg.look.glass, look.glass; "Liquid" => Glass::Liquid, tr("Live") => Glass::Live, "Deep" => Glass::Deep, "Frosted" => Glass::Frosted, "Clear" => Glass::Clear, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
             if cfg.look.glass == Glass::Liquid {
                 clear_to_tinted(l, "Liquid glass", cfg.look.liquid, Slide::Tint);
@@ -236,6 +236,7 @@ fn rows(l: &mut List, p: Page) {
                 let v = match cfg.look.glass {
                     Glass::Clear => cfg.look.smoke / 0.6,
                     Glass::Frosted => cfg.look.frost,
+                    Glass::Deep => cfg.look.deep,
                     _ => (cfg.look.tint - 0.3) / 0.65,
                 };
                 l.ui.slider(r, v, None, tr("Tint"), Slide::Tint);
@@ -269,6 +270,8 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             pointers(l);
+            l.pick("Letters", "Inter comes with MyShell", picks!(cfg.look.font, look.font; "Inter" => "Inter".to_string(), "Windows" => String::new()));
+            l.pick("Icons", "", picks!(cfg.look.lines, look.lines; "Thin lines" => true, "Windows" => false));
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.toggle("Bolder text", "Heavier letters everywhere, easier to read on glass", cfg.look.bold, |c| c.look.bold ^= true);
             l.section(tr("Motion"));

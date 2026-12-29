@@ -60,7 +60,10 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
-            Act::Close => self.close(true),
+            Act::Close => {
+                self.seen_enough = self.panel() == Some(&What::Peek);
+                self.close(true)
+            }
 
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),

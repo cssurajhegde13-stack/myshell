@@ -216,6 +216,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// The message in the pill was closed, and the pointer is still there.
+    pub seen_enough: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -294,6 +296,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         gfx.shared.set_bold(cfg.look.bold);
+        gfx.shared.set_signs(cfg.look.lines.then_some(crate::lines::sign as _));
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
@@ -347,6 +350,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            seen_enough: false,
             before: 0,
             passing: None,
             active: false,
@@ -495,7 +499,7 @@ impl App {
             self.refresh(dirty);
         }
         let now = Instant::now();
-        let mut next = None::<Instant>;
+        let mut next = smooth_compose::glass::wake(&self.gfx, now, || self.screens.iter().for_each(|s| s.look()));
         for s in &mut self.screens {
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
@@ -1385,7 +1389,7 @@ impl App {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (matches!(self.st.cfg.look.glass, Glass::Live | Glass::Frosted) && !util::win11())
+        self.st.cfg.look.glass == Glass::Wallpaper || (matches!(self.st.cfg.look.glass, Glass::Live | Glass::Frosted | Glass::Deep) && !util::win11())
     }
     pub fn restyle(&mut self) {
         self.folders();
@@ -1395,7 +1399,7 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
-        let now: Vec<Ask> = self.screens.iter().filter_map(|s| s.behind()).collect();
+        let now: Vec<Ask> = self.screens.iter().flat_map(|s| s.behind()).collect();
         if self.moves.as_ref().map_or(&[][..], |m| &m.0) != now {
             self.moves = None;
             if !now.is_empty() {
@@ -2394,6 +2398,7 @@ impl App {
                 self.gfx.shared.set_family(&now.look.font);
             }
             self.gfx.shared.set_bold(now.look.bold);
+            self.gfx.shared.set_signs(now.look.lines.then_some(crate::lines::sign as _));
             self.look();
             if was.look.glass != now.look.glass {
                 self.wallpaper();

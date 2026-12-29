@@ -194,30 +194,6 @@ pub fn fly(gfx: &Rc<Gfx>, b: &Bitmap, k: f32, from: Rect, to: Rect, radius: f32,
     Ok(v)
 }
 
-/// Light that spreads from the point of a click inside a rounded place. Stays for `time`.
-pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: Duration) -> Result<ContainerVisual> {
-    let c = &gfx.compositor;
-    let spot = c.CreateContainerVisual()?;
-    spot.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
-    spot.SetSize(Vector2 { X: r.w, Y: r.h })?;
-    let geo = c.CreateRoundedRectangleGeometry()?;
-    geo.SetSize(Vector2 { X: r.w, Y: r.h })?;
-    let q = radius.min(r.w / 2.0).min(r.h / 2.0);
-    geo.SetCornerRadius(Vector2 { X: q, Y: q })?;
-    spot.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-    let (x, y) = (at.0 - r.x, at.1 - r.y);
-    // As far as the furthest corner.
-    let reach = x.max(r.w - x).hypot(y.max(r.h - y)) * 1.35;
-    let v = c.CreateSpriteVisual()?;
-    v.SetSize(Vector2 { X: reach * 2.0, Y: reach * 2.0 })?;
-    v.SetOffset(Vector3 { X: x - reach, Y: y - reach, Z: 0.0 })?;
-    v.SetCenterPoint(Vector3 { X: reach, Y: reach, Z: 0.0 })?;
-    v.SetBrush(&light(c, col)?)?;
-    spot.Children()?.InsertAtTop(&v)?;
-    crate::glass::zoom(&v, Some(0.12), 1.0, time)?;
-    shine(&v, &[(0.0, 0.7), (0.15, 1.0), (0.4, 0.75), (1.0, 0.0)], time)?;
-    Ok(spot)
-}
 /// Brightness over time.
 fn shine(v: &SpriteVisual, keys: &[(f32, f32)], time: Duration) -> Result<()> {
     let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;

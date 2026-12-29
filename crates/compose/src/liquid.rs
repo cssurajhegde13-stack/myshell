@@ -71,8 +71,8 @@ fn piece(c: &Compositor, picture: &CompositionVisualSurface, p: &Piece, frame: f
 pub type Formula<'a> = &'a dyn Fn(&HSTRING) -> Result<ExpressionAnimation>;
 
 /// What is seen through this glass. `k`: pixels of a unit of the interface. `soft`: large glass with things to read on
-/// it blurs what is behind its middle, this strongly.
-pub fn lens(c: &Compositor, expr: Formula, behind: &Behind, k: f32, soft: Option<f32>) -> Result<ContainerVisual> {
+/// it blurs what is behind its middle, this strongly. Also returns what takes the picture in.
+pub fn lens(c: &Compositor, expr: Formula, behind: &Behind, k: f32, soft: Option<f32>) -> Result<(ContainerVisual, CompositionVisualSurface)> {
     let picture = c.CreateVisualSurface()?;
     picture.SetSourceVisual(&behind.visual)?;
     picture.StartAnimation(h!("SourceOffset"), &expr(h!("Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)"))?)?;
@@ -95,7 +95,7 @@ pub fn lens(c: &Compositor, expr: Formula, behind: &Behind, k: f32, soft: Option
             let geo = c.CreateRoundedRectangleGeometry()?;
             geo.SetOffset(Vector2 { X: d, Y: d })?;
             geo.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(Max(g.w - {0}, 0), Max(g.h - {0}, 0))", 2.0 * d)))?)?;
-            geo.StartAnimation(h!("CornerRadius"), &expr(&HSTRING::from(format!("Vector2(Max(Min(g.r, g.h / 2) - {d}, 0), Max(Min(g.r, g.h / 2) - {d}, 0))")))?)?;
+            geo.StartAnimation(h!("CornerRadius"), &expr(&HSTRING::from(format!("Vector2(Max(Min(g.r, Min(g.w, g.h) / 2) - {d}, 0), Max(Min(g.r, Min(g.w, g.h) / 2) - {d}, 0))")))?)?;
             ring.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         }
         if i + 1 == RINGS.len() {
@@ -148,7 +148,7 @@ pub fn lens(c: &Compositor, expr: Formula, behind: &Behind, k: f32, soft: Option
         brush.SetSourceParameter(h!("inside"), &c.CreateSurfaceBrushWithSurface(&inside)?)?;
         sheet(&brush.cast()?)?;
     }
-    Ok(out)
+    Ok((out, picture))
 }
 
 #[cfg(test)]

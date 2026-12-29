@@ -121,8 +121,7 @@ impl App {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
                     let (id, slot, place, scale) = (*id, *slot, *place, self.screens[n].scale);
                     self.grab = Grab::None;
-                    self.squeeze(n, slot, false);
-                    self.feel(n, slot, place, None);
+                    self.feel(n, slot, place, false);
                     self.point(n, None);
                     self.take_out(id, scale);
                 }
@@ -136,7 +135,7 @@ impl App {
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
-                        self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.feel(n, Slot::Bar(Island::Apps), place, false);
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
@@ -144,8 +143,7 @@ impl App {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
-                        self.squeeze(n, Slot::Bar(i), false);
-                        self.feel(n, Slot::Bar(i), place, None);
+                        self.feel(n, Slot::Bar(i), place, false);
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
@@ -153,7 +151,7 @@ impl App {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
-                        self.feel(n, Slot::Pop, place, None);
+                        self.feel(n, Slot::Pop, place, false);
                         self.close(false);
                         self.point(n, None);
                         // An earlier press does not count.
@@ -244,9 +242,6 @@ impl App {
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
-                if let Slot::Bar(i) = slot {
-                    self.screens[k].lift(&self.st, i, false, self.motion);
-                }
                 if slot == Slot::Bar(Island::Apps) {
                     self.screens[k].magnify(None, self.motion);
                 }
@@ -254,9 +249,6 @@ impl App {
         }
         if let Some((_, slot, place)) = hit {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
-            if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
-                self.screens[n].lift(&self.st, i, true, self.motion);
-            }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
@@ -297,6 +289,10 @@ impl App {
             );
         }
         self.hide_tip();
+        // The message was closed under the pointer. It opens again once the pointer has been somewhere else.
+        if !matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) {
+            self.seen_enough = false;
+        }
         if message.is_some() {
             return self.after(Tick::Tip, 350);
         }
@@ -325,7 +321,7 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if self.shown.panel.is_none() && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.to_peek(&s.0) || self.to_list(&s.0)) {
+        } else if self.shown.panel.is_none() && !self.seen_enough && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.to_peek(&s.0) || self.to_list(&s.0)) {
             self.after(Tick::Tip, if calling { rest } else { 350 });
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
@@ -455,20 +451,17 @@ impl App {
                 Grab::Draw(r)
             }
             _ => {
-                if button == Button::Left && matches!(slot, Slot::Bar(_)) {
-                    self.squeeze(n, slot, true);
-                }
-                self.feel(n, slot, place, Some((x, y)));
+                self.feel(n, slot, place, true);
                 Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
     }
-    /// What was pressed gives way and lights up at that point; `None` when it is let go.
-    fn feel(&mut self, n: usize, slot: Slot, place: Place, at: Option<(f32, f32)>) {
+    /// What is pressed gives way, until it is let go.
+    fn feel(&mut self, n: usize, slot: Slot, place: Place, down: bool) {
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
-            s.page.press(cx, place, at.map(|(x, y)| (x - s.rect.x, y - s.rect.y)))?;
+            s.page.press(cx, place, down)?;
             match s.page.spot(place).and_then(|p| p.pic.as_ref()) {
-                Some(key) => s.page.poke(cx, key, if at.is_some() { Poke::Down } else { Poke::Up }),
+                Some(key) => s.page.poke(cx, key, if down { Poke::Down } else { Poke::Up }),
                 None => Ok(()),
             }
         });
@@ -477,16 +470,6 @@ impl App {
     fn is_island(&self, n: usize, slot: Slot) -> bool {
         matches!(slot, Slot::Bar(_)) && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(_)))
     }
-    /// The glass gives way a little under the finger.
-    fn squeeze(&mut self, n: usize, slot: Slot, down: bool) {
-        let on = if down { self.motion.feedback() } else { self.motion.bounce() };
-        let island = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(i)) if *i != Island::Apps);
-        // Letting go always counts, whatever the island has become since.
-        if !down || island && !self.motion.reduced {
-            let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.glass.press(down, on));
-        }
-    }
-
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         if matches!(self.grab, Grab::Window) {
@@ -498,8 +481,7 @@ impl App {
         win::capture(None);
         match grab {
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
-                self.squeeze(n, slot, false);
-                self.feel(n, slot, place, None);
+                self.feel(n, slot, place, false);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
@@ -536,8 +518,7 @@ impl App {
                 }
             }
             Grab::Press { slot, place, .. } => {
-                self.squeeze(n, slot, false);
-                self.feel(n, slot, place, None);
+                self.feel(n, slot, place, false);
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
@@ -560,8 +541,7 @@ impl App {
             Grab::None => {}
             Grab::Press { win, slot, place, .. } => {
                 if let Some(n) = self.index(win) {
-                    self.squeeze(n, slot, false);
-                    self.feel(n, slot, place, None);
+                    self.feel(n, slot, place, false);
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
@@ -620,6 +600,7 @@ impl App {
             Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Clear => self.set(|c| c.look.smoke = 0.6 * v),
             Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Frosted => self.set(|c| c.look.frost = v),
             Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Liquid => self.set(|c| c.look.liquid = v),
+            Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Deep => self.set(|c| c.look.deep = v),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::FolderTint => self.set(|c| {
                 let most = smooth_core::folders::most(&c.look);

@@ -15,6 +15,28 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 const ICONS: &str = "Segoe Fluent Icons";
 const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
+/// The name under which people choose the typeface that comes with us, and what it is called in newer and older Windows.
+pub const INTER: &str = "Inter";
+const INTER_ITSELF: [&str; 2] = ["Inter Variable Text", "Inter Variable"];
+const LINES: &str = "lucide";
+/// The licences lie next to them.
+static OWN: [&[u8]; 2] = [include_bytes!("../fonts/Inter.ttf"), include_bytes!("../fonts/Lucide.ttf")];
+
+/// What stands for a sign of the system in another set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sign {
+    Letter(char),
+    /// How full, and whether it is being charged.
+    Battery(f32, bool),
+}
+type Signs = fn(char) -> Option<Sign>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Face {
+    Text,
+    Signs,
+    Lines,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
@@ -34,12 +56,16 @@ pub struct TextStyle {
     pub wrap: bool,
 }
 
-type Key = (u32, u16, Align, bool, bool);
+type Key = (u32, u16, Align, bool, Face);
 
 /// Fonts; the same for every device.
 pub struct Shared {
     bold: Cell<bool>,
     dwrite: IDWriteFactory,
+    /// The typefaces that come with us, once one of them is wanted. `None` inside: Windows is too old for it.
+    own: std::cell::OnceCell<Option<IDWriteFontCollection>>,
+    inter: Cell<bool>,
+    signs: Cell<Option<Signs>>,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     /// Where every sign is as wide as the next, by size and weight.
     mono: RefCell<HashMap<(u32, u16), IDWriteTextFormat>>,
@@ -52,6 +78,25 @@ pub struct Shared {
     widths: RefCell<Widths>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
+    /// Where something is painted, while somebody wants to know.
+    pub(crate) log: RefCell<Option<Log>>,
+}
+
+/// What was painted where, in pixels of the layer.
+#[derive(Default)]
+pub struct Log {
+    pub marks: Vec<Rect>,
+    /// Rings whose value was left out, so that they can fill up on their own.
+    pub rings: Vec<Ring>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Ring {
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+    pub width: f32,
+    pub value: f32,
+    pub color: Color,
 }
 
 /// The size of a line of text, by its text, size and weight.
@@ -66,9 +111,13 @@ impl Shared {
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
             Ok(Self {
                 dwrite,
+                own: Default::default(),
+                inter: Default::default(),
+                signs: Default::default(),
                 tabular,
                 widths: Default::default(),
                 cut: Default::default(),
+                log: Default::default(),
                 bold: Cell::new(true),
                 formats: Default::default(),
                 mono: Default::default(),
@@ -87,10 +136,43 @@ impl Shared {
     }
     /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
-        let sys = name.is_empty() || !self.has_family(name);
+        let ours = INTER_ITSELF.into_iter().find(|n| name == INTER && self.own().is_some_and(|f| family(f, n).is_some()));
+        self.inter.set(ours.is_some());
+        let name = ours.unwrap_or(name);
+        let ours = ours.is_some();
+        let sys = !ours && (name.is_empty() || !self.has_family(name));
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+    }
+    /// Draws the signs of the system in another way, where `f` knows one. `None`: as they are.
+    pub fn set_signs(&self, f: Option<Signs>) {
+        self.signs.set(f.filter(|_| self.own().is_some()));
+    }
+    fn own(&self) -> Option<&IDWriteFontCollection> {
+        let make = || unsafe {
+            let dwrite = self.dwrite.cast::<IDWriteFactory5>()?;
+            let loader = dwrite.CreateInMemoryFontFileLoader()?;
+            dwrite.RegisterFontFileLoader(&loader)?;
+            let set = dwrite.CreateFontSetBuilder()?;
+            for f in OWN {
+                // With somebody to hold on to, the bytes are used where they are and not copied. They never go away.
+                set.AddFontFile(&loader.CreateInMemoryFontFileReference(&self.dwrite, f.as_ptr().cast(), f.len() as u32, &self.dwrite)?)?;
+            }
+            dwrite.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?.cast()
+        };
+        self.own.get_or_init(|| make().ok()).as_ref()
+    }
+    /// Is there something to draw for this letter in the font of lines?
+    pub fn has_line(&self, c: char) -> bool {
+        let look = |f: IDWriteFontFamily| unsafe { f.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?.HasCharacter(c as u32) };
+        self.own().and_then(|f| family(f, LINES)).is_some_and(|f| look(f).is_ok_and(|x| x.as_bool()))
+    }
+    /// Tells what is painted where while `f` runs. Rings are left empty: what fills them is up to the caller.
+    pub fn logged<T>(&self, f: impl FnOnce() -> T) -> (T, Log) {
+        self.log.replace(Some(Log::default()));
+        let done = f();
+        (done, self.log.take().unwrap_or_default())
     }
     /// Texts that were drawn since the last call and had to be cut. Nothing is collected before the first one.
     pub fn cut(&self) -> Vec<String> {
@@ -137,14 +219,18 @@ impl Shared {
             size * 0.6
         }
     }
-    fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
-        let key = ((size * 100.0) as u32, weight, align, wrap, icon);
+    fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, face: Face) -> Result<IDWriteTextFormat> {
+        let key = ((size * 100.0) as u32, weight, align, wrap, face);
         if let Some(f) = self.formats.borrow().get(&key) {
             return Ok(f.clone());
         }
         unsafe {
             let fam = self.family.borrow();
-            let name = if icon {
+            let icon = face != Face::Text;
+            let ours = face == Face::Lines || !icon && self.inter.get();
+            let name = if face == Face::Lines {
+                HSTRING::from(LINES)
+            } else if icon {
                 HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
             } else if size >= 18.0 {
                 fam.1.clone()
@@ -152,7 +238,15 @@ impl Shared {
                 fam.0.clone()
             };
             let weight = if icon || !self.bold.get() { weight } else { heavier(weight) };
-            let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
+            let f = self.dwrite.CreateTextFormat(
+                &name,
+                self.own().filter(|_| ours),
+                DWRITE_FONT_WEIGHT(weight as i32),
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                &*self.locale.borrow(),
+            )?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -170,7 +264,7 @@ impl Shared {
     }
     fn layout(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> Result<IDWriteTextLayout> {
         unsafe {
-            let f = self.format(size, weight, Align::Left, wrap.is_some(), false)?;
+            let f = self.format(size, weight, Align::Left, wrap.is_some(), Face::Text)?;
             let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(1e5), 1e5)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
             Ok(l)
@@ -242,6 +336,13 @@ pub struct Painter<'a> {
 }
 
 /// Plain text and headings both gain, so that one still stands out from the other.
+fn family(all: &IDWriteFontCollection, name: &str) -> Option<IDWriteFontFamily> {
+    let (mut i, mut ok) = (0, BOOL(0));
+    unsafe {
+        all.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).ok()?;
+        ok.as_bool().then(|| all.GetFontFamily(i).ok())?
+    }
+}
 fn heavier(weight: u16) -> u16 {
     if weight < 600 {
         600
@@ -277,6 +378,17 @@ impl<'a> Painter<'a> {
     pub fn sees(&self, a: Rect) -> bool {
         a.x < self.seen.right() && a.right() > self.seen.x && a.y < self.seen.bottom() && a.bottom() > self.seen.y
     }
+    /// Something is painted here.
+    fn mark(&self, a: Rect) {
+        if let Some(l) = self.gfx.shared.log.borrow_mut().as_mut() {
+            let (s, m) = (self.seen, &self.base);
+            let (x, y) = (a.x.max(s.x), a.y.max(s.y));
+            let (w, h) = (a.right().min(s.right()) - x, a.bottom().min(s.bottom()) - y);
+            if w > 0.0 && h > 0.0 {
+                l.marks.push(rect(x * m.M11 + m.M31, y * m.M22 + m.M32, w * m.M11, h * m.M22));
+            }
+        }
+    }
     fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
         unsafe { self.dc.CreateSolidColorBrush(&c(col), None).ok() }
     }
@@ -291,12 +403,14 @@ impl<'a> Painter<'a> {
         if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 || !self.sees(a) {
             return;
         }
+        self.mark(a);
         let q = radius.min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
     pub fn fill_gradient(&self, a: Rect, radius: f32, stops: &[(f32, Color)], horizontal: bool) {
+        self.mark(a);
         let q = radius.min(a.w / 2.0).min(a.h / 2.0);
         let end = if horizontal { (a.right(), a.y) } else { (a.x, a.bottom()) };
         if let Some(b) = self.gradient(stops, (a.x, a.y), end) {
@@ -304,6 +418,7 @@ impl<'a> Painter<'a> {
         }
     }
     pub fn stroke(&self, a: Rect, radius: f32, width: f32, col: Color) {
+        self.mark(a);
         let a = a.inset(width / 2.0, width / 2.0);
         let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
@@ -311,6 +426,7 @@ impl<'a> Painter<'a> {
         }
     }
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
+        self.mark(rect(x - radius, y - radius, radius * 2.0, radius * 2.0));
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }
@@ -331,6 +447,8 @@ impl<'a> Painter<'a> {
         if len <= 0.002 {
             return;
         }
+        let out = radius + width / 2.0;
+        self.mark(rect(x - out, y - out, out * 2.0, out * 2.0));
         if len >= 0.999 {
             if let Some(b) = self.brush(col) {
                 unsafe { self.dc.DrawEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b, width, None) }
@@ -359,6 +477,13 @@ impl<'a> Painter<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn ring(&self, x: f32, y: f32, radius: f32, width: f32, value: f32, col: Color, track: Color) {
         self.arc(x, y, radius, width, 0.0, 1.0, track);
+        // A full one is no measure of anything.
+        if value > 0.002 && value < 0.999 {
+            if let Some(l) = self.gfx.shared.log.borrow_mut().as_mut() {
+                let m = &self.base;
+                return l.rings.push(Ring { x: x * m.M11 + m.M31, y: y * m.M22 + m.M32, radius: radius * m.M11, width: width * m.M11, value, color: col });
+            }
+        }
         self.arc(x, y, radius, width, 0.0, value.clamp(0.0, 1.0), col);
     }
     /// A smooth line through `values` (0..=1, left to right), optionally with a soft fill below.
@@ -366,6 +491,7 @@ impl<'a> Painter<'a> {
         if values.len() < 2 {
             return;
         }
+        self.mark(a.inset(-width, -width));
         let step = a.w / (values.len() - 1) as f32;
         let p = |i: usize| (a.x + i as f32 * step, a.bottom() - values[i].clamp(0.0, 1.0) * a.h);
         let curve = |s: &ID2D1GeometrySink| unsafe {
@@ -402,6 +528,8 @@ impl<'a> Painter<'a> {
         if rest.iter().all(|p| p == first) {
             return self.circle(first.0, first.1, width / 2.0, col);
         }
+        let ends = points.iter().fold((first.0, first.1, first.0, first.1), |e, p| (e.0.min(p.0), e.1.min(p.1), e.2.max(p.0), e.3.max(p.1)));
+        self.mark(rect(ends.0, ends.1, ends.2 - ends.0, ends.3 - ends.1).inset(-width, -width));
         let g = self.path(|s| unsafe {
             s.BeginFigure(v2(first.0, first.1), D2D1_FIGURE_BEGIN_HOLLOW);
             for (i, p) in rest.iter().enumerate() {
@@ -431,10 +559,11 @@ impl<'a> Painter<'a> {
         let Some(b) = self.brush(t.color) else { return };
         unsafe {
             let sh = &self.gfx.shared;
-            let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
+            let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, Face::Text) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            self.mark_text(&l, a);
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
@@ -447,7 +576,15 @@ impl<'a> Painter<'a> {
         unsafe {
             let sh = &self.gfx.shared;
             let Ok(l) = sh.mono(size, weight).and_then(|f| sh.dwrite.CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), &f, a.w, a.h)) else { return };
+            self.mark_text(&l, a);
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+    }
+    /// Text rarely fills its place.
+    fn mark_text(&self, l: &IDWriteTextLayout, a: Rect) {
+        let mut m = DWRITE_TEXT_METRICS::default();
+        if self.gfx.shared.log.borrow().is_some() && unsafe { l.GetMetrics(&mut m) }.is_ok() {
+            self.mark(rect(a.x + m.left, a.y + m.top, m.width, m.height));
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
@@ -462,9 +599,32 @@ impl<'a> Painter<'a> {
         if !self.sees(a) {
             return;
         }
+        let (glyph, face) = match self.gfx.shared.signs.get().and_then(|f| f(glyph)) {
+            Some(Sign::Letter(c)) => (c, Face::Lines),
+            Some(Sign::Battery(full, charging)) => return self.battery(a, size, full, charging, col),
+            None => (glyph, Face::Signs),
+        };
+        self.sign(glyph, face, a, size, col);
+    }
+    /// A battery as full as the real one.
+    fn battery(&self, a: Rect, size: f32, full: f32, charging: bool, col: Color) {
+        let body = a.center((size * 1.3).round(), (size * 0.76).round());
+        let q = body.h * 0.32;
+        self.fill(body, q, col.alpha(col.a * 0.32));
+        self.fill(rect(body.right() + 1.0, body.cy() - 2.0, 1.5, 4.0), 0.75, col.alpha(col.a * 0.32));
+        let part = rect(body.x, body.y, (body.w * full).max(3.0), body.h);
+        self.fill(part, q.min(part.w / 2.0), col);
+        if charging {
+            if let Some(Sign::Letter(c)) = self.gfx.shared.signs.get().and_then(|f| f('\u{E945}')) {
+                self.sign(c, Face::Lines, body, body.h - 2.0, if full > 0.5 { Color::BLACK.alpha(0.85) } else { col });
+            }
+        }
+    }
+    fn sign(&self, glyph: char, face: Face, a: Rect, size: f32, col: Color) {
         let Some(b) = self.brush(col) else { return };
+        self.mark(a.center(size, size));
         unsafe {
-            let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
+            let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, face) else { return };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
@@ -500,6 +660,7 @@ impl<'a> Painter<'a> {
             return;
         }
         let Some(img) = self.upload(b) else { return };
+        self.mark(a);
         let k = (a.w / b.w as f32).max(a.h / b.h as f32);
         let (w, h) = (b.w as f32 * k, b.h as f32 * k);
         let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: a.cx() - w / 2.0, M32: a.cy() - h / 2.0 };
@@ -518,7 +679,9 @@ impl<'a> Painter<'a> {
         }
         let Some(img) = self.upload(b) else { return };
         let k = (a.w / b.w as f32).min(a.h / b.h as f32);
-        let to = r(a.center(b.w as f32 * k, b.h as f32 * k));
+        let to = a.center(b.w as f32 * k, b.h as f32 * k);
+        self.mark(to);
+        let to = r(to);
         unsafe { self.dc.DrawBitmap(&img, Some(&to), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) }
     }
     /// Draw inside `r` as if it were a painter of its own.
@@ -581,5 +744,19 @@ mod tests {
         let bold = sh.measure("Notifications", 13.0, 400, None).0;
         sh.set_bold(false);
         assert!(sh.measure("Notifications", 13.0, 400, None).0 < bold);
+    }
+    #[test]
+    fn our_own_typeface_has_every_weight() {
+        let sh = Gfx::fonts().unwrap();
+        let of = |w| sh.measure("Notifications", 13.0, w, None).0;
+        sh.set_bold(false);
+        let system = of(400);
+        sh.set_family(INTER);
+        assert!(sh.inter.get() && of(400) != system);
+        assert!(of(400) < of(600) && of(600) < of(700), "{} {} {}", of(400), of(600), of(700));
+        // Figures are equally wide, so that a clock does not wobble.
+        assert_eq!(sh.measure("11:11", 13.0, 600, None).0, sh.measure("08:08", 13.0, 600, None).0);
+        sh.set_family("");
+        assert_eq!(of(400), system);
     }
 }

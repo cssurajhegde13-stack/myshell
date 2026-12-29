@@ -6,6 +6,7 @@ pub mod awake;
 pub mod bubble;
 pub mod calc;
 pub mod calls;
+pub mod cascade;
 pub mod chats;
 pub mod codes;
 pub mod config;

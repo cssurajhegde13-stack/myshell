@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [thin] [liquid] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [thin] [liquid] [dusk] [en|pl|ru|…] [scale=1.5] [parts] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -66,6 +66,15 @@ pub fn run(args: &[String]) -> Result<()> {
             st.cfg.look.folders = smooth_core::config::Folders::Liquid;
             st.pal = st.cfg.look.palette(!has("light"), st.accent);
         }
+        if has("dusk") {
+            if let Some(d) = smooth_core::dress::ALL.iter().find(|d| d.0 == "Dusk") {
+                smooth_core::dress::wear(&mut st.cfg.look, d);
+            }
+            st.accent = rgb(0x4cc2ff);
+            st.pal = st.cfg.look.palette(!has("light"), st.accent);
+            gfx.shared.set_family(&st.cfg.look.font);
+            gfx.shared.set_signs(Some(crate::lines::sign));
+        }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
@@ -85,8 +94,49 @@ pub fn run(args: &[String]) -> Result<()> {
         for s in gfx.shared.cut() {
             eprintln!("does not fit: {s}");
         }
-        Ok(())
+        match list.first().filter(|w| has("parts") && views::parted(w)) {
+            Some(w) => outline(&gfx, &st, w, scale, &out),
+            None => Ok(()),
+        }
     }
+}
+
+/// Frames around the parts in which a page comes in, and how many pixels of it would be missing meanwhile.
+fn outline(gfx: &Rc<Gfx>, st: &State, w: &What, k: f32, out: &str) -> Result<()> {
+    let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut body = None;
+    for list in [false, true] {
+        let (pw, ph) = match body {
+            Some::<(Rect, f32)>((a, h)) if list => (a.w, h),
+            _ if list => return Ok(()),
+            _ => views::size(st, &gfx.shared, ctx, w),
+        };
+        let (iw, ih) = ((pw * k).ceil() as u32, (ph * k).ceil() as u32);
+        let draw = |p: &mut Painter| {
+            let mut ui = Ui::new(p, st, ctx);
+            if list {
+                views::body(&mut ui, w);
+            } else {
+                views::draw(&mut ui, w);
+            }
+            ui.out.body
+        };
+        let (px, log) = gfx.shared.logged(|| gfx.offscreen(iw, ih, k, |p| body = draw(p)));
+        let px = px?;
+        let all = smooth_core::cascade::parts(&log.marks, rect(0.0, 0.0, iw as f32, ih as f32), k);
+        let lost = (0..iw * ih).filter(|i| px[*i as usize * 4 + 3] > 6 && !all.iter().any(|r| r.contains((i % iw) as f32 + 0.5, (i / iw) as f32 + 0.5))).count();
+        let name = if list { "list" } else { "page" };
+        eprintln!("{name}: {} parts, {} rings, {lost} pixels missing", all.len(), log.rings.len());
+        let framed = gfx.offscreen(iw, ih, k, |p| {
+            p.fill(p.area(), 0.0, rgb(0x202024));
+            draw(p);
+            for r in &all {
+                p.stroke(rect(r.x / k, r.y / k, r.w / k, r.h / k), 0.0, 1.0, rgb(0xff4080));
+            }
+        })?;
+        os::image::save_png(std::path::Path::new(&out.replace(".png", &format!("-{name}.png"))), &Pixels { w: iw, h: ih, bgra: framed })?;
+    }
+    Ok(())
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {

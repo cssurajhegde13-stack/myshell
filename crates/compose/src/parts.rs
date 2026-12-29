@@ -219,7 +219,8 @@ impl Marquee {
 
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
 /// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights.
-pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+pub fn soft_edges(gfx: &Gfx, on: &SpriteVisual, brush: &CompositionSurfaceBrush, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32) -> Result<()> {
     let c = &gfx.compositor;
     let g = c.CreateLinearGradientBrush()?;
     g.SetMappingMode(CompositionMappingMode::Absolute)?;
@@ -243,9 +244,9 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
     }
     g.StartAnimation(h!("Offset"), &expr(format!("Vector2(0, -s.Offset.Y - {y})"))?)?;
     let b = c.CreateMaskBrush()?;
-    b.SetSource(strip.brush())?;
+    b.SetSource(brush)?;
     b.SetMask(&g)?;
-    strip.visual.SetBrush(&b)
+    on.SetBrush(&b)
 }
 
 /// The blinking line in a text field.

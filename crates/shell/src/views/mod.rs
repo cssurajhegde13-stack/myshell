@@ -212,6 +212,18 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
 pub fn docked(w: &What) -> bool {
     matches!(w, What::Home | What::Tool(_))
 }
+/// Whether its parts come in one after another. The others are small, or have pictures in them that are not ours.
+pub fn parted(w: &What) -> bool {
+    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Menu(_) | What::Glance | What::Windows(_) | What::Sketch)
+}
+/// Whether it is read from the top, and not from where the bar is.
+pub fn reads_down(st: &State, w: &What) -> bool {
+    match w {
+        What::Settings(_) | What::Welcome(_) => true,
+        What::Start | What::Widget(smooth_core::config::Island::Search) => !st.draft(Field::Search).is_empty(),
+        _ => false,
+    }
+}
 /// Panels over the pill that say themselves what has come in.
 pub fn tells(w: &What) -> bool {
     docked(w) || matches!(w, What::Start)

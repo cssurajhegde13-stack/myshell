@@ -6,13 +6,13 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
-use smooth_compose::behind::Behind;
+use smooth_compose::behind::{Ask, Both};
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
-use smooth_motion::Motion;
+use smooth_motion::{Motion, Ways};
 use smooth_platform::taskbar::Strip;
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
@@ -147,7 +147,7 @@ pub struct Overlay {
     style: GlassStyle,
     wall: Option<Layer>,
     /// What is behind the window, for liquid glass.
-    behind: Option<Rc<Behind>>,
+    behind: Option<Rc<Both>>,
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
@@ -269,7 +269,7 @@ impl Overlay {
         let was = self.behind.take().filter(|b| b.holds());
         if liquid {
             let m = &self.m;
-            self.behind = was.or_else(|| Behind::new(&self.gfx.compositor, self.show, self.input, (m.x, m.y, m.w, m.h)).map(Rc::new));
+            self.behind = was.or_else(|| Both::new(&self.gfx.compositor, self.show, self.input, (m.x, m.y, m.w, m.h)).map(Rc::new));
         }
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
@@ -284,6 +284,7 @@ impl Overlay {
             None => match st.cfg.look.glass {
                 smooth_core::config::Glass::Clear => Backdrop::Clear,
                 smooth_core::config::Glass::Frosted => Backdrop::Frosted,
+                smooth_core::config::Glass::Deep => Backdrop::Deep,
                 // Where Windows does not have the picture, what is behind is still seen as it is, only not bent.
                 smooth_core::config::Glass::Liquid => self.behind.clone().map_or(Backdrop::Clear, Backdrop::Liquid),
                 _ => Backdrop::Live,
@@ -298,8 +299,8 @@ impl Overlay {
         Ok(())
     }
 
-    pub fn behind(&self) -> Option<smooth_compose::behind::Ask> {
-        self.behind.as_ref().map(|b| b.ask())
+    pub fn behind(&self) -> Vec<Ask> {
+        self.behind.iter().flat_map(|b| [b.low.ask(), b.high.ask()]).collect()
     }
 
     /// Keep maximised windows off the bar.
@@ -381,14 +382,15 @@ impl Overlay {
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
-                    let spring = match panel {
-                        _ if held || unseen => None,
-                        None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
-                        _ => motion.panel(),
+                    let spring = if held || unseen {
+                        None
+                    } else if r.h < s.rect.h {
+                        motion.retreat().map(Ways::from)
+                    } else {
+                        motion.panel()
                     };
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
-                        s.glass.lift(0.0, motion.feedback())?;
                         // Panels lie above the other islands.
                         if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
                             self.bars.Children()?.Remove(&c.visual)?;
@@ -401,7 +403,7 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge, false)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -441,7 +443,9 @@ impl Overlay {
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
-        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        let towards = if bottom { self.scale } else { -self.scale };
+        let away = |scale: f32, y: f32| Away { x: 0.0, y: y * towards, scale };
+        let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.5, 0.5)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -449,25 +453,34 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).map(Ways::from).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
-                    let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
+                    let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor, true)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
-                        What::Menu(_) => (p.from.x, p.from.y),
                         What::Glance => (if r.x > p.from.cx() { r.x } else { r.right() }, p.from.cy().clamp(r.y, r.bottom())),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    let at = (at.0 * self.scale, at.1 * self.scale);
+                    match &p.what {
+                        What::Menu(_) => s.unfold(&cx, p.from.x, p.from.y)?,
+                        What::Tip(_) => s.glass.arrive(at, away(0.72, 14.0), motion.tip(), motion.cue(70.0))?,
+                        w if in_the_middle(w) => s.glass.pop_in(at, time)?,
+                        _ => s.glass.arrive(at, away(0.9, 22.0), motion.panel().map(|w| w.h), motion.reveal())?,
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    match &s.what {
+                        What::Tip(_) => s.glass.depart(away(0.6, 22.0), motion.cue(130.0))?,
+                        w if in_the_middle(w) => s.glass.pop_out(motion.popover().mul_f32(0.8))?,
+                        _ => s.glass.depart(away(0.92, 14.0), motion.cue(110.0))?,
+                    }
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
@@ -478,7 +491,23 @@ impl Overlay {
             self.pictures(motion);
         }
         self.mask(st);
+        self.look();
         Ok(())
+    }
+    /// Liquid glass only has to know what is behind it, not behind all of the screen.
+    pub fn look(&self) {
+        let Some(b) = &self.behind else { return };
+        let k = self.scale;
+        let around = |r: Rect| ((r.x * k).floor() as i32, (r.y * k).floor() as i32, (r.right() * k).ceil() as i32, (r.bottom() * k).ceil() as i32);
+        let low = |s: &Surface| matches!(s.what, What::Island(_));
+        // The islands come and go and change their widths all the time: one strip for all of them.
+        let strip = self.bar.iter().filter(|b| low(&b.1)).map(|b| around(b.1.rect)).reduce(|a, b| (0, a.1.min(b.1), self.m.w, a.3.max(b.3)));
+        let high = self.bar.iter().map(|b| &b.1).filter(|s| !low(s)).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten()).map(|s| around(s.rect));
+        b.low.look_at(&strip.into_iter().collect::<Vec<_>>());
+        // To gather the windows takes the compositor a while. Nobody sees it while the lenses rest, but everything would wait.
+        if !smooth_compose::glass::resting(&self.gfx) {
+            b.high.look_at(&high.collect::<Vec<_>>());
+        }
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -504,7 +533,7 @@ impl Overlay {
             (Some(s), Some((what, r))) => s.update(&cx, what, *r, dirty, None)?,
             (None, Some((what, r))) => {
                 // At once: it takes the place of what the pointer was on.
-                let s = Surface::new(&cx, &self.style, size, what, *r, (0.0, 0.0))?;
+                let s = Surface::new(&cx, &self.style, size, what, *r, (0.0, 0.0), false)?;
                 self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                 s.glass.show()?;
                 self.cargo = Some(s);
@@ -820,12 +849,6 @@ impl Overlay {
             self.hide_at = Some(Instant::now() + time);
         }
         let _ = self.touch.at(x * self.scale, if st.cfg.bar.edge == Edge::Bottom { self.m.h as f32 } else { 0.0 }, time);
-    }
-    /// An island rises to meet the pointer.
-    pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
-        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
-        let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
-        let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
     }
     /// Would something of this size show here, with the pointer there on the desktop?
     pub fn touches(&self, (w, h): (f32, f32), at: (i32, i32)) -> bool {

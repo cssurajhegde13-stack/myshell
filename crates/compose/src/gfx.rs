@@ -1,5 +1,6 @@
 //! Devices shared by the whole process, and surfaces to paint on.
-use crate::painter::{Painter, Shared};
+use crate::painter::{Log, Painter, Shared};
+use smooth_shapes::Rect;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use windows::core::*;
@@ -28,6 +29,9 @@ pub struct Gfx {
     /// `look`: how much clear glass looks at what is behind the window, 0 – 1; and until when it rests.
     pub(crate) look: CompositionPropertySet,
     pub(crate) rests: Cell<Option<std::time::Instant>>,
+    /// What must not be worked out even once more when a rest begins.
+    pub(crate) lenses: RefCell<Vec<std::rc::Weak<Visual>>>,
+    pub(crate) shut: Cell<bool>,
 }
 
 /// Painting happens on the processor: a page is a few milliseconds of work, once, and every
@@ -68,6 +72,8 @@ impl Gfx {
                 generation: Cell::new(1),
                 look,
                 rests: Cell::new(None),
+                lenses: RefCell::default(),
+                shut: Cell::new(false),
             }))
         }
     }
@@ -115,6 +121,7 @@ impl Gfx {
             surface: RefCell::new(None),
             size: Cell::new((0, 0)),
             painted: Cell::new(0),
+            from: Default::default(),
         })
     }
     /// Paint into memory instead of on screen. Pixels are premultiplied BGRA.
@@ -145,6 +152,16 @@ impl Gfx {
     }
 }
 
+/// A soft glow in this colour around everything that a brush paints on a visual.
+pub(crate) fn glow(v: &SpriteVisual, b: &CompositionSurfaceBrush, col: smooth_shapes::color::Color, blur: f32) -> Result<()> {
+    let s = v.Compositor()?.CreateDropShadow()?;
+    s.SetMask(b)?;
+    s.SetBlurRadius(blur)?;
+    s.SetColor(crate::glass::ui_color(col.alpha(1.0)))?;
+    s.SetOpacity(col.a)?;
+    v.SetShadow(&s)
+}
+
 /// A piece of painted content: one visual, one surface.
 pub struct Layer {
     pub visual: SpriteVisual,
@@ -153,6 +170,8 @@ pub struct Layer {
     surface: RefCell<Option<CompositionDrawingSurface>>,
     size: Cell<(i32, i32)>,
     painted: Cell<u64>,
+    /// Where the pixels began on the surface they were painted to.
+    from: Cell<(f32, f32)>,
 }
 
 impl Layer {
@@ -181,6 +200,7 @@ impl Layer {
             let dc: ID2D1DeviceContext = interop.BeginDraw(None, &mut at)?;
             dc.SetDpi(96.0, 96.0);
             let base = Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: at.x as f32, M32: at.y as f32 };
+            self.from.set((at.x as f32, at.y as f32));
             dc.SetTransform(&base);
             dc.Clear(None);
             draw(&mut Painter::new(&dc, &self.gfx, base, scale, (w, h)));
@@ -189,19 +209,41 @@ impl Layer {
             Ok(())
         }
     }
+    /// The same, and tells what is where. Rings are left empty: what fills them is up to the caller.
+    pub fn paint_logged(&self, w: f32, h: f32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<Log> {
+        let (done, mut l) = self.gfx.shared.logged(|| self.paint(w, h, scale, draw));
+        done?;
+        let (x, y) = self.from.get();
+        l.marks.iter_mut().for_each(|m| *m = m.offset(-x, -y));
+        l.rings.iter_mut().for_each(|r| (r.x, r.y) = (r.x - x, r.y - y));
+        Ok(l)
+    }
+    /// A part of what is painted, as a visual of its own that can go its own way. It shows whatever is there at the time.
+    pub fn part(&self, r: Rect) -> Result<(SpriteVisual, CompositionSurfaceBrush)> {
+        let c = &self.gfx.compositor;
+        let b = c.CreateSurfaceBrush()?;
+        if let Some(s) = &*self.surface.borrow() {
+            b.SetSurface(s)?;
+        }
+        b.SetStretch(CompositionStretch::None)?;
+        b.SetHorizontalAlignmentRatio(0.0)?;
+        b.SetVerticalAlignmentRatio(0.0)?;
+        b.SetOffset(Vector2 { X: -r.x, Y: -r.y })?;
+        let v = c.CreateSpriteVisual()?;
+        v.SetSize(Vector2 { X: r.w, Y: r.h })?;
+        v.SetBrush(&b)?;
+        Ok((v, b))
+    }
     /// Pixels that scale with the visual, for things that get magnified.
     pub fn stretch(&self) -> Result<()> {
         self.brush.SetStretch(CompositionStretch::Fill)
     }
     /// A soft glow in this colour around everything that is painted, so that it can be read on whatever is behind.
     pub fn halo(&self, col: Option<smooth_shapes::color::Color>, blur: f32) -> Result<()> {
-        let Some(col) = col else { return self.visual.SetShadow(None) };
-        let s = self.gfx.compositor.CreateDropShadow()?;
-        s.SetMask(&self.brush)?;
-        s.SetBlurRadius(blur)?;
-        s.SetColor(crate::glass::ui_color(col.alpha(1.0)))?;
-        s.SetOpacity(col.a)?;
-        self.visual.SetShadow(&s)
+        match col {
+            Some(col) => glow(&self.visual, &self.brush, col, blur),
+            None => self.visual.SetShadow(None),
+        }
     }
     /// The device was replaced since this was painted.
     pub fn stale(&self) -> bool {

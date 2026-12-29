@@ -98,7 +98,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
 }
 
 /// How wide the text of the search field is.
-const FIND: f32 = 190.0;
+pub const FIND: f32 = 190.0;
+/// The same on a full bar.
+pub const FIND_LEAST: f32 = 96.0;
 
 /// Where a click on it leads.
 pub fn leads(t: &Toast) -> Act {
@@ -433,8 +435,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
                     f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
-                    f.gap(3.0);
-                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
+                    f.gap(if st.cfg.look.lines { 7.0 } else { 3.0 });
+                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.text);
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
@@ -598,7 +600,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(4.0);
             f.icon(g::SEARCH, 15.0, if on { c.accent } else { c.dim });
             f.gap(8.0);
-            f.add(FIND, |ui, r| {
+            // It may have been given less room than it asked for.
+            let room = f.ui.as_ref().map_or(FIND, |ui| (ui.p.area().w - f.x - 10.0).clamp(FIND_LEAST, FIND));
+            f.add(room, |ui, r| {
                 if on {
                     ui.edit(r, Field::Search, "Search or ask", 13.5);
                 } else {

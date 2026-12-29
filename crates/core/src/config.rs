@@ -57,7 +57,7 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Frosted, Clear, Liquid, Wallpaper, Solid });
+choice!(Glass { Live, Deep, Frosted, Clear, Liquid, Wallpaper, Solid });
 choice!(
     /// What the folder windows of File Explorer are made of. Anything but `Off` puts code of ours into Explorer.
     Folders { Off, Clear, Frosted, Liquid }
@@ -206,6 +206,8 @@ pub struct Look {
     pub frost: f32,
     /// Liquid glass: 0 (clear) – 1 (tinted).
     pub liquid: f32,
+    /// Deep glass, which is always dark enough to read on: 0 – 1.
+    pub deep: f32,
     pub folders: Folders,
     /// How dark the clear and the frosted glass of folder windows are: 0 (nothing) – 0.9 each.
     pub folders_clear: f32,
@@ -215,6 +217,8 @@ pub struct Look {
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
+    /// Signs drawn with thin, round lines.
+    pub lines: bool,
     /// Every text a step heavier.
     pub bold: bool,
     pub style: MotionStyle,
@@ -508,6 +512,7 @@ impl Look {
             Glass::Clear => p.clear(self.smoke),
             Glass::Frosted => p.frosted(self.frost),
             Glass::Liquid => p.liquid(self.liquid),
+            Glass::Deep => p.deep(self.deep),
             _ => p,
         }
     }
@@ -521,6 +526,7 @@ impl Default for Look {
             smoke: 0.08,
             frost: 0.25,
             liquid: 0.4,
+            deep: 0.1,
             folders: Folders::Off,
             folders_clear: 0.3,
             folders_frosted: 0.25,
@@ -528,6 +534,7 @@ impl Default for Look {
             cursor: Cursor::Windows,
             accent: String::new(),
             font: String::new(),
+            lines: false,
             bold: true,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
@@ -671,6 +678,7 @@ impl Config {
         self.look.smoke = if self.look.smoke.is_finite() { self.look.smoke.clamp(0.0, 0.6) } else { 0.08 };
         self.look.folders_liquid = if self.look.folders_liquid.is_finite() { self.look.folders_liquid.clamp(0.0, 1.0) } else { 0.4 };
         self.look.liquid = if self.look.liquid.is_finite() { self.look.liquid.clamp(0.0, 1.0) } else { 0.4 };
+        self.look.deep = if self.look.deep.is_finite() { self.look.deep.clamp(0.0, 1.0) } else { 0.1 };
         self.look.frost = if self.look.frost.is_finite() { self.look.frost.clamp(0.0, 1.0) } else { 0.25 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {

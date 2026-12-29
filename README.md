@@ -54,9 +54,11 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 - **News** for your country and a small **terminal**
 - **Units and money** in search and in the calculator, a **world clock**, **Join** for online meetings
 - **Focus** puts distracting apps and sites away while its timer runs
-- **Tidy** copied text, sets of apps as **buttons on the bar**, batteries of wireless devices, 16 ready-made looks
+- **Tidy** copied text, sets of apps as **buttons on the bar**, batteries of wireless devices, 17 ready-made looks
 
 Screenshot tools, Stay awake and everything from the task manager on were inspired by [Pilune](https://github.com/JunnDung/pilune) (GPL-3.0).
+
+The letters of the look "Dusk" are [Inter](https://github.com/rsms/inter) (SIL Open Font License 1.1) and its icons are [Lucide](https://github.com/lucide-icons/lucide) (ISC, parts MIT). Both fonts come unchanged, with their licences next to them in `crates/compose/fonts`.
 
 ## What it does
 

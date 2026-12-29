@@ -3,7 +3,11 @@ use crate::config::{Glass, Look, MotionStyle, Theme};
 
 pub struct Dress(pub &'static str, Theme, Glass, f32, &'static str, MotionStyle);
 
-pub const ALL: [Dress; 16] = [
+/// This one comes with its own letters and signs. The others leave those as they are.
+const DUSK: &str = "Dusk";
+
+pub const ALL: [Dress; 17] = [
+    Dress(DUSK, Theme::Dark, Glass::Deep, 0.1, "#4cc2ff", MotionStyle::Springy),
     Dress("Glass", Theme::Dark, Glass::Clear, 0.08, "", MotionStyle::Springy),
     Dress("Frost", Theme::Dark, Glass::Frosted, 0.25, "", MotionStyle::Springy),
     Dress("Night", Theme::Dark, Glass::Live, 0.88, "#7aa2f7", MotionStyle::Calm),
@@ -28,8 +32,12 @@ pub fn wear(l: &mut Look, d: &Dress) {
         Glass::Clear => &mut l.smoke,
         Glass::Frosted => &mut l.frost,
         Glass::Liquid => &mut l.liquid,
+        Glass::Deep => &mut l.deep,
         _ => &mut l.tint,
     } = d.3;
+    if d.0 == DUSK {
+        (l.font, l.lines, l.bold) = ("Inter".into(), true, true);
+    }
 }
 /// Is this how it looks now?
 pub fn wears(l: &Look, d: &Dress) -> bool {
@@ -50,7 +58,8 @@ mod tests {
             wear(&mut c.look, d);
             let was = c.clone();
             c.repair();
-            assert!(c == was && c.look.font == "Mine", "{}", d.0);
+            assert!(c == was, "{}", d.0);
+            assert_eq!(c.look.font, if d.0 == DUSK { "Inter" } else { "Mine" });
             assert_eq!(ALL.iter().position(|d| wears(&c.look, d)), Some(i));
         }
     }

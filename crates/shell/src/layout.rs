@@ -23,10 +23,15 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
+    let sets = st.sets.iter().filter(|s| s.bar).count() as f32 * bar::SLOT;
+    // The search field gives way before anything has to go.
+    let all: f32 = items.iter().map(|i| i.w + GAP).sum::<f32>() - GAP + 10.0 + (1 + n) as f32 * bar::SLOT + sets;
+    if let Some(i) = items.iter_mut().find(|i| i.kind == Island::Search) {
+        i.w -= (all - (ctx.w - MARGIN * 2.0)).clamp(0.0, bar::FIND - bar::FIND_LEAST).ceil();
+    }
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         // Next to them stand the sets that have a button.
-        let sets = st.sets.iter().filter(|s| s.bar).count() as f32 * bar::SLOT;
         let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others - sets);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
@@ -276,6 +281,22 @@ mod tests {
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
+    }
+    #[test]
+    fn the_search_field_shrinks_before_anything_goes() {
+        let sh = shared();
+        let mut st = screen(0.0, 0.0).1;
+        st.cfg.bar.order = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Search, Island::Pill, Island::Apps, Island::Status];
+        let at = |w: f32| {
+            let v = islands(&st, &sh, &mut screen(w, 1080.0).0, None);
+            let field = v.iter().find(|i| i.0 == Island::Search).map(|i| i.1.w);
+            (v.len(), field, v[v.len() - 1].1.right() - v[0].1.x + 2.0 * MARGIN)
+        };
+        let (all, wide, full) = at(4000.0);
+        assert_eq!(all, 7);
+        let (n, field, _) = at(full - 50.0);
+        assert_eq!(n, 7);
+        assert!((wide.unwrap() - field.unwrap() - 50.0).abs() <= 1.5, "{wide:?} {field:?}");
     }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {

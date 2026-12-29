@@ -140,6 +140,22 @@ pub enum Speed {
     Snappy,
 }
 
+/// How a piece of glass gets to its next shape. Its sides need not arrive in the same way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ways {
+    pub x: Spring,
+    pub y: Spring,
+    pub w: Spring,
+    pub h: Spring,
+    /// The corners.
+    pub r: Spring,
+}
+impl From<Spring> for Ways {
+    fn from(s: Spring) -> Ways {
+        Ways { x: s, y: s, w: s, h: s, r: s }
+    }
+}
+
 /// Every duration and spring in the shell comes from here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Motion {
@@ -171,26 +187,56 @@ impl Motion {
             Duration::from_secs_f32(ms / 1000.0 / self.k())
         }
     }
-    /// The pill growing into a panel, an island opening.
-    pub fn panel(&self) -> Option<Spring> {
-        self.spring(17.5, 0.75)
+    /// The pill growing into a panel, an island opening. It swings a little beyond its height; to the sides, where the
+    /// others make room for it, it does not.
+    pub fn panel(&self) -> Option<Ways> {
+        let side = self.spring(29.0, 1.15)?;
+        Some(Ways { h: self.spring(19.5, 0.75)?, ..side.into() })
     }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+        self.spring(33.0, 1.25)
+    }
+    /// A menu flies from the pointer to its place, and opens on the way.
+    pub fn menu(&self) -> Option<Ways> {
+        Some(Ways { x: self.spring(18.0, 0.55)?, y: self.spring(24.0, 0.48)?, w: self.spring(20.0, 0.85)?, h: self.spring(38.0, 1.1)?, r: self.spring(22.0, 1.0)? })
+    }
+    /// One part of a page coming up to its place.
+    pub fn rise(&self) -> Option<Spring> {
+        self.spring(17.5, 0.57)
+    }
+    /// How long it takes until such a part can be seen in full.
+    pub fn reveal(&self) -> Duration {
+        self.time(115.0)
+    }
+    /// So many milliseconds into a movement.
+    pub fn cue(&self, ms: f32) -> Duration {
+        self.time(ms)
+    }
+    /// A ring filling up to its value.
+    pub fn sweep(&self) -> Duration {
+        self.time(200.0)
+    }
+    /// The name of something under the pointer coming out of the bar.
+    pub fn tip(&self) -> Option<Spring> {
+        self.spring(26.0, 0.8)
     }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.88)
     }
     pub fn content_in(&self) -> Duration {
-        self.time(230.0)
+        self.time(160.0)
     }
     pub fn content_out(&self) -> Duration {
+        self.time(70.0)
+    }
+    /// A highlight under the pointer coming and going.
+    pub fn hover(&self) -> Duration {
         self.time(100.0)
     }
     pub fn popover(&self) -> Duration {
-        self.time(180.0)
+        self.time(150.0)
     }
     /// Coming over the edge of the screen. `near` is 1 at the pointer and falls to 0 far from it:
     /// what is close swings the most, so the bar looks fullest where the pointer is.
@@ -294,9 +340,9 @@ mod tests {
     #[test]
     fn reduced_motion_is_instant() {
         let m = Motion { reduced: true, ..Default::default() };
-        assert!(m.panel().is_none() && m.content_in().is_zero());
+        assert!(m.panel().is_none() && m.menu().is_none() && m.content_in().is_zero());
         let mut a = Animated::new(0.0);
-        a.go(Instant::now(), 5.0, m.panel());
+        a.go(Instant::now(), 5.0, m.follow());
         assert_eq!(a.value(Instant::now()), 5.0);
     }
 
@@ -309,9 +355,19 @@ mod tests {
     }
 
     #[test]
+    fn a_panel_swings_up_but_not_into_its_neighbours() {
+        let p = Motion::default().panel().unwrap();
+        assert!((0.02..0.05).contains(&p.h.overshoot()));
+        assert!([p.x, p.y, p.w, p.r, Motion::default().retreat().unwrap()].iter().all(|s| s.overshoot() == 0.0));
+    }
+
+    #[test]
     fn calm_never_overshoots() {
         let m = Motion { style: Style::Calm, ..Default::default() };
-        assert_eq!(m.panel().unwrap().overshoot(), 0.0);
+        for w in [m.panel().unwrap(), m.menu().unwrap(), Motion { style: Style::Calm, ..Default::default() }.retreat().unwrap().into()] {
+            assert!([w.x, w.y, w.w, w.h, w.r].iter().all(|s| s.overshoot() == 0.0));
+        }
+        assert_eq!(m.rise().unwrap().overshoot(), 0.0);
         assert_eq!(m.emerge(1.0).unwrap().overshoot(), 0.0);
         assert!(m.hop().is_zero());
     }
