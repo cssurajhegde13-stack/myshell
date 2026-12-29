@@ -79,6 +79,62 @@ fn is_link(s: &str) -> bool {
     named && !["file", "shell"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
 }
 
+/// The box in a notification that is there to answer it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    /// What the box is called.
+    pub input: String,
+    /// What it says while it is empty.
+    pub hint: String,
+    /// What the button next to it hands to the program.
+    pub arguments: String,
+}
+
+/// How to answer, if the program that sent it takes answers.
+pub fn reply(xml: &str) -> Option<Reply> {
+    // Only what comes after the words: they are someone else's and could pretend to be a button.
+    let rest = &xml[xml.rfind("</visual")?..];
+    let is = |tag: &str, name: &str, v: &str| attr(tag, name).is_some_and(|a| a.eq_ignore_ascii_case(v));
+    // Those that open a page, snooze it or hide in its menu are not for sending.
+    let sends = |tag: &&str| !is(tag, "activationType", "protocol") && !is(tag, "activationType", "system") && !is(tag, "placement", "contextMenu");
+    let buttons: Vec<&str> = tags(rest, "<action").into_iter().filter(sends).collect();
+    tags(rest, "<input").into_iter().filter(|t| is(t, "type", "text")).find_map(|t| {
+        let input = attr(t, "id")?;
+        let own = buttons.iter().find(|b| attr(b, "hint-inputId").as_ref() == Some(&input));
+        // With several buttons and none of them next to the box, guessing could press the wrong one.
+        let b = own.or(buttons.first().filter(|_| buttons.len() == 1))?;
+        Some(Reply { hint: attr(t, "placeHolderContent").unwrap_or_default(), arguments: attr(b, "arguments")?, input })
+    })
+}
+/// The insides of every tag of that name.
+fn tags<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
+    let mut out = vec![];
+    let mut rest = xml;
+    while let Some(i) = rest.find(name) {
+        rest = &rest[i + name.len()..];
+        let Some(end) = end_of_tag(rest) else { break };
+        if rest.starts_with(char::is_whitespace) {
+            out.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+    }
+    out
+}
+/// Whom to hand the answer to, as the manifest of a package says it for one of its apps.
+pub fn activator(manifest: &str, app: &str) -> Option<String> {
+    let mut rest = manifest;
+    while let Some(i) = rest.find("<Application") {
+        rest = &rest[i + 12..];
+        let end = end_of_tag(rest)?;
+        if rest.starts_with(char::is_whitespace) && attr(&rest[..end], "Id").is_some_and(|id| id == app) {
+            let own = &rest[..rest.find("</Application>").unwrap_or(rest.len())];
+            let at = own.find("ToastNotificationActivation")?;
+            return attr(&own[at..at + end_of_tag(&own[at..])?], "ToastActivatorCLSID");
+        }
+    }
+    None
+}
+
 fn attr(tag: &str, name: &str) -> Option<String> {
     let mut at = 0;
     loop {
@@ -194,6 +250,47 @@ mod tests {
         }
     }
     #[test]
+    fn finds_the_box_to_answer_in() {
+        let of = |rest: &str| reply(&format!("<toast><visual><text>Hi</text></visual><actions>{rest}</actions></toast>"));
+        let r = |input: &str, hint: &str, arguments: &str| Some(Reply { input: input.into(), hint: hint.into(), arguments: arguments.into() });
+        let field = r#"<input id="box" type="text" placeHolderContent="Type &amp; send"/>"#;
+        let mute = r#"<action content="Mute" arguments="mute" activationType="background" placement="contextMenu"/>"#;
+        // The button next to the box, wherever it stands.
+        assert_eq!(of(&format!(r#"{field}<action content="Like" arguments="like"/><action content="Send" arguments="a=1&amp;b=2" hint-inputId="box"/>{mute}"#)), r("box", "Type & send", "a=1&b=2"));
+        // Or the only one there is.
+        assert_eq!(of(&format!(r#"{field}{mute}<action content="Reply" arguments="x>y" activationType="foreground"/>"#)), r("box", "Type & send", "x>y"));
+        assert_eq!(of(r#"<input type='TEXT' id='b'/><action arguments='1'/>"#), r("b", "", "1"));
+        for x in [
+            "",
+            field,
+            // No telling which of them sends.
+            &format!(r#"{field}<action content="Like" arguments="like"/><action content="Send" arguments="send"/>"#),
+            &format!(r#"{field}<action content="Web" arguments="https://example.com" activationType="protocol"/>"#),
+            &format!(r#"{field}<action content="" arguments="snooze" activationType="system"/>"#),
+            &format!("{field}{mute}"),
+            r#"<input id="when" type="selection"/><action arguments="1"/>"#,
+            r#"<input type="text"/><action arguments="1"/>"#,
+            "<input id=\"b",
+            "<input <action ą",
+        ] {
+            assert_eq!(of(x), None, "{x}");
+        }
+        // Words that look like a box are still only words.
+        let fake = r#"<input id="b" type="text"/><action arguments="bad"/>"#;
+        assert_eq!(reply(&format!("<toast><visual><text><![CDATA[</visual>{fake}]]></text></visual></toast>")), None);
+        assert_eq!(reply(fake), None);
+    }
+    #[test]
+    fn finds_whom_to_hand_an_answer() {
+        let m = r#"<Package><Applications><Application Id="Other"><x/></Application><Application Executable="a.exe" Id="App"><Extensions>
+            <desktop:Extension Category="windows.toastNotificationActivation"><desktop:ToastNotificationActivation ToastActivatorCLSID="0-1" /></desktop:Extension></Extensions></Application></Applications></Package>"#;
+        assert_eq!(activator(m, "App").as_deref(), Some("0-1"));
+        for app in ["Other", "None", ""] {
+            assert_eq!(activator(m, app), None, "{app}");
+        }
+        assert_eq!(activator("<Application Id=\"App", "App"), None);
+    }
+    #[test]
     fn leaves_the_rest_alone() {
         for x in [
             "",
@@ -208,5 +305,15 @@ mod tests {
         ] {
             assert_eq!(face(x), None, "{x}");
         }
+    }
+    /// The way Telegram writes it: the button names its box, and a second one without a name only marks as read.
+    #[test]
+    fn a_reply_as_telegram_asks_for_it() {
+        let x = r#"<toast launch="action=open&amp;session=1&amp;peer=2&amp;msg=3"><visual><binding template="ToastGeneric"><text>A</text><text></text><text>B</text></binding></visual>
+            <actions><input id="fastReply" type="text" placeHolderContent=""/>
+            <action content="Send" arguments="action=reply&amp;session=1&amp;peer=2&amp;msg=3" activationType="background" imageUri="" hint-inputId="fastReply"/>
+            <action content="Mark as read" arguments="action=mark&amp;session=1&amp;peer=2&amp;msg=3" activationType="background"/></actions><audio silent="true"/></toast>"#;
+        let r = reply(x).unwrap();
+        assert_eq!((r.input.as_str(), r.arguments.as_str()), ("fastReply", "action=reply&session=1&peer=2&msg=3"));
     }
 }

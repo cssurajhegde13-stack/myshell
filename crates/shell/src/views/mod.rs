@@ -8,6 +8,7 @@ pub mod media;
 pub mod menu;
 pub mod notes;
 pub mod quick;
+pub mod reply;
 pub mod settings;
 pub mod start;
 pub mod switcher;
@@ -62,6 +63,8 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clips => tr("Clipboard").into(),
         What::Tool(t) => tools::name(*t).into(),
         What::Shot => tr("Screenshot").into(),
+        What::Reply => "Reply".into(),
+        What::Peek | What::Glance => "Message".into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
@@ -95,7 +98,9 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
-        What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Start => SEARCH | ICONS | APPS | EDIT | VIEW | NOTES,
+        What::Reply => VIEW | EDIT | ICONS | CLOCK,
+        What::Peek | What::Glance => VIEW | ICONS | CLOCK,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -103,7 +108,7 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
-        What::Tool(_) => TOOLS | VIEW | EDIT | ICONS | LISTS | AGENDA | TIMER | CLOCK | MEDIA | SOUND,
+        What::Tool(_) => NOTES | TOOLS | VIEW | EDIT | ICONS | LISTS | AGENDA | TIMER | CLOCK | MEDIA | SOUND,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
@@ -147,12 +152,13 @@ pub fn key(st: &State, w: &What) -> Key {
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
-                Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
+                Pill::Toast => st.told().map_or(String::new(), |t| format!("t{}{}{}", t.note.id, t.note.title, st.news().is_some())),
                 p => format!("{p:?}"),
             },
             String::new(),
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
+        What::Glance => (st.glance.as_ref().map_or(String::new(), |t| format!("g{}{:?}{}", t.note.id, t.to, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
@@ -173,6 +179,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
+        What::Reply => reply::size(st, sh),
+        What::Peek => reply::peek_size(st, sh, ctx),
+        What::Glance => reply::glance_size(st, sh, ctx),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
@@ -189,6 +198,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
 /// Home and the tools: pages of the open dock, over the same line of buttons.
 pub fn docked(w: &What) -> bool {
     matches!(w, What::Home | What::Tool(_))
+}
+/// Panels over the pill that say themselves what has come in.
+pub fn tells(w: &What) -> bool {
+    docked(w) || matches!(w, What::Start)
 }
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
@@ -226,6 +239,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
+        What::Reply => reply::draw(ui),
+        What::Peek => reply::peek(ui),
+        What::Glance => reply::glance(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
@@ -251,6 +267,8 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
+        What::Reply => reply::body(ui),
+        What::Peek => reply::peek_body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),

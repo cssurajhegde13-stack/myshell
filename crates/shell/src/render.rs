@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [thin] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [thin] [liquid] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -60,6 +60,11 @@ pub fn run(args: &[String]) -> Result<()> {
                 st
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
+        }
+        if has("liquid") {
+            st.cfg.look.glass = smooth_core::config::Glass::Liquid;
+            st.cfg.look.folders = smooth_core::config::Folders::Liquid;
+            st.pal = st.cfg.look.palette(!has("light"), st.accent);
         }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
@@ -100,6 +105,90 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "mail-reply" | "mail-refused" | "pill-mail" => {
+            crate::views::tools::demo(st, "mail-list");
+            let l = st.post.letters[0].clone();
+            let mut note = st.post.note("someone@gmail.com", &l);
+            (st.code, st.shot) = (None, None);
+            if name == "pill-mail" {
+                st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Mail(l.uid), full: String::new() });
+                What::Island(Island::Pill)
+            } else {
+                note.body = "Hi!\n\nThe weather looks good, so let us meet at the north entrance at ten.\n\nZoë".into();
+                let bad = name == "mail-refused";
+                let stage = if bad { Handing::Failed(os::answer::Outcome::Refused) } else { Handing::Writing };
+                st.answering = Some(Answering { note, stage, letter: Some(l), why: "The connection was lost".into(), late: false });
+                st.field = Some(Field::Reply);
+                st.drafts.insert(Field::Reply, TextBox::new("See you at ten!"));
+                What::Reply
+            }
+        }
+        "glance" | "glance-long" | "glance-mail" | "kept" | "kept-mail" | "peek" | "peek-long" | "peek-mail" | "peek-plain" => {
+            let mut n = st.notes[0].clone();
+            let mut t = Toast { note: n.clone(), until: Instant::now(), to: To::Sender, full: String::new() };
+            if name.ends_with("mail") {
+                crate::views::tools::demo(st, "mail-list");
+                let l = st.post.letters[0].clone();
+                t.note = st.post.note("someone@gmail.com", &l);
+                (t.to, t.full) =
+                    (To::Mail(l.uid), "Hi!\n\nThe weather looks good, so let us meet at the north entrance at ten. Bring the big umbrella anyway, one never knows.\n\nSee you\nZoë".into());
+            } else if name != "peek-plain" {
+                n.reply = Some(smooth_core::toast::Reply { input: "box".into(), hint: "Type a reply".into(), arguments: String::new() });
+                n.body = [n.body.as_str()]
+                    .repeat(if name == "peek-long" {
+                        25
+                    } else if name == "glance-long" {
+                        200
+                    } else {
+                        3
+                    })
+                    .join(" ");
+                t.note = n;
+            }
+            (st.code, st.shot) = (None, None);
+            st.kept = Some(Kept { toast: t.clone(), at: Instant::now() });
+            let glance = name.starts_with("glance");
+            (st.peek, st.glance) = (Some(t.clone()), Some(t));
+            if name.starts_with("kept") {
+                What::Island(Island::Pill)
+            } else if glance {
+                What::Glance
+            } else {
+                What::Peek
+            }
+        }
+        "reply" | "reply-long" | "reply-failed" | "pill-reply" | "home-news" | "start-news" | "tool-news" | "notes-reply" => {
+            let n = &mut st.notes[0];
+            n.reply = Some(smooth_core::toast::Reply { input: "box".into(), hint: "Type a reply".into(), arguments: String::new() });
+            if name == "reply-long" {
+                n.body = [n.body.as_str(); 9].join(" ");
+            }
+            (st.code, st.shot) = (None, None);
+            match name {
+                "pill-reply" | "home-news" | "start-news" | "tool-news" => {
+                    st.toast = Some(Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender, full: String::new() });
+                    match name {
+                        "home-news" => What::Home,
+                        "start-news" => What::Start,
+                        "tool-news" => What::Tool(smooth_core::config::Tool::Calculator),
+                        _ => What::Island(Island::Pill),
+                    }
+                }
+                "notes-reply" => {
+                    st.tab = Tab::Notes;
+                    What::Home
+                }
+                _ => {
+                    let stage = if name == "reply-failed" { Handing::Failed(os::answer::Outcome::Unknown) } else { Handing::Writing };
+                    st.answering = Some(Answering { note: n.clone(), stage, letter: None, why: String::new(), late: false });
+                    st.field = Some(Field::Reply);
+                    if name != "reply" {
+                        st.drafts.insert(Field::Reply, TextBox::new("Yes, see you at noon"));
+                    }
+                    What::Reply
+                }
+            }
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -264,7 +353,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender, full: String::new() }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
@@ -676,6 +765,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         at: utc - ago,
         face: None,
         link: None,
+        reply: None,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

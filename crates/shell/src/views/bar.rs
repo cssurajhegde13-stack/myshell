@@ -1,4 +1,5 @@
 //! The bar: the islands and the pill at rest.
+use crate::overlay::grows_from;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
@@ -63,7 +64,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        // One that stays does not stand out of the strip that is kept free for the bar.
+        Pill::Toast if st.news().is_some() => 62.0,
         _ => PILL_H,
     }
 }
@@ -88,6 +90,82 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+}
+
+/// Where a click on it leads.
+pub fn leads(t: &Toast) -> Act {
+    match &t.to {
+        To::Sender => Act::NoteOpen(t.note.id),
+        To::Thread(id) => Act::Agent(id.clone()),
+        To::Update => Act::Open(What::Update),
+        To::Reopen => Act::Reopen,
+        To::File(p) => Act::Reveal(p.clone()),
+        To::Mail(uid) => Act::Do(Do::MailRead(*uid)),
+        To::Alarm => Act::Do(Do::AlarmStop(false)),
+    }
+}
+/// What answers it, if it can be answered here.
+pub fn answer(st: &State, t: &Toast) -> Option<Act> {
+    match t.to {
+        To::Mail(uid) => smooth_core::mail::post(&st.cfg.tools.mail, st.post.letter(uid)?).map(|_| Act::MailReply(uid)),
+        _ => t.note.reply.as_ref().map(|_| Act::NoteReply(t.note.id)),
+    }
+}
+/// The picture of whoever it is from.
+fn face(ui: &mut Ui, t: &Toast, s: f32, r: Rect) {
+    let n = &t.note;
+    match smooth_core::color::Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(s, s)),
+        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+        None => ui.p.icon(if matches!(t.to, To::Mail(_)) { g::MAIL } else { g::BELL }, r, 20.0, ui.c.dim),
+    }
+}
+const REPLY: f32 = 66.0;
+/// The latest message, once it is no longer news.
+fn stays(f: &mut Flow, st: &State, t: &Toast) {
+    let (n, c) = (&t.note, f.c);
+    f.gap(11.0);
+    f.add(28.0, |ui, r| face(ui, t, 28.0, r));
+    f.gap(11.0);
+    let title = if n.title.is_empty() { &n.app } else { &n.title };
+    let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " · ") };
+    let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(&body, 11.5, 400, None).0).clamp(110.0, 240.0).ceil() + 2.0;
+    f.add(w, |ui, r| {
+        ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+        ui.text(&body, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+    });
+    f.gap(8.0);
+    if let Some(act) = answer(st, t) {
+        f.add(REPLY - 6.0, |ui, r| {
+            ui.button(r.center(REPLY - 6.0, 28.0), None, "Reply", Kind::Primary, act);
+        });
+        f.gap(4.0);
+    }
+    f.add(28.0, |ui, r| {
+        ui.icon_button(r.center(26.0, 26.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    });
+    f.gap(9.0);
+}
+/// The same in a panel that covers the pill. `false` when there is nothing to tell.
+pub fn strip(ui: &mut Ui, r: Rect) -> bool {
+    let (st, c) = (ui.st, ui.c);
+    let Some(t) = st.news().filter(|_| grows_from(st, &What::Home).is_some() && st.pill() == Pill::Toast) else { return false };
+    let n = &t.note;
+    ui.spot(r, &format!("{}: {}. {}", n.app, n.title, n.body), 13.0, leads(t));
+    let mut a = r.inset(4.0, 0.0);
+    face(ui, t, 34.0, a.cut_left(34.0));
+    a.cut_left(11.0);
+    ui.icon_button(a.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    if let Some(act) = answer(st, t) {
+        a.cut_right(4.0);
+        ui.button(a.cut_right(REPLY).center(REPLY, 32.0), None, "Reply", Kind::Primary, act);
+    }
+    a.cut_right(8.0);
+    let body = n.body.replace('\n', " · ");
+    ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(a.x, a.cy() - 18.0, a.w, 19.0), 13.0, 600, c.text);
+    ui.text(if body.is_empty() { &n.app } else { &body }, rect(a.x, a.cy() + 1.0, a.w, 17.0), 12.0, 400, c.dim);
+    true
 }
 
 /// What an island says, in words.
@@ -118,19 +196,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     match i {
         Island::Pill => Some(match st.pill() {
             Pill::Toast => {
-                let t = st.toast.as_ref()?;
-                (
-                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
-                    match &t.to {
-                        To::Sender => Act::NoteOpen(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Update),
-                        To::Reopen => Act::Reopen,
-                        To::File(p) => Act::Reveal(p.clone()),
-                        To::Mail(uid) => Act::Do(Do::MailRead(*uid)),
-                        To::Alarm => Act::Do(Do::AlarmStop(false)),
-                    },
-                )
+                let t = st.told()?;
+                (format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), leads(t))
             }
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
@@ -748,14 +815,13 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let Some(t) = st.told() else { return };
+            let n = &t.note;
+            if st.news().is_none() {
+                return stays(f, st, t);
+            }
             f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-            });
+            f.add(32.0, |ui, r| face(ui, t, 34.0, r));
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
             let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
@@ -764,6 +830,12 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(8.0);
+            if let Some(act) = answer(st, t) {
+                f.add(REPLY, |ui, r| {
+                    ui.button(r.center(REPLY, 32.0), None, "Reply", Kind::Primary, act);
+                });
+                f.gap(6.0);
+            }
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
             });

@@ -64,14 +64,18 @@ pub fn draw(ui: &mut Ui) {
         + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
     ui.out.body = Some((a, list));
 
+    // What has just come in, for as long as the pill would show it.
+    let news = rect(foot.x - 4.0, foot.y, foot.w - 3.0 * 40.0 - 8.0, foot.h);
     let me = foot.cut_left(260.0);
-    let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
-    ui.p.fill(pic, 15.0, c.accent);
-    let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
-    let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-    ui.center(&initial, pic, 13.5, 600, c.on_accent);
-    ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
-    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
+    if !super::bar::strip(ui, news) {
+        let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
+        ui.p.fill(pic, 15.0, c.accent);
+        let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
+        let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
+        ui.center(&initial, pic, 13.5, 600, c.on_accent);
+        ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
+        ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
+    }
     for (gl, l, act) in [
         // Behind a menu, so that no single click turns the computer off.
         (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),

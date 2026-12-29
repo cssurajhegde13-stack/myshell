@@ -6,8 +6,10 @@ use crate::state::*;
 use crate::views::topic;
 use smooth_core::config::Tool;
 use smooth_core::edit::TextBox;
-use smooth_core::mail::{self, Letter, Trouble};
+use smooth_core::mail::{self, Letter, Sent, Trouble};
+use smooth_platform::answer::Outcome;
 use smooth_platform::mail::{forget_password, start, Cmd, Event};
+use smooth_platform::notify::Note;
 use std::sync::mpsc::Sender;
 
 const EVERY: u64 = 5 * 60_000;
@@ -23,6 +25,8 @@ pub struct Post {
     pub trouble: Option<Trouble>,
     /// The letter that is read, and its text once it is there.
     pub open: Option<(u32, Option<String>)>,
+    /// What the letters say that were read or pointed at.
+    pub texts: std::collections::BTreeMap<u32, String>,
     /// The newest one that has been told about.
     told: Option<u32>,
 }
@@ -32,6 +36,15 @@ impl Post {
     }
     pub fn letter(&self, uid: u32) -> Option<&Letter> {
         self.letters.iter().find(|l| l.uid == uid)
+    }
+    /// The unread ones, a line each.
+    pub fn waiting(&self) -> String {
+        self.letters.iter().filter(|l| !l.seen).take(12).map(|l| format!("{}: {}", l.from, if l.subject.is_empty() { "No subject" } else { &l.subject })).collect::<Vec<_>>().join("\n")
+    }
+    /// A letter as something that can be told about.
+    pub fn note(&self, own: &str, l: &Letter) -> Note {
+        let subject = if l.subject.is_empty() { "No subject" } else { &l.subject };
+        Note { id: 0, app: mail::provider(own).map_or("Mail", |p| p.name).into(), aumid: String::new(), title: l.from.clone(), body: subject.into(), at: l.at, face: None, link: None, reply: None }
     }
     /// Unread letters that have come since the last look.
     fn fresh(&mut self) -> Vec<Letter> {
@@ -51,6 +64,7 @@ impl App {
         }
         if !self.st.post.joining {
             self.st.post = Post::default();
+            self.mail_known();
         }
         if on {
             self.mail_thread(&who);
@@ -64,7 +78,7 @@ impl App {
         self.st.post.ask = Some(start(who.into(), host, std::sync::Arc::new(move |e| link.send(Msg::Mail(w.clone(), e)))));
         self.st.post.whose = who.into();
     }
-    fn mail_ask(&mut self, c: Cmd) {
+    pub fn mail_ask(&mut self, c: Cmd) {
         if let Some(a) = &self.st.post.ask {
             self.st.post.busy = true;
             let _ = a.send(c);
@@ -99,6 +113,18 @@ impl App {
         }
         self.dirty |= topic::TOOLS;
         self.st.post.busy = false;
+        if let Event::Text(uid, t) = &e {
+            let t = if t.is_empty() { "Only pictures or attachments" } else { t };
+            let st = &mut self.st;
+            if st.post.texts.len() >= 40 {
+                st.post.texts.clear();
+            }
+            st.post.texts.insert(*uid, t.into());
+            for x in st.peek.iter_mut().chain(&mut st.glance).chain(&mut st.toast).chain(st.kept.as_mut().map(|k| &mut k.toast)).filter(|x| x.to == To::Mail(*uid)) {
+                x.full = t.into();
+            }
+            self.dirty |= topic::VIEW;
+        }
         match e {
             Event::Joined => {
                 self.st.post.trouble = None;
@@ -111,10 +137,25 @@ impl App {
             Event::Letters(l) => {
                 self.st.post.letters = l;
                 self.st.post.trouble = None;
+                self.mail_known();
+                self.glance_again();
                 let new = self.st.post.fresh();
                 self.mail_tell(&new);
             }
+            Event::News => self.mail_look(),
+            Event::Sent(uid, s) => {
+                let (o, why) = match s {
+                    Sent::Yes => (Outcome::Taken, String::new()),
+                    Sent::No(why) => (Outcome::Refused, why),
+                    Sent::Unknown => (Outcome::Unknown, String::new()),
+                };
+                self.answered(crate::reply::Whose::Letter(uid), o, why);
+            }
             Event::Text(uid, t) => {
+                if let Some(a) = self.st.answering.as_mut().filter(|a| !t.is_empty() && a.letter.as_ref().is_some_and(|l| l.uid == uid)) {
+                    a.note.body = t.clone();
+                    self.dirty |= topic::VIEW;
+                }
                 if let Some(o) = self.st.post.open.as_mut().filter(|o| o.0 == uid) {
                     o.1 = Some(t);
                 }
@@ -130,13 +171,12 @@ impl App {
     fn mail_tell(&mut self, new: &[Letter]) {
         let looking = self.panel() == Some(&What::Tool(Tool::Mail));
         let Some(l) = new.first().filter(|_| self.st.cfg.tools.mail_tell && !looking && !self.quiet()) else { return };
-        match new.len() {
-            1 => self.say(&l.from, if l.subject.is_empty() { "No subject" } else { &l.subject }),
-            n => self.say(&format!("{n} new messages"), &format!("The last one from {}", l.from)),
+        let mut n = self.st.post.note(&self.st.cfg.tools.mail, l);
+        if new.len() > 1 {
+            (n.title, n.body) = (format!("{} new messages", new.len()), format!("The last one from {}", l.from));
         }
-        if let Some(t) = &mut self.st.toast {
-            t.to = To::Mail(if new.len() == 1 { l.uid } else { 0 });
-        }
+        crate::uia::announce(self, &format!("{} {}", n.title, n.body));
+        self.tell(n, To::Mail(if new.len() == 1 { l.uid } else { 0 }));
     }
     pub fn mail_do(&mut self, d: Do) {
         match d {
@@ -144,7 +184,7 @@ impl App {
             Do::MailLook => self.mail_look(),
             Do::MailBack => self.st.post.open = None,
             Do::MailRead(uid) => {
-                self.st.toast = None;
+                self.untell(|t| matches!(t.to, To::Mail(_)));
                 if self.panel() != Some(&What::Tool(Tool::Mail)) {
                     self.open(What::Tool(Tool::Mail), None, None);
                 }
@@ -168,11 +208,25 @@ impl App {
         }
         self.dirty |= topic::TOOLS | topic::PILL;
     }
-    fn mail_seen(&mut self, uid: u32, seen: bool) {
+    pub fn mail_seen(&mut self, uid: u32, seen: bool) {
         if let Some(l) = self.st.post.letters.iter_mut().find(|l| l.uid == uid).filter(|l| l.seen != seen) {
             l.seen = seen;
             self.mail_ask(Cmd::Mark(uid, seen));
             self.st.post.busy = false;
+        }
+        self.mail_known();
+    }
+    /// A letter that has been read, here or elsewhere, does not stay in the pill.
+    fn mail_known(&mut self) {
+        let p = &self.st.post;
+        let old = |t: &Toast| match t.to {
+            To::Mail(0) => p.unread() == 0,
+            To::Mail(uid) => p.letter(uid).is_none_or(|l| l.seen),
+            _ => false,
+        };
+        if self.st.kept.as_ref().is_some_and(|k| old(&k.toast)) {
+            self.st.kept = None;
+            self.dirty |= topic::PILL;
         }
     }
 }

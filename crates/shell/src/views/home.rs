@@ -91,8 +91,11 @@ pub fn draw(ui: &mut Ui) {
         ui.spot(r.inset(-4.0, 5.0), super::tools::name(Tool::Clock), 11.0, Act::Open(What::Tool(Tool::Clock)));
     }
     head.cut_right(10.0);
-    ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-    ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+    // What has just come in, for as long as the pill would show it.
+    if !super::bar::strip(ui, rect(head.x - 4.0, head.y, head.w + 4.0, head.h)) {
+        ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
+        ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+    }
 
     if h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0), true);
@@ -362,6 +365,10 @@ pub fn body(ui: &mut Ui) {
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+                if n.reply.is_some() {
+                    ui.button(r.cut_right(58.0).center(56.0, 28.0), None, "Reply", Kind::Normal, Act::NoteReply(n.id));
+                    r.cut_right(6.0);
+                }
                 ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
                 ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };

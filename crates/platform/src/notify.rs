@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{face, lines, link, reply, Face, Reply};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -25,6 +25,8 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    /// How to answer it without opening its app, if that is possible.
+    pub reply: Option<Reply>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -72,12 +74,13 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
         out.push(Note {
             id: *id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
-            aumid: sender,
             title,
             body: lines.join("\n"),
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
+            reply: reply(&xml).filter(|_| crate::answer::possible(&sender)),
+            aumid: sender,
         });
     }
     Some(out)
@@ -105,6 +108,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        reply: None,
     })
 }
 

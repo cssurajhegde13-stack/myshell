@@ -32,6 +32,8 @@ pub enum Msg {
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    /// What became of the answer to this notification.
+    Answered(u32, os::answer::Outcome),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Folders(os::pane::Event),
@@ -294,6 +296,10 @@ pub fn describe(link: &Link, exe: String) {
         let name = os::wins::describe(&exe);
         link.send(Msg::Name(exe, name));
     });
+}
+pub fn answer(link: &Link, n: &os::notify::Note, text: String) {
+    let (link, id, aumid, Some(to)) = (link.clone(), n.id, n.aumid.clone(), n.reply.clone()) else { return };
+    thread("answering", move || link.send(Msg::Answered(id, os::answer::send(&aumid, &to, &text))));
 }
 pub fn recent(link: &Link) {
     let link = link.clone();

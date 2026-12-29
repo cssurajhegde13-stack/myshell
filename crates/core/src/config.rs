@@ -57,10 +57,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Clear, Wallpaper, Solid });
+choice!(Glass { Live, Frosted, Clear, Liquid, Wallpaper, Solid });
 choice!(
     /// What the folder windows of File Explorer are made of. Anything but `Off` puts code of ours into Explorer.
-    Folders { Off, Clear, Frosted }
+    Folders { Off, Clear, Frosted, Liquid }
 );
 choice!(Theme { Dark, Light, Auto });
 choice!(
@@ -195,10 +195,15 @@ pub struct Look {
     pub tint: f32,
     /// The same for clear glass: 0 (nothing) – 0.6.
     pub smoke: f32,
+    /// The same for frosted glass, which is never without any: 0 – 1.
+    pub frost: f32,
+    /// Liquid glass: 0 (clear) – 1 (tinted).
+    pub liquid: f32,
     pub folders: Folders,
     /// How dark the clear and the frosted glass of folder windows are: 0 (nothing) – 0.9 each.
     pub folders_clear: f32,
     pub folders_frosted: f32,
+    pub folders_liquid: f32,
     pub cursor: Cursor,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -299,6 +304,8 @@ pub struct Alerts {
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
+    /// The latest message stays in the pill until it has been dealt with, or something newer begins.
+    pub stay: bool,
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
@@ -459,10 +466,11 @@ impl Look {
     /// The colours for these settings.
     pub fn palette(&self, dark: bool, accent: Color) -> crate::color::Palette {
         let p = crate::color::Palette::new(dark, accent, self.tint);
-        if self.glass == Glass::Clear {
-            p.clear(self.smoke)
-        } else {
-            p
+        match self.glass {
+            Glass::Clear => p.clear(self.smoke),
+            Glass::Frosted => p.frosted(self.frost),
+            Glass::Liquid => p.liquid(self.liquid),
+            _ => p,
         }
     }
 }
@@ -473,9 +481,12 @@ impl Default for Look {
             glass: Glass::Live,
             tint: 0.62,
             smoke: 0.08,
+            frost: 0.25,
+            liquid: 0.4,
             folders: Folders::Off,
             folders_clear: 0.3,
             folders_frosted: 0.25,
+            folders_liquid: 0.4,
             cursor: Cursor::Windows,
             accent: String::new(),
             font: String::new(),
@@ -530,7 +541,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, stay: true, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -620,6 +631,9 @@ impl Config {
         }
         self.look.picture_shows = if self.look.picture_shows.is_finite() { self.look.picture_shows.clamp(0.05, 0.9) } else { 0.35 };
         self.look.smoke = if self.look.smoke.is_finite() { self.look.smoke.clamp(0.0, 0.6) } else { 0.08 };
+        self.look.folders_liquid = if self.look.folders_liquid.is_finite() { self.look.folders_liquid.clamp(0.0, 1.0) } else { 0.4 };
+        self.look.liquid = if self.look.liquid.is_finite() { self.look.liquid.clamp(0.0, 1.0) } else { 0.4 };
+        self.look.frost = if self.look.frost.is_finite() { self.look.frost.clamp(0.0, 1.0) } else { 0.25 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -725,7 +739,7 @@ mod tests {
     #[test]
     fn values_are_clamped() {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
-        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds, c.alerts.stay), (0.95, "", 2, true));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }

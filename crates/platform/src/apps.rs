@@ -330,6 +330,27 @@ pub fn sender_name(id: &str) -> String {
     let own = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &key, "DisplayName"));
     own.filter(|n| !n.is_empty() && !n.starts_with("ms-resource:") && !n.starts_with('@')).or_else(|| unsafe { item(id).ok()?.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take) }).unwrap_or_default()
 }
+/// What a program says in its shortcut about who takes clicks on its notifications.
+pub fn shortcut_activator(id: &str) -> Option<GUID> {
+    let dirs = ["APPDATA", "ProgramData"].into_iter().filter_map(std::env::var_os);
+    let mut todo: Vec<PathBuf> = dirs.map(|d| PathBuf::from(d).join(r"Microsoft\Windows\Start Menu\Programs")).collect();
+    while let Some(dir) = todo.pop() {
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = f.path();
+            if f.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(p);
+            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                let Some(i) = item(&p.to_string_lossy()).ok().and_then(|i| i.cast::<IShellItem2>().ok()) else { continue };
+                if prop(&i, &PKEY_AppUserModel_ID) == id {
+                    if let Ok(g) = unsafe { i.GetCLSID(&PKEY_AppUserModel_ToastActivatorCLSID) } {
+                        return Some(g);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
 /// The picture a program registered for its notifications, when it is no app Windows knows.
 pub fn sender_icon(id: &str) -> Option<Pixels> {
     let key = format!(r"Software\Classes\AppUserModelId\{id}");

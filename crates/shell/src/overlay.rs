@@ -6,6 +6,7 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::behind::Behind;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
@@ -56,7 +57,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update | What::Tool(_) | What::Quick(Quick::Call) => Some(Island::Pill),
+        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Reply | What::Peek | What::Update | What::Tool(_) | What::Quick(Quick::Call) => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -143,6 +144,8 @@ pub struct Overlay {
     touch: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
+    /// What is behind the window, for liquid glass.
+    behind: Option<Rc<Behind>>,
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
@@ -212,6 +215,7 @@ impl Overlay {
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
+            behind: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
@@ -259,6 +263,12 @@ impl Overlay {
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+        let liquid = !solid && wall.is_none() && st.cfg.look.glass == smooth_core::config::Glass::Liquid;
+        let was = self.behind.take().filter(|b| b.holds());
+        if liquid {
+            let m = &self.m;
+            self.behind = was.or_else(|| Behind::new(&self.gfx.compositor, self.show, self.input, (m.x, m.y, m.w, m.h)).map(Rc::new));
+        }
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
             Some(b) => {
@@ -269,8 +279,13 @@ impl Overlay {
                 self.wall = Some(l);
                 Backdrop::Wallpaper(brush)
             }
-            None if st.cfg.look.glass == smooth_core::config::Glass::Clear => Backdrop::Clear,
-            None => Backdrop::Live,
+            None => match st.cfg.look.glass {
+                smooth_core::config::Glass::Clear => Backdrop::Clear,
+                smooth_core::config::Glass::Frosted => Backdrop::Frosted,
+                // Where Windows does not have the picture, what is behind is still seen as it is, only not bent.
+                smooth_core::config::Glass::Liquid => self.behind.clone().map_or(Backdrop::Clear, Backdrop::Liquid),
+                _ => Backdrop::Live,
+            },
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -279,6 +294,10 @@ impl Overlay {
         }
         self.target = None;
         Ok(())
+    }
+
+    pub fn behind(&self) -> Option<smooth_compose::behind::Ask> {
+        self.behind.as_ref().map(|b| b.ask())
     }
 
     /// Keep maximised windows off the bar.
@@ -415,6 +434,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                What::Glance => layout::beside(st, cx.ctx, p.from, s),
                 w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
@@ -435,6 +455,7 @@ impl Overlay {
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
+                        What::Glance => (if r.x > p.from.cx() { r.x } else { r.right() }, p.from.cy().clamp(r.y, r.bottom())),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
@@ -993,7 +1014,7 @@ mod tests {
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             let tools = smooth_core::config::Tool::ALL.iter().map(|t| What::Tool(*t));
-            for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update, What::Quick(Quick::Call)].into_iter().chain(tools) {
+            for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Reply, What::Peek, What::Update, What::Quick(Quick::Call)].into_iter().chain(tools) {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));

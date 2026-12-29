@@ -94,6 +94,20 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// Beside a panel, level with one of its rows and clear of the bar. `row` is as wide as the panel.
+/// Where there is no room on either side, over it.
+pub fn beside(st: &State, ctx: Ctx, row: Rect, s: (f32, f32)) -> Rect {
+    let gap = 10.0;
+    let x = if row.right() + gap + s.0 <= ctx.w - MARGIN {
+        row.right() + gap
+    } else if row.x - gap - s.0 >= MARGIN {
+        row.x - gap - s.0
+    } else {
+        return above(st, ctx, row, s, gap);
+    };
+    let (top, bottom) = if st.cfg.bar.edge == Edge::Bottom { (MARGIN, ctx.h - STRIP - 4.0) } else { (STRIP + 4.0, ctx.h - MARGIN) };
+    rect(x.round(), (row.cy() - s.1 / 2.0).min(bottom - s.1).max(top).round(), s.0, s.1)
+}
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -184,6 +198,28 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    #[test]
+    fn what_is_beside_a_panel_does_not_cover_it() {
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0)] {
+            let (ctx, mut st) = screen(w, h);
+            for edge in [Edge::Bottom, Edge::Top] {
+                st.cfg.bar.edge = edge;
+                // In the middle, and at either side.
+                for x in [(w - 456.0) / 2.0, MARGIN, w - 456.0 - MARGIN] {
+                    for (y, tall) in [(h - 80.0, 120.0), (300.0, 120.0), (MARGIN, 600.0), (h - 80.0, 600.0)] {
+                        let row = rect(x, y, 456.0, 62.0);
+                        let r = beside(&st, ctx, row, (420.0, tall));
+                        assert!(r.x >= row.right() || r.right() <= row.x, "{r:?} covers {row:?}");
+                        assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{r:?} on {w}x{h}");
+                        assert!(if edge == Edge::Bottom { r.bottom() < h - STRIP } else { r.y > STRIP });
+                    }
+                }
+            }
+            // No room on either side.
+            let r = beside(&st, ctx, rect(100.0, 300.0, w - 200.0, 62.0), (420.0, 120.0));
+            assert!(r.x >= MARGIN && r.right() <= w - MARGIN);
         }
     }
     #[test]

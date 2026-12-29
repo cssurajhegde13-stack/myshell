@@ -271,7 +271,25 @@ impl App {
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
+        let message = self.under().map(|u| u.0.to);
+        let inside = hit.is_some_and(|(w, s, _)| self.index(w).and_then(|n| self.screens[n].surface(s)).is_some_and(|p| crate::views::tells(&p.what)));
+        if self.glancing() && inside {
+            // From one message to the next without waiting, and without a flicker in the gap between them.
+            self.cancel(Tick::Tip);
+            return self.after(
+                Tick::Tip,
+                match message {
+                    // A letter may have to be fetched.
+                    Some(To::Mail(_)) => 200,
+                    Some(_) => 60,
+                    None => 150,
+                },
+            );
+        }
         self.hide_tip();
+        if message.is_some() {
+            return self.after(Tick::Tip, 350);
+        }
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
@@ -297,9 +315,15 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
+        } else if self.shown.panel.is_none() && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.to_peek(&s.0)) {
+            self.after(Tick::Tip, if calling { rest } else { 350 });
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
+    }
+    /// Is this the message in the pill, and not a button on it?
+    fn to_peek(&self, a: &Act) -> bool {
+        matches!(a, Act::NoteOpen(_) | Act::Do(Do::MailRead(_))) && self.st.pill() == Pill::Toast && self.st.told().is_some_and(Toast::message)
     }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
@@ -309,6 +333,12 @@ impl App {
     }
     /// The pointer has rested on something long enough.
     pub fn show_tip(&mut self) {
+        if matches!(self.grab, Grab::None) && self.under().is_some() {
+            return self.glance();
+        }
+        if self.glancing() {
+            self.hide_tip();
+        }
         let Some((win, slot, Some(place))) = self.hover else { return };
         let Some(n) = self.index(win) else { return };
         if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
@@ -326,6 +356,9 @@ impl App {
         }
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
+        }
+        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() && self.to_peek(&s.act) {
+            return self.peek(mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
@@ -554,10 +587,13 @@ impl App {
                 }
             }
             Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Clear => self.set(|c| c.look.smoke = 0.6 * v),
+            Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Frosted => self.set(|c| c.look.frost = v),
+            Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Liquid => self.set(|c| c.look.liquid = v),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::FolderTint => self.set(|c| {
+                let most = smooth_core::folders::most(&c.look);
                 if let Some(t) = smooth_core::folders::tint(&mut c.look) {
-                    *t = smooth_core::folders::DARKEST * v;
+                    *t = most * v;
                 }
             }),
             Slide::Picture => self.set(|c| c.look.picture_shows = 0.05 + 0.85 * v),
@@ -661,6 +697,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Reply => Some(Field::Reply),
             What::Tool(Tool::Notes) => Some(if self.st.desk.open.is_some() { Field::Note } else { Field::NoteFind }),
             What::Tool(Tool::Calculator) => Some(Field::Calc),
             What::Tool(Tool::Clock) => Some(Field::Alarm),

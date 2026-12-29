@@ -4,6 +4,8 @@ use std::time::Duration;
 
 /// Added to a tint for frosted glass.
 pub const FROSTED: usize = 1 << 32;
+/// Added to a tint for liquid glass.
+pub const LIQUID: usize = 1 << 33;
 
 /// The strongest tint. Beyond it there would be no glass left to see.
 pub const DARKEST: f32 = 0.9;
@@ -14,10 +16,19 @@ pub fn tint(l: &mut Look) -> Option<&mut f32> {
         Folders::Off => None,
         Folders::Clear => Some(&mut l.folders_clear),
         Folders::Frosted => Some(&mut l.folders_frosted),
+        Folders::Liquid => Some(&mut l.folders_liquid),
+    }
+}
+/// Where the slider for it ends. Liquid glass goes from clear to tinted, as in the rest of the program.
+pub fn most(l: &Look) -> f32 {
+    if l.folders == Folders::Liquid {
+        1.0
+    } else {
+        DARKEST
     }
 }
 
-/// What the folder windows are told: 0 for their ordinary look, else the tint as 0xAABBGGRR and perhaps `FROSTED`.
+/// What the folder windows are told: 0 for their ordinary look, else the tint as 0xAABBGGRR and perhaps `FROSTED` or `LIQUID`.
 /// `dark` is about apps, `transparent` about the effects in Windows. The glass is made for light letters, so there is
 /// none in light mode.
 pub fn look(l: &Look, dark: bool, transparent: bool) -> usize {
@@ -28,6 +39,7 @@ pub fn look(l: &Look, dark: bool, transparent: bool) -> usize {
         Folders::Off => 0,
         Folders::Clear => black(l.folders_clear),
         Folders::Frosted => FROSTED | black(l.folders_frosted),
+        Folders::Liquid => LIQUID | black(smooth_shapes::color::veil(l.folders_liquid)),
     }
 }
 
@@ -53,7 +65,9 @@ mod tests {
         assert_eq!(look(&of(Folders::Clear), false, true), 0);
         assert_eq!(look(&of(Folders::Frosted), true, false), 0);
         assert_eq!(look(&of(Folders::Clear), true, true) & FROSTED, 0);
-        assert_eq!(look(&of(Folders::Frosted), true, true) & FROSTED, FROSTED);
+        assert_eq!(look(&of(Folders::Frosted), true, true) & (FROSTED | LIQUID), FROSTED);
+        assert_eq!(look(&of(Folders::Liquid), true, true) & (FROSTED | LIQUID), LIQUID);
+        assert_eq!(look(&of(Folders::Liquid), false, true), 0);
     }
     #[test]
     fn each_glass_has_a_tint_of_its_own() {
@@ -66,6 +80,11 @@ mod tests {
         assert_eq!(alpha(&l), 230);
         l.folders = Folders::Frosted;
         assert_eq!(alpha(&l), 64);
+        l.folders = Folders::Liquid;
+        *tint(&mut l).unwrap() = 0.0;
+        assert!((20..50).contains(&alpha(&l)), "some tint is always there");
+        *tint(&mut l).unwrap() = most(&l);
+        assert_eq!(alpha(&l), 230);
         l.folders = Folders::Off;
         assert!(tint(&mut l).is_none());
     }

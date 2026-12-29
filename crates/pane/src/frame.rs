@@ -1,5 +1,5 @@
 //! A folder window as a whole: what lies behind everything that is painted.
-use crate::{links, paint, say, shine, toolbar};
+use crate::{links, paint, say, shine, toolbar, under};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -76,6 +76,9 @@ pub unsafe fn set(h: HWND, look: usize) {
 fn frosted(look: usize) -> bool {
     look >> 32 & 1 == 1
 }
+fn liquid(look: usize) -> bool {
+    look >> 33 & 1 == 1
+}
 unsafe fn glass(h: HWND, look: usize) {
     let tint = (look >> 24) as u8;
     paint::tint(tint);
@@ -93,12 +96,18 @@ unsafe fn glass(h: HWND, look: usize) {
     let _ = DwmEnableBlurBehindWindow(h, &DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION, fEnable: TRUE, hRgnBlur: r, ..Default::default() });
     let _ = DeleteObject(r.into());
     let _ = SetWindowSubclass(h, Some(watch), 1, 0);
-    let r = shine::put(h, tint);
+    let r = shine::put(h, tint, liquid(look));
+    if liquid(look) {
+        under::put(h);
+    } else {
+        under::take(h);
+    }
     say!("glass {look:x}: {r:?}");
     // Windows shows a plain colour in windows that are not in use, unless it is told that this one is.
     SendMessageW(h, WM_NCACTIVATE, Some(WPARAM(1)), Some(LPARAM(-1)));
 }
 unsafe fn plain(h: HWND) {
+    under::take(h);
     shine::take(h);
     let _ = RemoveWindowSubclass(h, Some(watch), 1);
     let _ = DwmEnableBlurBehindWindow(h, &DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE, fEnable: FALSE, ..Default::default() });
@@ -115,6 +124,7 @@ unsafe extern "system" fn watch(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
     match m {
         WM_NCACTIVATE => return DefSubclassProc(h, m, WPARAM(1), l),
         WM_NCDESTROY => {
+            under::take(h);
             shine::take(h);
             let _ = RemoveWindowSubclass(h, Some(watch), 1);
         }
@@ -127,11 +137,15 @@ unsafe extern "system" fn watch(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
         }
         WM_DPICHANGED => {
             if let Some(look) = look(h) {
-                let _ = shine::put(h, (look >> 24) as u8);
+                let _ = shine::put(h, (look >> 24) as u8, liquid(look));
+                if liquid(look) {
+                    under::put(h);
+                }
             }
         }
         _ => {}
     }
+    under::hear(h, m, w, l);
     r
 }
 

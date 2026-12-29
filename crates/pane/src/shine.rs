@@ -26,22 +26,28 @@ struct Piece {
     shape: CompositionPropertySet,
     tint: CompositionColorBrush,
     dpi: u32,
+    liquid: bool,
 }
 thread_local! {
     static COMPOSITOR: RefCell<Option<Compositor>> = const { RefCell::new(None) };
     static PIECES: RefCell<HashMap<isize, Piece>> = RefCell::new(HashMap::new());
 }
 
+/// A compositor needs one on its thread.
+pub fn queue() -> Result<()> {
+    if windows::System::DispatcherQueue::GetForCurrentThread().is_err() {
+        let o = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE };
+        // It has to live as long as the thread.
+        std::mem::forget(unsafe { CreateDispatcherQueueController(o) }?);
+    }
+    Ok(())
+}
 fn compositor() -> Result<Compositor> {
     COMPOSITOR.with(|c| {
         if let Some(c) = &*c.borrow() {
             return Ok(c.clone());
         }
-        if windows::System::DispatcherQueue::GetForCurrentThread().is_err() {
-            let o = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE };
-            // It has to live as long as the thread.
-            std::mem::forget(unsafe { CreateDispatcherQueueController(o) }?);
-        }
+        queue()?;
         let new = Compositor::new()?;
         *c.borrow_mut() = Some(new.clone());
         Ok(new)
@@ -52,14 +58,14 @@ fn white(a: f32) -> Color {
 }
 
 /// Add the light, or change the tint of the part above the folder; the folder paints its own, below its letters.
-pub fn put(h: HWND, tint: u8) -> Result<()> {
+pub fn put(h: HWND, tint: u8, liquid: bool) -> Result<()> {
     let dpi = unsafe { GetDpiForWindow(h) }.max(96);
     PIECES.with(|p| {
         let mut p = p.try_borrow_mut().map_err(|_| Error::from(E_FAIL))?;
-        if p.get(&(h.0 as isize)).is_none_or(|p| p.dpi != dpi) {
+        if p.get(&(h.0 as isize)).is_none_or(|p| p.dpi != dpi || p.liquid != liquid) {
             // The one before has to be gone first: a window has no room for two.
             p.remove(&(h.0 as isize));
-            p.insert(h.0 as isize, make(h, dpi)?);
+            p.insert(h.0 as isize, make(h, dpi, liquid)?);
         }
         p.get(&(h.0 as isize)).map_or(Ok(()), |p| p.tint.SetColor(Color { A: tint, R: 0, G: 0, B: 0 }))
     })?;
@@ -99,7 +105,7 @@ unsafe fn above(h: HWND) -> Option<i32> {
     None
 }
 
-fn make(h: HWND, dpi: u32) -> Result<Piece> {
+fn make(h: HWND, dpi: u32, liquid: bool) -> Result<Piece> {
     let c = compositor()?;
     let k = dpi as f32 / 96.0;
     let target =
@@ -143,7 +149,7 @@ fn make(h: HWND, dpi: u32) -> Result<Piece> {
     }
     sheet(&ground, h!("Vector2(g.size.X, g.high)"), &shine.cast()?)?;
 
-    // As in a drop of water, what is behind runs together at the edge. Lines of many widths make a band that fades inwards.
+    // As in a drop of water, what is behind runs together at the edge. Liquid glass has a real lens for that. Lines of many widths make a band that fades inwards.
     let band = c.CreateShapeVisual()?;
     band.StartAnimation(h!("Size"), &expr(all)?)?;
     let thin = c.CreateColorBrushWithColor(white(0.3))?.cast()?;
@@ -158,12 +164,22 @@ fn make(h: HWND, dpi: u32) -> Result<Piece> {
     let bent = c.CreateEffectFactory(&Effect::within(light.cast()?, m.cast()?))?.CreateBrush()?;
     bent.SetSourceParameter(h!("behind"), &c.CreateHostBackdropBrush()?)?;
     bent.SetSourceParameter(h!("band"), &c.CreateSurfaceBrushWithSurface(&mask)?)?;
-    sheet(&edge, all, &bent.cast()?)?;
+    if !liquid {
+        sheet(&edge, all, &bent.cast()?)?;
+    }
 
     // Brightest where the lamp shines on it, and where it leaves the glass on the other side.
     let rim = c.CreateShapeVisual()?;
     rim.StartAnimation(h!("Size"), &expr(all)?)?;
-    for (width, much) in [(14.0, 0.07), (7.0, 0.12), (3.0, 0.7)] {
+    if liquid {
+        // Milk that gathers towards the edge.
+        let thin = c.CreateColorBrushWithColor(white(0.02))?.cast()?;
+        for i in 1..=8 {
+            rim.Shapes()?.Append(&line(i as f32 * 2.2, &thin)?)?;
+        }
+    }
+    let light: &[(f32, f32)] = if liquid { &[(3.0, 0.8)] } else { &[(14.0, 0.07), (7.0, 0.12), (3.0, 0.7)] };
+    for &(width, much) in light {
         let g = c.CreateLinearGradientBrush()?;
         g.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
         for (stop, part) in [(0.0, 1.0), (0.34, 0.3), (0.66, 0.22), (1.0, 0.85)] {
@@ -175,5 +191,5 @@ fn make(h: HWND, dpi: u32) -> Result<Piece> {
     below.SetRoot(&ground)?;
     over.SetRoot(&edge)?;
     say!("light for {h:?} at {dpi}");
-    Ok(Piece { _targets: [below, over], shape, tint, dpi })
+    Ok(Piece { _targets: [below, over], shape, tint, dpi, liquid })
 }

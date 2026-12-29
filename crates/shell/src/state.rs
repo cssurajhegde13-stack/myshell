@@ -8,6 +8,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
+use smooth_core::since::Since;
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -31,6 +32,12 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// Answering a notification.
+    Reply,
+    /// The whole message, while the pointer is on it.
+    Peek,
+    /// The same next to a list of messages. Only to be read, so the pointer never gets onto it.
+    Glance,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -132,6 +139,8 @@ pub enum Field {
     /// The mailbox to join, and its password.
     Mail,
     MailKey,
+    /// The answer to a notification.
+    Reply,
 }
 impl Field {
     pub fn secret(self) -> bool {
@@ -266,6 +275,10 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    /// Write an answer to it, and send that.
+    NoteReply(u32),
+    MailReply(u32),
+    ReplySend,
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -365,6 +378,58 @@ pub struct Toast {
     pub until: Instant,
     /// Where a click leads.
     pub to: To,
+    /// More of it than the note holds, once that is there: the text of a letter.
+    pub full: String,
+}
+impl Toast {
+    /// From somebody else, and not a word of our own.
+    pub fn message(&self) -> bool {
+        match self.to {
+            To::Mail(_) => true,
+            To::Sender => !(self.note.aumid.is_empty() && self.note.app == smooth_core::APP),
+            _ => false,
+        }
+    }
+}
+/// The latest message, which stays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept {
+    pub toast: Toast,
+    pub at: Instant,
+}
+/// What can go on for a while, and be newer or older than a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    Call,
+    Timer,
+    Watch,
+    Media,
+    Next(i64),
+    Download,
+    Agents,
+}
+impl Doing {
+    /// The first is shown when several go on.
+    const RANKS: usize = 7;
+}
+/// The notification that is being answered.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answering {
+    pub note: os::notify::Note,
+    pub stage: Handing,
+    /// When it is a letter and no notification of Windows.
+    pub letter: Option<smooth_core::mail::Letter>,
+    /// What went wrong, if somebody said so.
+    pub why: String,
+    /// Windows no longer had it when the answer was sent. Some programs forget such messages without a word.
+    pub late: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handing {
+    Writing,
+    Sending,
+    /// It did not work, or nobody knows.
+    Failed(os::answer::Outcome),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
@@ -498,6 +563,13 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    pub kept: Option<Kept>,
+    /// The one that is being read.
+    pub peek: Option<Toast>,
+    pub glance: Option<Toast>,
+    /// Since when everything else goes on.
+    pub since: Since<Doing>,
+    pub answering: Option<Answering>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -611,6 +683,11 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            kept: None,
+            peek: None,
+            glance: None,
+            since: Default::default(),
+            answering: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -750,25 +827,36 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.call.is_some() {
-            Pill::Call
-        } else if self.timer.is_some() {
-            Pill::Timer
-        } else if self.desk.watch.since.is_some() {
-            Pill::Watch
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
-            Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
-        } else if !self.downloads.is_empty() {
-            Pill::Download
-        } else if !self.busy_agents().is_empty() {
-            Pill::Agents
+        } else if let Some(k) = &self.kept {
+            // Whatever came last.
+            self.doing().find(|d| self.since.after(&d.0, k.at)).map_or(Pill::Toast, |d| d.1)
+        } else if let Some((_, p)) = self.doing().next() {
+            p
         } else if self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
         }
+    }
+    /// What is going on, the most important first.
+    pub fn doing(&self) -> impl Iterator<Item = (Doing, Pill)> + '_ {
+        (0..Doing::RANKS).filter_map(|n| match n {
+            0 => self.call.is_some().then_some((Doing::Call, Pill::Call)),
+            1 => self.timer.is_some().then_some((Doing::Timer, Pill::Timer)),
+            2 => self.desk.watch.since.is_some().then_some((Doing::Watch, Pill::Watch)),
+            3 => self.track.as_ref().is_some_and(|t| t.playing).then_some((Doing::Media, Pill::Media)),
+            4 => self.next_event().map(|(start, title)| (Doing::Next(start), Pill::Next(start, title.into()))),
+            5 => (!self.downloads.is_empty()).then_some((Doing::Download, Pill::Download)),
+            _ => (!self.busy_agents().is_empty()).then_some((Doing::Agents, Pill::Agents)),
+        })
+    }
+    /// What has just come in.
+    pub fn news(&self) -> Option<&Toast> {
+        self.toast.as_ref().filter(|t| t.until > Instant::now())
+    }
+    /// The message in the pill: a new one, or the one that stays.
+    pub fn told(&self) -> Option<&Toast> {
+        self.news().or(self.kept.as_ref().map(|k| &k.toast)).or(self.toast.as_ref())
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
@@ -817,6 +905,34 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_latest_message_stays_until_something_newer_begins() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let look = |st: &mut State| {
+            std::thread::sleep(Duration::from_millis(2));
+            let on: Vec<_> = st.doing().map(|d| d.0).collect();
+            st.since.look(on, Instant::now());
+        };
+        st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
+        look(&mut st);
+        assert_eq!(st.pill(), Pill::Timer);
+        std::thread::sleep(Duration::from_millis(2));
+        let note = os::notify::Note { id: 5, app: "Chat".into(), aumid: "chat".into(), title: "A".into(), body: "B".into(), at: 0, face: None, link: None, reply: None };
+        let toast = Toast { note, until: Instant::now(), to: To::Sender, full: String::new() };
+        st.kept = Some(Kept { toast: toast.clone(), at: Instant::now() });
+        look(&mut st);
+        // The timer was there before. That the news is over changes nothing.
+        assert!(st.pill() == Pill::Toast && st.news().is_none() && st.told() == Some(&toast));
+        st.desk.watch.since = Some(Instant::now());
+        look(&mut st);
+        assert_eq!(st.pill(), Pill::Watch);
+        st.desk.watch.since = None;
+        look(&mut st);
+        assert_eq!(st.pill(), Pill::Toast);
+        st.kept = None;
+        assert_eq!(st.pill(), Pill::Timer);
+        assert!(toast.message() && !Toast { note: os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), ..toast.note.clone() }, ..toast }.message());
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

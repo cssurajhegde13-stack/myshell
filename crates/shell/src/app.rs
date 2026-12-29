@@ -3,11 +3,13 @@
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::reply::Whose;
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
+use smooth_compose::behind::Ask;
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -173,6 +175,8 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
+    /// Keeps the picture behind liquid glass right while windows move, and which pictures those are.
+    moves: Option<(Vec<Ask>, smooth_compose::moves::Moves)>,
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
@@ -221,7 +225,9 @@ pub struct App {
     listening: Option<String>,
     used: (String, i64),
     /// The last notification shown, and when.
-    said: (String, Instant),
+    pub said: (String, Instant),
+    /// It came while a panel was in the way.
+    pub untold: Option<(notify::Note, To)>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -305,6 +311,7 @@ impl App {
             host,
             to,
             screens: vec![],
+            moves: None,
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
@@ -337,6 +344,7 @@ impl App {
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            untold: None,
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -460,6 +468,8 @@ impl App {
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
         if self.dirty != 0 {
+            let on: Vec<_> = self.st.doing().map(|d| d.0).collect();
+            self.st.since.look(on, Instant::now());
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
@@ -613,8 +623,15 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
-                if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
-                    self.st.toast = None;
+                // It does not leave from under the pointer.
+                let pointed = matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _))) || self.panel() == Some(&What::Peek);
+                if let Some(t) = self.st.toast.as_mut().filter(|t| t.until <= now) {
+                    if pointed && matches!(t.to, To::Sender | To::Mail(_)) {
+                        t.until = now + Duration::from_secs(1);
+                    } else {
+                        self.st.toast = None;
+                        self.tell_untold();
+                    }
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
@@ -849,6 +866,8 @@ impl App {
                 }
                 self.reserve();
                 self.after(Tick::Cover, 1500);
+                // The desktop is a new one too, and liquid glass shows it.
+                self.after(Tick::Restyle, 1500);
             }
             Ev::Strip => {
                 for s in &mut self.screens {
@@ -1038,6 +1057,7 @@ impl App {
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
+            Msg::Answered(id, o) => self.answered(Whose::Note(id), o, String::new()),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
@@ -1280,7 +1300,7 @@ impl App {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
+        self.st.cfg.look.glass == Glass::Wallpaper || (matches!(self.st.cfg.look.glass, Glass::Live | Glass::Frosted) && !util::win11())
     }
     pub fn restyle(&mut self) {
         self.folders();
@@ -1289,6 +1309,19 @@ impl App {
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
+        }
+        let now: Vec<Ask> = self.screens.iter().filter_map(|s| s.behind()).collect();
+        if self.moves.as_ref().map_or(&[][..], |m| &m.0) != now {
+            self.moves = None;
+            if !now.is_empty() {
+                let all = now.clone();
+                let watch = smooth_compose::moves::moves(move || {
+                    for a in &all {
+                        a.again();
+                    }
+                });
+                self.moves = watch.map(|w| (now, w));
+            }
         }
         self.dirty = topic::ALL;
     }
@@ -1596,8 +1629,8 @@ impl App {
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            // A screenshot preview can float above the pill while the other islands stay hidden.
-            let shot = panel.is_some() && self.panel() == Some(&What::Shot);
+            // A screenshot preview can float above the pill while the other islands stay hidden, and so can a message.
+            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Peek));
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
@@ -1739,6 +1772,7 @@ impl App {
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
+        self.st.peek = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
         self.focus = None;
@@ -1791,6 +1825,7 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::Reply => self.set_field(Some(Field::Reply)),
             What::Tool(t) => self.desk_open(*t),
             What::Switcher if self.st.cfg.tools.switcher == smooth_core::config::Switch::Map => {
                 self.st.stands = self.st.switch.iter().filter_map(|h| Some((*h, wins::seen(*h)?))).collect();
@@ -1841,6 +1876,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.st.peek = None;
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -1873,6 +1909,7 @@ impl App {
                 screen.vanish(true);
             }
         }
+        self.tell_untold();
     }
     pub fn forget_password(&mut self) {
         self.st.wifi_ask = None;
@@ -1918,6 +1955,12 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                self.glance_again();
+                // Read elsewhere, or taken back.
+                let there = |id| id == 0 || self.st.notes.iter().any(|n| n.id == id);
+                if self.st.kept.as_ref().is_some_and(|k| k.toast.to == To::Sender && !there(k.toast.note.id)) {
+                    self.st.kept = None;
+                }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
@@ -1946,7 +1989,6 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -1957,14 +1999,13 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
-            self.dirty |= topic::NOTES;
+            self.tell(n, To::Sender);
         }
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, reply: None };
+        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender, full: String::new() });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }
@@ -2049,7 +2090,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, reply: None });
                 }
             }
         }
@@ -2240,6 +2281,9 @@ impl App {
             self.mail_begin();
             self.lyrics_wanted();
             self.call_look();
+        }
+        if !now.alerts.stay || !now.alerts.in_pill {
+            self.st.kept = None;
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

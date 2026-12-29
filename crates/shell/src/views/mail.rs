@@ -62,7 +62,7 @@ fn join(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
     let who = st.draft(Field::Mail).trim();
     let known = mail::provider(who);
-    ui.para("Reads your inbox on this PC, straight from your mail provider. The password is kept in the Windows vault.", a.cut_top(38.0), 12.5, c.dim);
+    ui.para("Reads and answers your mail on this PC, straight from your provider. The password is kept in the Windows vault.", a.cut_top(38.0), 12.5, c.dim);
     a.cut_top(8.0);
     ui.field(a.cut_top(38.0), Field::Mail, "Your mail address", Some(g::PERSON), SIZE);
     a.cut_top(8.0);
@@ -94,8 +94,9 @@ fn read(ui: &mut Ui, a: &mut Rect, l: &Letter, text: Option<&str>) {
     a.cut_top(8.0);
     let mut foot = a.cut_bottom(36.0);
     a.cut_bottom(8.0);
-    let reply = format!("mailto:{}?subject={}", smooth_core::search::encode(&l.address), smooth_core::search::encode(&format!("Re: {}", l.subject)));
-    ui.button(foot.cut_left(110.0), Some(g::EDIT), "Reply", Kind::Primary, Act::Url(reply));
+    let mailto = format!("mailto:{}?subject={}", smooth_core::search::encode(&l.address), smooth_core::search::encode(&format!("Re: {}", l.subject)));
+    let reply = if mail::post(&ui.st.cfg.tools.mail, l).is_some() { Act::MailReply(l.uid) } else { Act::Url(mailto) };
+    ui.button(foot.cut_left(110.0), Some(g::EDIT), "Reply", Kind::Primary, reply);
     foot.cut_left(8.0);
     ui.button(foot.cut_left(140.0), None, "Mark as unread", Kind::Normal, Act::Do(Do::MailSeen(l.uid, false)));
     match text {

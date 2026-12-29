@@ -11,6 +11,7 @@ mod links;
 mod paint;
 mod shine;
 mod toolbar;
+mod under;
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
@@ -56,11 +57,12 @@ unsafe extern "system" fn pane_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
     CallNextHookEx(None, code, w, l)
 }
 
-/// `look`: 0 takes the glass away; else the tint as 0xAABBGGRR, whose alpha is at least 1, and bit 32 for frosted glass.
+/// `look`: 0 takes the glass away; else the tint as 0xAABBGGRR, whose alpha is at least 1, bit 32 for frosted and bit 33 for liquid glass.
 unsafe fn order(h: HWND, look: usize) {
     let mut name = [0u16; 32];
     let n = GetClassNameW(h, &mut name) as usize;
-    if name.get(..n) != Some(w!("CabinetWClass").as_wide()) {
+    let class = if cfg!(feature = "log") { w!("MyShellPaneTest") } else { w!("CabinetWClass") };
+    if name.get(..n) != Some(class.as_wide()) {
         return;
     }
     if look != 0 {

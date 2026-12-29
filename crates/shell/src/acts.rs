@@ -203,16 +203,16 @@ impl App {
                 self.todos_changed();
             }
             Act::Agent(id) => {
-                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
-                    self.st.toast = None;
-                    self.dirty |= topic::NOTES;
-                }
+                self.untell(|t| t.to == To::Thread(id.clone()));
                 if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
             }
+            // It has only just taken the place of what the click was meant for.
+            Act::NoteOpen(_) | Act::NoteReply(_) | Act::MailReply(_) if self.panel().is_some_and(crate::views::tells) && self.said.1.elapsed() < std::time::Duration::from_millis(500) => {}
             Act::NoteOpen(id) => {
-                let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+                let answering = self.st.answering.as_ref().map(|a| &a.note).filter(|n| n.id == id);
+                let note = self.st.notes.iter().find(|n| n.id == id).or(answering).or(self.st.peek.as_ref().or(self.st.told()).map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
                     Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
@@ -220,11 +220,14 @@ impl App {
                     _ => {}
                 }
             }
+            Act::NoteReply(id) => self.reply_to(id, at.monitor),
+            Act::MailReply(uid) => self.reply_to_letter(uid, at.monitor),
+            Act::ReplySend => self.submit(Field::Reply),
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
-                self.st.toast = None;
+                self.untell(|_| true);
                 self.dirty |= topic::NOTES;
             }
             Act::CopyCode => {
@@ -499,15 +502,18 @@ impl App {
             self.close(true);
         }
     }
-    fn dismiss(&mut self, id: u32) {
+    pub fn dismiss(&mut self, id: u32) {
         if id != 0 {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
-        if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-            self.st.toast = None;
+        // Without a number it is the one that is on show.
+        let shown = self.st.peek.as_ref().or(self.st.told()).filter(|_| id == 0).map(|t| (t.note.clone(), t.to.clone()));
+        self.untell(|t| if id == 0 { shown.as_ref().is_some_and(|s| s.0 == t.note && s.1 == t.to) } else { t.note.id == id });
+        if self.panel() == Some(&What::Peek) {
+            self.close(false);
         }
-        self.dirty |= topic::NOTES;
+        self.glance_again();
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
@@ -556,6 +562,7 @@ impl App {
             Field::Alarm => self.alarm_add(&text),
             Field::Mail => self.set_field(Some(Field::MailKey)),
             Field::MailKey => self.mail_join(),
+            Field::Reply => self.reply_send(text),
             Field::Note | Field::NoteFind => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

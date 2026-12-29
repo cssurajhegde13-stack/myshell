@@ -1,4 +1,4 @@
-//! Reading a mailbox: talking IMAP over any connection, and what messages say.
+//! Reading a mailbox: talking IMAP over any connection, and what messages say. Answers go out over SMTP.
 use crate::date::Date;
 
 /// A mailbox provider: where it is, and where one gets a password for programs.
@@ -9,9 +9,11 @@ pub struct Provider {
     pub password_page: &'static str,
     /// Its own page for reading mail.
     pub web: &'static str,
+    /// Where letters are handed in, if that has been tried.
+    pub post: Option<&'static str>,
 }
-const GMAIL: Provider = Provider { name: "Gmail", host: "imap.gmail.com", password_page: "https://myaccount.google.com/apppasswords", web: "https://mail.google.com/" };
-const ICLOUD: Provider = Provider { name: "iCloud", host: "imap.mail.me.com", password_page: "https://account.apple.com/account/manage", web: "https://www.icloud.com/mail" };
+const GMAIL: Provider = Provider { name: "Gmail", host: "imap.gmail.com", password_page: "https://myaccount.google.com/apppasswords", web: "https://mail.google.com/", post: Some("smtp.gmail.com") };
+const ICLOUD: Provider = Provider { name: "iCloud", host: "imap.mail.me.com", password_page: "https://account.apple.com/account/manage", web: "https://www.icloud.com/mail", post: None };
 
 pub fn provider(address: &str) -> Option<Provider> {
     let domain = address.rsplit_once('@')?.1.trim().to_lowercase();
@@ -49,6 +51,11 @@ pub struct Letter {
     pub uid: u32,
     pub from: String,
     pub address: String,
+    /// Where answers should go; empty when that is not one plain address.
+    pub answer_to: String,
+    /// What the letter is called, and those it answers itself, so that a conversation stays together.
+    pub id: String,
+    pub before: String,
     pub subject: String,
     /// Seconds since 1970, in UTC.
     pub at: i64,
@@ -119,7 +126,7 @@ impl<W: Wire> Mailbox<W> {
             return Ok(vec![]);
         }
         let from = self.count.saturating_sub(most - 1).max(1);
-        let all = self.ask(&format!("FETCH {from}:* (UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])"))?;
+        let all = self.ask(&format!("FETCH {from}:* (UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO SUBJECT MESSAGE-ID REFERENCES)])"))?;
         let mut out: Vec<Letter> = all.iter().filter_map(letter).collect();
         out.sort_by_key(|l| std::cmp::Reverse(l.uid));
         Ok(out)
@@ -132,6 +139,31 @@ impl<W: Wire> Mailbox<W> {
     }
     pub fn mark(&mut self, uid: u32, seen: bool) -> Result<(), Trouble> {
         self.ask(&format!("UID STORE {uid} {}FLAGS.SILENT (\\Seen)", if seen { '+' } else { '-' })).map(drop)
+    }
+    /// Wait until something has come in. Takes as long as the connection allows.
+    pub fn wait(&mut self) -> Result<(), Trouble> {
+        self.turn += 1;
+        let tag = format!("a{}", self.turn);
+        self.wire.send(format!("{tag} IDLE\r\n").as_bytes())?;
+        loop {
+            let a = self.answer()?.text;
+            if a.starts_with(&tag) {
+                return Err(Trouble::Other(reason(a[tag.len()..].trim_start())));
+            }
+            if a.starts_with("* BYE") {
+                return Err(Trouble::Offline);
+            }
+            // Others go when a letter is deleted somewhere.
+            if a.starts_with("* ") && a.ends_with(" EXISTS") {
+                break;
+            }
+        }
+        self.wire.send(b"DONE\r\n")?;
+        while !self.answer()?.text.starts_with(&tag) {}
+        Ok(())
+    }
+    pub fn wire(&mut self) -> &mut W {
+        &mut self.wire
     }
     pub fn leave(mut self) {
         let _ = self.wire.send(b"zz LOGOUT\r\n");
@@ -216,7 +248,146 @@ fn letter(a: &Answer) -> Option<Letter> {
     let at = after("INTERNALDATE \"").and_then(|d| when(d.split('"').next()?)).unwrap_or(0);
     let h = headers(raw).0;
     let (from, address) = sender(&words(find(&h, "from")));
-    Some(Letter { uid, from, address, subject: words(find(&h, "subject")).trim().to_string(), at, seen })
+    let answer_to = match find(&h, "reply-to") {
+        "" => address.clone(),
+        // Several of them: whoever answers should see who gets it, and that is for a mail program.
+        r if r.matches('@').count() > 1 && r.contains(',') => String::new(),
+        r => sender(&words(r)).1,
+    };
+    let (id, before) = (find(&h, "message-id").trim().to_string(), find(&h, "references").to_string());
+    Some(Letter { uid, from, address, answer_to, id, before, subject: words(find(&h, "subject")).trim().to_string(), at, seen })
+}
+
+// Answering.
+
+/// Where to hand in an answer to this letter; `None` when it cannot be answered from here.
+pub fn post(own: &str, l: &Letter) -> Option<&'static str> {
+    let to = l.answer_to.to_lowercase();
+    let deaf = to.split('@').next().is_some_and(|n| {
+        let n: String = n.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        n.contains("noreply") || n.contains("donotreply")
+    });
+    provider(own)?.post.filter(|_| address(&to) && to.is_ascii() && !to.contains(['<', '>', ',', ';', '"']) && !deaf)
+}
+fn to_base64(b: &[u8]) -> String {
+    const ALL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= c.len() { ALL[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
+}
+/// Words for a header, whatever letters they have; nothing in them can begin another header.
+fn header_words(s: &str) -> String {
+    let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if s.is_ascii() && s.len() < 60 && !s.contains("=?") {
+        return s;
+    }
+    let mut parts = vec![String::new()];
+    for c in s.chars() {
+        // Such a word may have 75 signs at most, and no letter may be torn.
+        if parts.last().is_some_and(|p| p.len() + c.len_utf8() > 42) {
+            parts.push(String::new());
+        }
+        if let Some(p) = parts.last_mut() {
+            p.push(c);
+        }
+    }
+    parts.iter().map(|p| format!("=?utf-8?B?{}?=", to_base64(p.as_bytes()))).collect::<Vec<_>>().join("\r\n ")
+}
+/// `<a@b>` and nothing else.
+fn ids(s: &str) -> impl DoubleEndedIterator<Item = &str> {
+    s.split_whitespace().filter(|i| i.starts_with('<') && i.ends_with('>') && i.len() < 300 && i.is_ascii() && !i[1..i.len() - 1].contains(['<', '>']))
+}
+/// `Tue, 29 Dec 2026 05:40:00 +0000`
+fn date(at: i64) -> String {
+    let d = Date::of(at);
+    let day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d.weekday() % 7];
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][(d.m as usize).clamp(1, 12) - 1];
+    let s = at.rem_euclid(86400);
+    format!("{day}, {} {month} {} {:02}:{:02}:{:02} +0000", d.d, d.y, s / 3600, s / 60 % 60, s % 60)
+}
+/// The whole answer, ready to be handed in. `name` tells it from every other letter.
+pub fn compose(own: &str, l: &Letter, text: &str, now: i64, name: &str) -> String {
+    let subject = if l.subject.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("re:")) { l.subject.clone() } else { format!("Re: {}", l.subject) };
+    let domain = own.rsplit_once('@').map_or("", |x| x.1);
+    let mut h = format!("From: <{own}>\r\nTo: <{}>\r\nSubject: {}\r\nDate: {}\r\nMessage-ID: <{name}@{domain}>\r\n", l.answer_to, header_words(subject.trim()), date(now));
+    if let Some(id) = ids(&l.id).next() {
+        h += &format!("In-Reply-To: {id}\r\n");
+        // The first one and the last few are enough to find the rest.
+        let all: Vec<&str> = ids(&l.before).filter(|i| *i != id).collect();
+        let some = all.iter().take(1).chain(all.iter().skip(1.max(all.len().saturating_sub(8)))).copied().chain([id]);
+        h += &format!("References: {}\r\n", some.collect::<Vec<_>>().join("\r\n "));
+    }
+    h += "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
+    let body = to_base64(text.replace("\r\n", "\n").replace('\n', "\r\n").as_bytes());
+    for line in body.as_bytes().chunks(76) {
+        h += &String::from_utf8_lossy(line);
+        h += "\r\n";
+    }
+    h
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sent {
+    Yes,
+    /// It was not taken, and why.
+    No(String),
+    /// The connection ended before the server said so.
+    Unknown,
+}
+/// Hand in a letter. The connection has to be encrypted already.
+pub fn hand_in(wire: &mut impl Wire, own: &str, password: &str, to: &str, letter: &str) -> Sent {
+    let mut buf = vec![];
+    let mut say = |what: Option<&str>, want: &str| -> Result<(), String> {
+        const LOST: &str = "The connection was lost";
+        if let Some(w) = what {
+            wire.send(format!("{w}\r\n").as_bytes()).map_err(|_| LOST.to_string())?;
+        }
+        let mut words = String::new();
+        loop {
+            while let Some(i) = buf.windows(2).position(|w: &[u8]| w == b"\r\n") {
+                let line = String::from_utf8_lossy(&buf.drain(..i + 2).collect::<Vec<u8>>()).trim_end().to_string();
+                if words.len() < 400 {
+                    words = format!("{words} {}", line.get(4..).unwrap_or("")).trim().to_string();
+                }
+                // `250-` goes on, `250 ` was the last line.
+                if line.as_bytes().get(3) != Some(&b'-') {
+                    return if line.starts_with(want) { Ok(()) } else { Err(words.chars().take(160).collect()) };
+                }
+            }
+            if buf.len() > 1 << 16 {
+                return Err("The answer is too long".into());
+            }
+            match wire.receive() {
+                Ok(b) if !b.is_empty() => buf.extend(b),
+                _ => return Err(LOST.into()),
+            }
+        }
+    };
+    let begin = (|| {
+        say(None, "220")?;
+        say(Some("EHLO localhost"), "250")?;
+        say(Some(&format!("AUTH PLAIN {}", to_base64(format!("\0{own}\0{password}").as_bytes()))), "235")?;
+        say(Some(&format!("MAIL FROM:<{own}>")), "250")?;
+        say(Some(&format!("RCPT TO:<{to}>")), "25")?;
+        say(Some("DATA"), "354")
+    })();
+    if let Err(e) = begin {
+        return Sent::No(e);
+    }
+    // No line may be a single dot: that is the end.
+    let safe = letter.split("\r\n").map(|l| if l.starts_with('.') { format!(".{l}") } else { l.to_string() }).collect::<Vec<_>>().join("\r\n");
+    let r = match say(Some(&format!("{}\r\n.", safe.trim_end_matches("\r\n"))), "250") {
+        Ok(()) => Sent::Yes,
+        // From here on it may have been taken, unless the server says it was not.
+        Err(e) if e == "The connection was lost" => Sent::Unknown,
+        Err(e) => Sent::No(e),
+    };
+    let _ = wire.send(b"QUIT\r\n");
+    r
 }
 /// `17-Jul-1996 02:44:25 -0700`
 fn when(s: &str) -> Option<i64> {
@@ -592,7 +763,7 @@ mod tests {
                 (r#"a1 LOGIN "me@a.example" "pa\"ss""#, "* CAPABILITY IMAP4rev1\r\na1 OK in\r\n".into()),
                 ("a2 SELECT INBOX", "* 2 EXISTS\r\n* FLAGS (\\Seen)\r\na2 OK [READ-WRITE] done\r\n".into()),
                 ("a3 NOOP", "* 3 EXISTS\r\na3 OK\r\n".into()),
-                ("a4 FETCH 2:* (UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])", list),
+                ("a4 FETCH 2:* (UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO SUBJECT MESSAGE-ID REFERENCES)])", list),
                 ("a5 UID FETCH 14 (BODY.PEEK[]<0.1500000>)", format!("* 3 FETCH (UID 14 BODY[]<0> {{{}}}\r\n{body})\r\na5 OK\r\n", body.len())),
                 ("a6 UID STORE 14 +FLAGS.SILENT (\\Seen)", "a6 OK\r\n".into()),
                 ("zz LOGOUT", String::new()),
@@ -605,6 +776,90 @@ mod tests {
         assert_eq!(m.text(14).unwrap(), "Hello");
         m.mark(14, true).unwrap();
         m.leave();
+    }
+    #[test]
+    fn waits_for_a_new_letter() {
+        let begin = || vec![(r#"a1 LOGIN "a" "b""#, "a1 OK\r\n".to_string()), ("a2 SELECT INBOX", "* 2 EXISTS\r\na2 OK\r\n".into())];
+        let mut s = begin();
+        s.extend([("a3 IDLE", "+ idling\r\n* OK still here\r\n* 1 EXPUNGE\r\n* 2 EXISTS\r\n".to_string()), ("DONE", "* 1 RECENT\r\na3 OK\r\n".into())]);
+        assert_eq!(Mailbox::open(Script::new("* OK\r\n", s), "a", "b").unwrap().wait(), Ok(()));
+        for (say, then) in [("a3 BAD what\r\n", Trouble::Other("what".into())), ("* BYE\r\n", Trouble::Offline), ("+ idling\r\n", Trouble::Offline)] {
+            let mut s = begin();
+            s.push(("a3 IDLE", say.into()));
+            assert_eq!(Mailbox::open(Script::new("* OK\r\n", s), "a", "b").unwrap().wait(), Err(then));
+        }
+    }
+    fn asked() -> Letter {
+        Letter { answer_to: "zoe@a.example".into(), id: "<3@a.example>".into(), before: "<1@a.example> <2@a.example>".into(), subject: "Saturday?".into(), ..Default::default() }
+    }
+    #[test]
+    fn an_answer_as_it_is_sent() {
+        let text = "Yes, żółw!\nSee you";
+        let m = compose("me@gmail.com", &asked(), text, 1_798_522_800, "x1");
+        let (h, body) = headers(m.as_bytes());
+        for (k, v) in [
+            ("from", "<me@gmail.com>"),
+            ("to", "<zoe@a.example>"),
+            ("subject", "Re: Saturday?"),
+            ("message-id", "<x1@gmail.com>"),
+            ("in-reply-to", "<3@a.example>"),
+            ("references", "<1@a.example> <2@a.example> <3@a.example>"),
+        ] {
+            assert_eq!(find(&h, k), v, "{k}");
+        }
+        assert!(!body.is_empty() && m.is_ascii() && m.split("\r\n").all(|l| l.len() < 200));
+        assert_eq!(plain(m.as_bytes()), text);
+        assert_eq!(date(0), "Thu, 1 Jan 1970 00:00:00 +0000");
+        // Whatever a stranger wrote in a header stays one header.
+        let odd = Letter {
+            subject: "re: a\r\nBcc: x@y.example ąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąą".into(), id: "<a\r\nBcc:x>".into(), before: "x <b> \r\nCc: <c>".into(), ..asked()
+        };
+        let m = compose("me@gmail.com", &odd, "", 0, "x");
+        let h = headers(m.as_bytes()).0;
+        assert!(h.iter().all(|x| x.0 != "bcc" && x.0 != "cc"), "{m}");
+        assert_eq!(words(find(&h, "subject")), "re: a  Bcc: x@y.example ąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąąą");
+    }
+    #[test]
+    fn who_can_be_answered() {
+        let to = |a: &str| Letter { answer_to: a.into(), ..Default::default() };
+        assert_eq!(post("me@gmail.com", &asked()), Some("smtp.gmail.com"));
+        assert_eq!(post("me@icloud.com", &asked()), None);
+        for a in ["", "no-reply@shop.example", "DoNotReply@shop.example", "noreply+7@x.example", "a@b.example>,<c@d.example", "zoë@a.example", "a,b@c.example"] {
+            assert_eq!(post("me@gmail.com", &to(a)), None, "{a}");
+        }
+        let of = |h: &str| letter(&Answer { text: "* 2 FETCH (UID 1 FLAGS () BODY[] {9}".into(), parts: vec![h.as_bytes().to_vec()] }).unwrap().answer_to;
+        assert_eq!(of("From: Zoe <z@a.example>\r\n\r\n"), "z@a.example");
+        assert_eq!(of("From: Zoe <z@a.example>\r\nReply-To: \"List, the\" <l@a.example>\r\n\r\n"), "l@a.example");
+        assert_eq!(of("From: Zoe <z@a.example>\r\nReply-To: a@b.example, c@d.example\r\n\r\n"), "");
+    }
+    #[test]
+    fn handing_in_a_letter() {
+        let to = |last: Vec<(&'static str, String)>| {
+            let mut s = vec![
+                ("EHLO localhost", "250-smtp.example\r\n250-SIZE 1\r\n250 AUTH PLAIN\r\n".to_string()),
+                // \0me@a.example\0pass
+                ("AUTH PLAIN AG1lQGEuZXhhbXBsZQBwYXNz", "235 in\r\n".into()),
+                ("MAIL FROM:<me@a.example>", "250 ok\r\n".into()),
+                ("RCPT TO:<z@a.example>", "250 ok\r\n".into()),
+            ];
+            s.extend(last);
+            hand_in(&mut Script::new("220 hello\r\n", s), "me@a.example", "pass", "z@a.example", "A: b\r\n\r\n.\r\n..x\r\n")
+        };
+        let data = || ("DATA", "354 go\r\n".to_string());
+        const ALL: &str = "A: b\r\n\r\n..\r\n...x\r\n.";
+        assert_eq!(to(vec![data(), (ALL, "250 taken\r\n".into()), ("QUIT", String::new())]), Sent::Yes);
+        assert_eq!(to(vec![data(), (ALL, "552-too\r\n552 big\r\n".into()), ("QUIT", String::new())]), Sent::No("too big".into()));
+        assert_eq!(to(vec![data(), (ALL, String::new()), ("QUIT", String::new())]), Sent::Unknown);
+        assert_eq!(to(vec![("DATA", "550 nobody\r\n".into())]), Sent::No("nobody".into()));
+        let s = Script::new("220 x\r\n", vec![("EHLO localhost", "250 x\r\n".into()), ("AUTH PLAIN AGEAYg==", "535-5.7.8 Wrong\r\n535 password\r\n".into())]);
+        assert_eq!(hand_in(&mut { s }, "a", "b", "c", ""), Sent::No("5.7.8 Wrong password".into()));
+    }
+    #[test]
+    fn base64_both_ways() {
+        for s in ["", "a", "ab", "abc", "żółw?~"] {
+            assert_eq!(base64(to_base64(s.as_bytes()).as_bytes()), s.as_bytes());
+        }
+        assert_eq!((to_base64(b"a"), to_base64(b"ab"), to_base64(b"abc")), ("YQ==".into(), "YWI=".into(), "YWJj".into()));
     }
     #[test]
     fn a_wrong_password_and_a_lost_connection() {

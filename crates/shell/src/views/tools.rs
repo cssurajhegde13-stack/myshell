@@ -49,9 +49,11 @@ pub fn dock(ui: &mut Ui, now: Option<Tool>) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let r = if bottom { a.cut_bottom(DOCK) } else { a.cut_top(DOCK) };
     ui.p.fill(rect(r.x + PAD, if bottom { r.y } else { r.bottom() - 1.0 }, r.w - 2.0 * PAD, 1.0), 0.0, c.line);
+    // Home has more room for it.
+    let told = now.is_some() && super::bar::strip(ui, r.inset(PAD - 6.0, 2.0));
     let tools = Tool::ALL.iter().copied().filter(|t| st.cfg.tools.on(*t) || now == Some(*t)).map(Some);
     let all: Vec<Option<Tool>> = std::iter::once(None).chain(tools).collect();
-    for (t, r) in all.iter().zip(r.inset(PAD - 6.0, 7.0).columns(all.len(), 4.0)) {
+    for (t, r) in all.iter().zip(r.inset(PAD - 6.0, 7.0).columns(all.len(), 4.0)).filter(|_| !told) {
         let on = *t == now;
         let (icon, label, to) = match t {
             Some(t) => (glyph(*t), name(*t), What::Tool(*t)),
@@ -287,7 +289,16 @@ pub fn demo(st: &mut State, name: &str) {
     }
     if name.starts_with("mail-") {
         use smooth_core::mail::Letter;
-        let l = |uid, from: &str, subject: &str, ago: i64, seen| Letter { uid, from: from.into(), address: "someone@mail.example".into(), subject: subject.into(), at: now - ago, seen };
+        let l = |uid, from: &str, subject: &str, ago: i64, seen| Letter {
+            uid,
+            from: from.into(),
+            address: "someone@mail.example".into(),
+            subject: subject.into(),
+            at: now - ago,
+            seen,
+            answer_to: "someone@mail.example".into(),
+            ..Default::default()
+        };
         st.post.letters = vec![
             l(9, "Zoë Example", "Saturday, then?", 300, false),
             l(8, "The Bookshop", "Your order is on its way, and here is a long line to see where it is cut off", 9000, false),

@@ -25,6 +25,7 @@ pub mod release;
 pub mod removal;
 pub mod search;
 pub mod sets;
+pub mod since;
 pub mod stash;
 pub mod store;
 pub mod tasks;

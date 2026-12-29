@@ -103,6 +103,10 @@ fn plan_limits() {
     );
     feed(&[r#"<toast><visual><image placement="appLogoOverride" hint-crop="circle" src="file:///C%3A/a%C4%85.png"/></visual></toast>"#], |t| drop(smooth_core::toast::face(t)));
     feed(&[r#"<toast activationType="protocol" launch="ms-settings:a&amp;b"><visual/></toast>"#], |t| drop(smooth_core::toast::link(t)));
+    feed(&[r#"<toast><visual/></visual><actions><input id="a" type="text" placeHolderContent="ą"/><action hint-inputId="a" arguments="b&amp;c"/></actions></toast>"#], |t| {
+        drop(smooth_core::toast::reply(t))
+    });
+    feed(&[r#"<Application Id="a"><b:ToastNotificationActivation ToastActivatorCLSID="ą"/></Application>"#], |t| drop(smooth_core::toast::activator(t, "a")));
     feed(
         &[
             r#"{"timestamp":"2026-12-24T10:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":81.0,"window_minutes":300,"resets_at":1782300000},"secondary":{"used_percent":61.0,"window_minutes":10080,"resets_in_seconds":4000},"plan_type":"plus"}}}"#,
@@ -125,8 +129,8 @@ fn typed_text() {
     let text = toml_of(&config::Config::default());
     feed(&[&text], |t| {
         let c = config::Config::parse(t);
-        assert!(c.bar.order.contains(&config::Island::Apps) && (0.3..=0.95).contains(&c.look.tint) && (0.0..=0.6).contains(&c.look.smoke));
-        assert!((0.0..=0.9).contains(&c.look.folders_clear) && (0.0..=0.9).contains(&c.look.folders_frosted));
+        assert!(c.bar.order.contains(&config::Island::Apps) && (0.3..=0.95).contains(&c.look.tint) && (0.0..=0.6).contains(&c.look.smoke) && (0.0..=1.0).contains(&c.look.frost));
+        assert!((0.0..=0.9).contains(&c.look.folders_clear) && (0.0..=0.9).contains(&c.look.folders_frosted) && (0.0..=1.0).contains(&c.look.folders_liquid));
     });
 }
 

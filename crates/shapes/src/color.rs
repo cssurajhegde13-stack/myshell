@@ -147,6 +147,12 @@ pub struct Palette {
     pub bad: Color,
 }
 
+/// How strong the tint of liquid glass is, from 0, clear, to 1, tinted. A little is always there, and it grows fastest
+/// at first, where it helps the letters most.
+pub fn veil(more: f32) -> f32 {
+    0.12 + 0.82 * (1.0 - (1.0 - more.clamp(0.0, 1.0)).powf(1.6))
+}
+
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
@@ -220,11 +226,74 @@ impl Palette {
             Self { dim: b(0.8), faint: b(0.62), card: w(0.3), track: b(0.16), well: w(0.26), raised: w(0.8), glow: w(0.3), line: b(0.14), ..p }
         }
     }
+    /// For glass that lets through what is behind it, hardly blurred: from 0, clear, to 1, tinted.
+    pub fn liquid(self, more: f32) -> Self {
+        let more = more.clamp(0.0, 1.0);
+        let a = veil(more);
+        let own = if self.dark { rgb(0x17171b) } else { rgb(0xf8f8fa) };
+        let p = self.clear(0.0);
+        let halo = if self.dark { Color::BLACK } else { Color::WHITE }.alpha(0.85 * (1.0 - more).powi(2));
+        Self { tint: (own.alpha(a), own.alpha(a)), halo: (halo.a > 0.03).then_some(halo), ..p }
+    }
+    /// For glass that blurs what is behind it and keeps its colours. White letters have to be readable on a white page
+    /// too, so some of the tint stays: `more` goes from 0, that little, to 1, nearly solid.
+    pub fn frosted(self, more: f32) -> Self {
+        let w = |a| Color::WHITE.alpha(a);
+        let least = if self.dark { 0.54 } else { 0.56 };
+        let a = least + (0.95 - least) * more.clamp(0.0, 1.0);
+        if self.dark {
+            Self {
+                tint: (rgb(0x25252a).alpha(a), rgb(0x16161a).alpha(a)),
+                rim: w(0.6),
+                dim: w(0.78),
+                faint: w(0.56),
+                card: w(0.08),
+                track: w(0.17),
+                well: w(0.09),
+                raised: w(0.22),
+                glow: w(0.10),
+                line: w(0.13),
+                ..self
+            }
+        } else {
+            Self { tint: (rgb(0xffffff).alpha(a), rgb(0xf1f1f5).alpha(a)), rim: w(0.9), dim: Color::BLACK.alpha(0.7), faint: Color::BLACK.alpha(0.54), ..self }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frosted_glass_can_be_read_on_whatever_is_behind_it() {
+        for dark in [true, false] {
+            let was = Palette::new(dark, vivid(rgb(0x3366cc)), 0.62);
+            let worst = if dark { Color::WHITE } else { Color::BLACK };
+            for more in [0.0, 0.25, 1.0] {
+                let p = was.frosted(more);
+                for t in [p.tint.0, p.tint.1] {
+                    let seen = worst.mix(t.alpha(1.0), t.a);
+                    assert!(p.text.contrast(seen) >= 3.0, "{dark} {more}: {}", p.text.contrast(seen));
+                }
+            }
+            assert!(was.frosted(0.0).tint.0.a < was.frosted(0.5).tint.0.a && was.frosted(9.0) == was.frosted(1.0));
+        }
+    }
+    #[test]
+    fn liquid_glass_goes_from_clear_to_tinted() {
+        for dark in [true, false] {
+            let was = Palette::new(dark, vivid(rgb(0x3366cc)), 0.62);
+            let all: Vec<_> = (0..=10).map(|i| was.liquid(i as f32 / 10.0)).collect();
+            assert!(all.windows(2).all(|w| w[0].tint.0.a < w[1].tint.0.a));
+            assert!(all[0].tint.0.a < 0.15 && all[10].tint.0.a < 0.96);
+            // While it is clear, something around the letters helps them; tinted, they need nothing.
+            assert!(all[0].halo.unwrap().a > 0.8 && all[10].halo.is_none());
+            let worst = if dark { Color::WHITE } else { Color::BLACK };
+            let t = all[6].tint.0;
+            assert!(all[6].text.contrast(worst.mix(t.alpha(1.0), t.a)) >= 4.5);
+            assert!(was.liquid(7.0) == was.liquid(1.0));
+        }
+    }
     #[test]
     fn hsl_round_trip() {
         for c in [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689] {

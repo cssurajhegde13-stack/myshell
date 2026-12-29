@@ -133,7 +133,7 @@ impl List<'_, '_, '_> {
     }
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.69);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let from = self.ui.out.spots.len();
@@ -225,20 +225,28 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
                 tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, "Clear" => Glass::Clear, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+                "What shows through the glass",
+                picks!(cfg.look.glass, look.glass; "Liquid" => Glass::Liquid, tr("Live") => Glass::Live, "Frosted" => Glass::Frosted, "Clear" => Glass::Clear, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
+            if cfg.look.glass == Glass::Liquid {
+                clear_to_tinted(l, "Liquid glass", cfg.look.liquid, Slide::Tint);
+            } else if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                let v = if cfg.look.glass == Glass::Clear { cfg.look.smoke / 0.6 } else { (cfg.look.tint - 0.3) / 0.65 };
+                let v = match cfg.look.glass {
+                    Glass::Clear => cfg.look.smoke / 0.6,
+                    Glass::Frosted => cfg.look.frost,
+                    _ => (cfg.look.tint - 0.3) / 0.65,
+                };
                 l.ui.slider(r, v, None, tr("Tint"), Slide::Tint);
             }
             l.pick(
                 "File Explorer",
                 "Folder windows of glass, in dark mode",
-                picks!(cfg.look.folders, look.folders; tr("Off") => Folders::Off, "Clear" => Folders::Clear, "Frosted" => Folders::Frosted),
+                picks!(cfg.look.folders, look.folders; tr("Off") => Folders::Off, "Liquid" => Folders::Liquid, "Frosted" => Folders::Frosted, "Clear" => Folders::Clear),
             );
-            if let Some(v) = smooth_core::folders::tint(&mut cfg.look.clone()).copied() {
+            if cfg.look.folders == Folders::Liquid {
+                clear_to_tinted(l, "File Explorer glass", cfg.look.folders_liquid, Slide::FolderTint);
+            } else if let Some(v) = smooth_core::folders::tint(&mut cfg.look.clone()).copied() {
                 if let Some(q) = l.row("File Explorer tint", "From fully see-through to dark", 230.0) {
                     let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                     l.ui.slider(r, v / smooth_core::folders::DARKEST, None, "File Explorer tint", Slide::FolderTint);
@@ -350,7 +358,12 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
-            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.toggle("Keep the latest one there", "Until you open, answer or close it, or something newer begins", cfg.alerts.stay, |c| c.alerts.stay ^= true);
+            l.pick(
+                tr("For how long"),
+                if cfg.alerts.stay { "At full size, then it gets smaller" } else { "" },
+                picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20),
+            );
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("T3 Code");
@@ -444,7 +457,7 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Mailbox", "None", "Connect", Act::Open(What::Tool(smooth_core::config::Tool::Mail)));
             } else {
                 l.button("Mailbox", &cfg.tools.mail, "Disconnect", Act::Do(Do::MailLeave));
-                l.toggle("Tell me about new mail", "MyShell looks every five minutes", cfg.tools.mail_tell, |c| c.tools.mail_tell ^= true);
+                l.toggle("Tell me about new mail", "In the pill, as it comes in", cfg.tools.mail_tell, |c| c.tools.mail_tell ^= true);
             }
             l.section("Calls");
             l.toggle("Calls in the pill", "Discord, Teams, Zoom, WhatsApp and others: microphone, sound, hang up", cfg.tools.calls, |c| c.tools.calls ^= true);
@@ -597,6 +610,21 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
+/// One slider from clear to tinted. What it is about shows at once what it does.
+fn clear_to_tinted(l: &mut List, name: &str, v: f32, slide: Slide) {
+    let Some(q) = l.row(name, "From see-through to easy to read", 300.0) else { return };
+    let c = l.ui.c;
+    let r = rect(q.right() - 262.0, q.cy() - 15.0, 224.0, 30.0);
+    // Two panes, one over the other: seen through, and not.
+    let panes = |x: f32| (rect(x, q.cy() - 8.0, 15.0, 11.0), rect(x + 5.0, q.cy() - 3.0, 15.0, 11.0));
+    let (a, b) = panes(r.x - 30.0);
+    l.ui.p.stroke(a, 3.5, 1.3, c.dim);
+    l.ui.p.stroke(b, 5.0, 1.3, c.dim);
+    let (a, b) = panes(r.right() + 10.0);
+    l.ui.p.fill(a, 3.5, c.faint);
+    l.ui.p.fill(b, 5.0, c.text);
+    l.ui.slider(r, v, None, &format!("{name}, from clear to tinted"), slide);
+}
 /// Several settings at once.
 fn looks(l: &mut List) {
     use smooth_core::dress::{wear, wears, ALL};
