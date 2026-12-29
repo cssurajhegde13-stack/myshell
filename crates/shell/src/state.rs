@@ -258,6 +258,8 @@ pub enum Do {
     MailLook,
     /// Ask for the lyrics once more.
     Words,
+    /// The words of the song instead of its cover, or the other way round.
+    WordsShow,
     MailRead(u32),
     MailBack,
     MailSeen(u32, bool),
@@ -650,6 +652,8 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     /// The pointer is on the pill.
     pub near: bool,
+    /// It is at the buttons of the player. What was paused there can be played again there.
+    pub held: bool,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
@@ -692,6 +696,8 @@ pub struct State {
     pub light_until: Option<Instant>,
     /// When the music was stopped. The pill does not go on about it, unless it plays again.
     pub stopped: Option<Instant>,
+    /// The player shows the words, and not the cover.
+    pub words: bool,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -788,6 +794,7 @@ impl State {
             players: vec![],
             cover: None,
             near: false,
+            held: false,
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
@@ -820,6 +827,7 @@ impl State {
             light: Default::default(),
             light_until: None,
             stopped: None,
+            words: false,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -982,9 +990,14 @@ impl State {
     }
     /// The line that is being sung, if the pill is to show it.
     pub fn verse(&self) -> Option<&str> {
-        let t = self.track.as_ref().filter(|t| t.playing && self.cfg.tools.lyrics && self.cfg.tools.lyrics_pill)?;
+        let t = self.track.as_ref().filter(|t| t.playing)?;
+        self.verses().map(|all| smooth_core::lyrics::verse(all, t.now()))
+    }
+    /// All lines of what plays or is paused, if the pill is to show them.
+    pub fn verses(&self) -> Option<&[smooth_core::lyrics::Line]> {
+        let t = self.track.as_ref().filter(|_| self.cfg.tools.lyrics && self.cfg.tools.lyrics_pill)?;
         match &self.lyrics.now {
-            smooth_core::lyrics::Lyrics::Timed(all) if self.lyrics.song.0 == t.title && self.lyrics.song.1 == t.artist => Some(smooth_core::lyrics::verse(all, t.now())),
+            smooth_core::lyrics::Lyrics::Timed(all) if self.lyrics.song.0 == t.title && self.lyrics.song.1 == t.artist => Some(all),
             _ => None,
         }
     }
@@ -1020,7 +1033,7 @@ impl State {
             0 => self.call.is_some().then_some((Doing::Call, Pill::Call)),
             1 => self.timer.is_some().then_some((Doing::Timer, Pill::Timer)),
             2 => self.desk.watch.since.is_some().then_some((Doing::Watch, Pill::Watch)),
-            3 => self.track.as_ref().is_some_and(|t| t.playing).then_some((Doing::Media, Pill::Media)),
+            3 => self.track.as_ref().is_some_and(|t| t.playing || self.held && self.stopped.is_none()).then_some((Doing::Media, Pill::Media)),
             4 => self.next_event().map(|(start, title)| (Doing::Next(start), Pill::Next(start, title.into()))),
             5 => (!self.downloads.is_empty()).then_some((Doing::Download, Pill::Download)),
             _ => (!self.busy_agents().is_empty()).then_some((Doing::Agents, Pill::Agents)),

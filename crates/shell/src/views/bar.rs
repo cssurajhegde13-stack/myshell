@@ -775,7 +775,8 @@ fn verse(ui: &mut Ui, r: Rect, line: &str) {
     let Some(t) = &st.track else { return };
     let w = ui.p.measure(&t.title, 11.0, 600).ceil() + 1.0;
     let w = if t.artist.is_empty() { r.w } else { w.min(r.w * 0.66) };
-    ui.text(&t.title, rect(r.x, 6.0, w, 16.0), 11.0, 600, c.text.alpha(0.78));
+    let small = Ui::style(11.0, 600, c.text.alpha(0.78), Align::Left);
+    ui.out.pieces.push(Piece::new("title", rect(r.x, 6.0, w, 16.0), Shows::Words(t.title.clone(), small)));
     ui.text(&t.artist, rect(r.x + w + 7.0, 6.0, (r.w - w - 7.0).max(0.0), 16.0), 11.0, 500, c.dim);
     // A long line is written a little smaller, and a very long one passes by while it is sung.
     let fits = 13.5 * r.w / (ui.p.measure(line, 13.5, 700) + 2.0);
@@ -833,52 +834,45 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(10.0);
-            if let Some(line) = st.verse().filter(|_| !st.near) {
-                f.add(VERSE, |ui, r| verse(ui, r, line));
+            // Pointed at, the buttons take the place of the wave. It stays as wide, also when
+            // paused, so that nothing moves away.
+            let sung = st.verse();
+            let wide = if st.verses().is_some() { VERSE } else { (f.sh.measure(&t.title, 13.5, 700, None).0.ceil() + 2.0).clamp(150.0, 200.0) };
+            let title = |ui: &mut Ui, r: Rect| {
+                let style = Ui::style(13.5, 700, c.text, Align::Left);
+                if !st.near && ui.p.measure(&t.title, 13.5, 700) > r.w && st.cfg.look.marquee && st.look.animations {
+                    ui.out.marquee = Some((r, t.title.clone(), style));
+                } else {
+                    ui.out.pieces.push(Piece::new("title", r, Shows::Words(t.title.clone(), style)));
+                }
+            };
+            if !st.near {
+                match sung {
+                    Some(line) => f.add(wide, |ui, r| verse(ui, r, line)),
+                    None => f.add(wide, title),
+                }
                 f.gap(8.0);
                 f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
                 f.gap(16.0);
                 return;
             }
-            let sung = st.verse().is_some();
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            // As wide as with the line, so that nothing moves away from the pointer.
-            let shown = if sung { VERSE + 34.0 - 128.0 } else { w.clamp(60.0, 210.0) };
-            f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-                let style = Ui::style(13.0, 600, c.text, Align::Left);
-                if full > r.w && st.cfg.look.marquee && st.look.animations {
-                    ui.out.marquee = Some((title, t.title.clone(), style));
-                } else {
-                    ui.p.text(&t.title, title, style);
-                }
-                if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
-                }
-            });
-            f.gap(8.0);
             use smooth_platform::media::Cmd;
-            let toggle = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
-            for (can, (glyph, label), cmd) in
-                [(t.can_prev, (g::PREV, tr("Previous")), Cmd::Prev), (true, toggle, Cmd::Toggle), (t.can_next, (g::NEXT, tr("Next")), Cmd::Next), (true, (g::STOP, "Stop"), Cmd::Stop)]
+            const KEY: f32 = 33.0;
+            f.add(wide + 42.0 - 3.0 * KEY - 8.0, title);
+            f.gap(8.0);
+            let toggle = if t.playing { (PlaySign::Pause, tr("Pause")) } else { (PlaySign::Play, tr("Play")) };
+            for (key, (can, (sign, label), cmd)) in
+                super::media::KEYS.into_iter().zip([(t.can_prev, (PlaySign::Back, tr("Previous")), Cmd::Prev), (true, toggle, Cmd::Toggle), (t.can_next, (PlaySign::Skip, tr("Next")), Cmd::Next)])
             {
-                f.add(30.0, |ui, r| {
-                    let r = r.center(30.0, 30.0);
-                    if can {
-                        ui.icon_button(r, glyph, label, Act::Media(cmd)).tip = Some(label.into());
-                    } else {
-                        ui.p.icon(glyph, r, 15.0, c.dim.alpha(0.35));
-                        // Nothing to press, but not a part of the pill that opens something either.
-                        ui.spot(r, label, 0.0, Act::None).glow = None;
-                    }
+                f.add(KEY, |ui, r| {
+                    let r = r.center(32.0, 32.0);
+                    let size = if cmd == Cmd::Toggle { 11.0 } else { 14.0 };
+                    let draw = Shows::Sign(sign, size, c.text.alpha(if can { 0.9 } else { 0.3 }));
+                    ui.out.pieces.push(Piece { slips: true, ..Piece::new(key, r, draw) });
+                    super::media::key(ui, r, label, 16.0, can.then_some(Act::Media(cmd))).tip = Some(label.into());
                 });
             }
-            if !sung {
-                f.gap(8.0);
-                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            }
-            f.gap(16.0);
+            f.gap(8.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };

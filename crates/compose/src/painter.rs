@@ -537,6 +537,38 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// Filled figures with their corners rounded off. Where they overlap they are one.
+    pub fn shape(&self, figures: &[Vec<(f32, f32)>], round: f32, col: Color) {
+        let all = || figures.iter().flatten();
+        let Some(first) = all().next() else { return };
+        let ends = all().fold((first.0, first.1, first.0, first.1), |e, p| (e.0.min(p.0), e.1.min(p.1), e.2.max(p.0), e.3.max(p.1)));
+        self.mark(rect(ends.0, ends.1, ends.2 - ends.0, ends.3 - ends.1).inset(-1.0, -1.0));
+        // From a corner towards another one, half the way at most.
+        let toward = |p: (f32, f32), o: (f32, f32)| {
+            let (x, y) = (o.0 - p.0, o.1 - p.1);
+            let k = (round / x.hypot(y).max(0.01)).min(0.5);
+            v2(p.0 + x * k, p.1 + y * k)
+        };
+        let g = self.path(|s| unsafe {
+            s.SetFillMode(D2D1_FILL_MODE_WINDING);
+            for f in figures.iter().filter(|f| f.len() > 2) {
+                let n = f.len();
+                for i in 0..n {
+                    let (was, p, next) = (f[(i + n - 1) % n], f[i], f[(i + 1) % n]);
+                    if i == 0 {
+                        s.BeginFigure(toward(p, was), D2D1_FIGURE_BEGIN_FILLED);
+                    } else {
+                        s.AddLine(toward(p, was));
+                    }
+                    s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: v2(p.0, p.1), point2: toward(p, next) });
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+    }
     /// A line through `points` with round ends; a single point is a dot. With `soft` the corners are rounded off.
     pub fn line(&self, points: &[(f32, f32)], width: f32, col: Color, soft: bool) {
         let [first, rest @ ..] = points else { return };

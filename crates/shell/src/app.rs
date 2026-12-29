@@ -499,8 +499,13 @@ impl App {
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
         let near = matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _)));
-        if std::mem::replace(&mut self.st.near, near) != near && self.st.verse().is_some() {
-            self.dirty |= topic::MEDIA;
+        if near != self.st.near || near != self.st.held {
+            let media = self.st.pill() == Pill::Media;
+            let was = (std::mem::replace(&mut self.st.near, near), self.st.held);
+            self.st.held = near && media;
+            if media && was != (near, self.st.held) {
+                self.dirty |= topic::MEDIA;
+            }
         }
         if self.dirty != 0 {
             let on: Vec<_> = self.st.doing().map(|d| d.0).collect();

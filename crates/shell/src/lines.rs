@@ -91,7 +91,7 @@ const ALL: &[(char, char)] = &[
     (g::ACCESS, '\u{e297}'), // accessibility
     (g::MIC_OFF, '\u{e119}'), // mic-off
     (g::MAIL, '\u{e10f}'), // mail
-    (g::NOTE, '\u{e596}'), // notebook-pen
+    (g::NOTE, '\u{e122}'), // music
     (g::ERASE, '\u{e28f}'), // eraser
     (g::EDIT, '\u{e1f9}'), // pencil
     (g::PEN, '\u{e12f}'), // pen
@@ -106,6 +106,10 @@ const ALL: &[(char, char)] = &[
     (g::TERMINAL, '\u{e20a}'), // square-terminal
     (g::PULSE, '\u{e038}'), // activity
     (g::ROCKET, '\u{e286}'), // rocket
+    (g::SHUFFLE, '\u{e15e}'), // shuffle
+    (g::REPEAT, '\u{e146}'), // repeat
+    (g::REPEAT_ONE, '\u{e1fd}'), // repeat-1
+    (g::QUOTE, '\u{e572}'), // message-square-quote
     (g::STOP, '\u{e167}'), // square
     (g::SEND, '\u{e152}'), // send
 ];

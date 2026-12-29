@@ -477,13 +477,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         "-break" => "",
                         _ => "A line of a made-up song",
                     };
-                    st.near = mode == "sung-near";
+                    st.near = mode.starts_with("sung-near");
+                    st.held = st.near;
+                    st.track.iter_mut().for_each(|t| t.playing = !mode.ends_with("paused"));
                     (st.cfg.tools.lyrics, st.cfg.tools.lyrics_pill) = (true, true);
                     if let Some(t) = &st.track {
                         st.lyrics.song = (t.title.clone(), t.artist.clone());
                     }
                     st.lyrics.now = Lyrics::Timed(vec![Line { at: 0.0, text: text.into(), ..Default::default() }]);
-                } else if mode != "music" {
+                } else if mode.starts_with("music") {
+                    st.near = mode == "music-near";
+                } else {
                     st.track = None;
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
@@ -644,6 +648,12 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         let mut ui = Ui::new(p, &st, ctx);
                         views::draw(&mut ui, &what);
                         out = ui.out;
+                        // What lies under the page has to be painted first, and then the page once again.
+                        if out.pieces.iter().any(|x| x.under) {
+                            out.pieces.iter().filter(|x| x.under).for_each(|x| x.draw.paint(p, x.r));
+                            views::draw(&mut Ui::new(p, &st, ctx), &what);
+                        }
+                        out.pieces.iter().filter(|x| !x.under).for_each(|x| x.draw.paint(p, x.r));
                     });
                     if let Some((a, h)) = out.body {
                         p.clip(a);
@@ -723,6 +733,12 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         for s in &out.sprites {
             draw_sprite(p, &st.pal, &s.draw, s.r);
         }
+        // What lies under the page has to be painted first, and then the page once again.
+        if out.pieces.iter().any(|x| x.under) {
+            out.pieces.iter().filter(|x| x.under).for_each(|x| x.draw.paint(p, x.r));
+            views::draw(&mut Ui::new(p, st, ctx), w);
+        }
+        out.pieces.iter().filter(|x| !x.under).for_each(|x| x.draw.paint(p, x.r));
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
                 let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
@@ -893,6 +909,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
+        shuffle: Some(true),
+        repeat: Some(os::media::Repeat::Nothing),
         sources: 2,
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };

@@ -103,6 +103,10 @@ pub mod g {
     pub const TERMINAL: char = '\u{E756}';
     pub const PULSE: char = '\u{E9D9}';
     pub const ROCKET: char = '\u{E7B5}';
+    pub const SHUFFLE: char = '\u{E8B1}';
+    pub const REPEAT: char = '\u{E8EE}';
+    pub const REPEAT_ONE: char = '\u{E8ED}';
+    pub const QUOTE: char = '\u{E90A}';
     pub const STOP: char = '\u{E71A}';
     pub const SEND: char = '\u{E724}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
@@ -190,11 +194,107 @@ pub struct Out {
     pub verse: Option<(Rect, String, TextStyle, Option<f32>)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    pub pieces: Vec<Piece>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+}
+
+/// A part of a page with a layer of its own. When the other side of the page has it too, under the same key, it goes from
+/// one place to the other.
+#[derive(Clone, PartialEq)]
+pub struct Piece {
+    pub key: &'static str,
+    pub r: Rect,
+    pub draw: Shows,
+    /// It comes in from the right, and goes out there.
+    pub slips: bool,
+    /// It lies under everything that is painted on the page.
+    pub under: bool,
+}
+impl Piece {
+    pub fn new(key: &'static str, r: Rect, draw: Shows) -> Piece {
+        Piece { key, r, draw, slips: false, under: false }
+    }
+    pub fn below(key: &'static str, r: Rect, draw: Shows) -> Piece {
+        Piece { under: true, ..Piece::new(key, r, draw) }
+    }
+}
+#[derive(Clone)]
+pub enum Shows {
+    Sign(PlaySign, f32, Color),
+    Words(String, TextStyle),
+    /// With these corners.
+    Picture(Rc<Bitmap>, f32),
+    /// One colour with these corners, from this height down.
+    Ground(Color, f32, f32),
+    /// A picture goes over into this colour. So much of it at the bottom is nothing else.
+    Veil(Color, f32),
+}
+impl PartialEq for Shows {
+    fn eq(&self, o: &Shows) -> bool {
+        match (self, o) {
+            (Shows::Sign(a, s, c), Shows::Sign(b, t, d)) => (a, s, c) == (b, t, d),
+            (Shows::Words(a, s), Shows::Words(b, t)) => (a, s) == (b, t),
+            (Shows::Picture(a, q), Shows::Picture(b, r)) => Rc::ptr_eq(a, b) && q == r,
+            (Shows::Ground(a, q, s), Shows::Ground(b, r, t)) => (a, q, s) == (b, r, t),
+            (Shows::Veil(a, q), Shows::Veil(b, r)) => (a, q) == (b, r),
+            _ => false,
+        }
+    }
+}
+impl Shows {
+    pub fn paint(&self, p: &mut Painter, r: Rect) {
+        match self {
+            Shows::Sign(s, size, col) => play_sign(p, *s, r, *size, *col),
+            Shows::Words(t, style) => p.text(t, r, *style),
+            Shows::Picture(b, q) => p.image(b, r, *q, 1.0),
+            Shows::Ground(col, q, from) => {
+                p.clip(rect(r.x, r.y + from, r.w, r.h - from));
+                p.fill(r, *q, *col);
+                p.unclip();
+            }
+            Shows::Veil(col, rest) => {
+                let h = r.h - rest;
+                p.fill_gradient(rect(r.x, r.y, r.w, h + 1.0), 0.0, &[(0.0, col.alpha(0.0)), (0.55, col.alpha(0.62)), (1.0, *col)], false);
+                p.fill(rect(r.x, r.y + h, r.w, *rest), 0.0, *col);
+            }
+        }
+    }
+    /// How large it is, next to another one of its kind, and the point in `r` that stays when it grows.
+    pub fn grows(&self, r: Rect) -> (f32, (f32, f32)) {
+        match self {
+            Shows::Sign(.., size, _) => (*size, (r.w / 2.0, r.h / 2.0)),
+            Shows::Words(_, style) => (style.size, (0.0, r.h / 2.0)),
+            Shows::Picture(..) => (r.w, (0.0, 0.0)),
+            _ => (1.0, (0.0, 0.0)),
+        }
+    }
+}
+fn play_sign(p: &mut Painter, s: PlaySign, r: Rect, size: f32, col: Color) {
+    let (x, y) = (r.cx(), r.cy());
+    match s {
+        PlaySign::Back | PlaySign::Skip => {
+            // Two triangles that touch. The other way round for going back.
+            let d = if s == PlaySign::Back { -1.0 } else { 1.0 };
+            let (h, w) = (size * 0.37, size / 2.0);
+            let one = |tip: f32| vec![(x + d * tip, y), (x + d * (tip - w * 1.1), y - h), (x + d * (tip - w * 1.1), y + h)];
+            p.shape(&[one(w), one(w * 0.1)], size * 0.09, col);
+        }
+        PlaySign::Pause => {
+            let w = size * 0.27;
+            for left in [x - size * 0.39, x + size * 0.39 - w] {
+                p.fill(rect(left, y - size / 2.0, w, size), w * 0.38, col);
+            }
+        }
+        PlaySign::Play => {
+            // Its weight is on the left, so it stands a little to the right.
+            let (l, h) = (x - size * 0.36, size * 0.53);
+            p.shape(&[vec![(l, y - h), (l + size * 0.9, y), (l, y + h)]], size * 0.13, col);
+        }
+    }
 }
 
 pub struct Ui<'a, 'p> {
@@ -213,6 +313,14 @@ pub struct Ctx {
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum PlaySign {
+    Back,
+    Play,
+    Pause,
+    Skip,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -269,6 +377,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.icon(glyph, r, 15.0, self.c.dim);
         self.spot(r, label, r.h / 2.0, act)
     }
+    /// The filled signs of a player, drawn here so that they look the same with every font. `size` is how wide the ones
+    /// to skip with are, and how high the others.
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
         let (bg, fg) = match kind {
             Kind::Primary => (self.c.accent, self.c.on_accent),

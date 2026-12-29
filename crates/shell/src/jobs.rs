@@ -701,43 +701,6 @@ pub fn choose_picture(link: &Link) {
         }
     });
 }
-/// The one recording of this length, and all of them, since somebody may have written down when each word is sung.
-/// lrclib.net takes one second for an answer or twenty, so both are asked for at once and shown as they come.
-pub fn lyrics(link: &Link, song: (String, String), long: f64) {
-    use smooth_core::lyrics::{exact, searches, versions};
-    /// How far the length may be off when only the title says that it is this song.
-    const SURE: f64 = 3.0;
-    let link = link.clone();
-    thread("lyrics", move || {
-        let one = exact(&song.0, &song.1, long).map(|u| {
-            let (link, song) = (link.clone(), song.clone());
-            std::thread::spawn(move || {
-                let found = os::web::get_slow(&u).map_or(vec![], |j| versions(&j));
-                link.send(Msg::Lyrics(song, found, None));
-            })
-        });
-        let mut answered = true;
-        for (url, sure) in searches(&song.0, &song.1) {
-            let ask = || os::web::get_slow(&url).map(|j| versions(&j));
-            let again = |_| {
-                std::thread::sleep(Duration::from_secs(2));
-                ask()
-            };
-            let Ok(mut found) = ask().or_else(again) else {
-                answered = false;
-                break;
-            };
-            found.retain(|v| sure || long > 0.0 && (v.long - long).abs() <= SURE);
-            if !found.is_empty() {
-                link.send(Msg::Lyrics(song.clone(), found, None));
-                break;
-            }
-        }
-        // Only when both are back is it certain that there is nothing.
-        let _ = one.map(|t| t.join());
-        link.send(Msg::Lyrics(song, vec![], Some(answered)));
-    });
-}
 /// The headlines for the country of the user. What they have read or like is told to nobody.
 pub fn news(link: &Link, subject: usize) {
     use smooth_core::rss;

@@ -184,7 +184,11 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Tool(smooth_core::config::Tool::Tasks) => (format!("tasks{:?}", st.more.page), format!("{:?}", st.more.by)),
         w => (format!("{w:?}"), String::new()),
     };
-    let side = matches!(w, What::Island(I::Pill)) && matches!(st.pill(), Pill::Media) && st.verse().is_some() && !st.near;
+    let side = match w {
+        What::Island(I::Pill) => matches!(st.pill(), Pill::Media) && !st.near,
+        What::Tool(smooth_core::config::Tool::Music) => st.words,
+        _ => false,
+    };
     Key { shell, content, side }
 }
 
@@ -215,13 +219,17 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
+/// The player fills its glass from edge to edge, so it has a size of its own and no line of buttons.
+pub fn player(w: &What) -> bool {
+    matches!(w, What::Tool(smooth_core::config::Tool::Music))
+}
 /// Home and the tools: pages of the open dock, over the same line of buttons.
 pub fn docked(w: &What) -> bool {
-    matches!(w, What::Home | What::Tool(_))
+    matches!(w, What::Home | What::Tool(_)) && !player(w)
 }
-/// Whether its parts come in one after another. The others are small, or have pictures in them that are not ours.
+/// Whether its parts come in one after another. The others are small, are one picture, or have some in them that are not ours.
 pub fn parted(w: &What) -> bool {
-    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Menu(_) | What::Glance | What::Windows(_) | What::Sketch)
+    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Menu(_) | What::Glance | What::Windows(_) | What::Sketch) && !player(w)
 }
 /// Whether it is read from the top, and not from where the bar is.
 pub fn reads_down(st: &State, w: &What) -> bool {
@@ -233,7 +241,7 @@ pub fn reads_down(st: &State, w: &What) -> bool {
 }
 /// Panels over the pill that say themselves what has come in.
 pub fn tells(w: &What) -> bool {
-    docked(w) || matches!(w, What::Start)
+    docked(w) || player(w) || matches!(w, What::Start)
 }
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
@@ -327,6 +335,10 @@ mod tests {
             for t in smooth_core::config::Tool::ALL {
                 let w = What::Tool(*t);
                 let s = size(&st, &sh, ctx, &w);
+                if player(&w) {
+                    assert!(!docked(&w) && tells(&w) && s.1 <= h - 24.0);
+                    continue;
+                }
                 // Only the task manager has columns that need more.
                 let wide = if *t == smooth_core::config::Tool::Tasks { s.0 > home.0 } else { s.0 == home.0 };
                 assert!(docked(&w) && wide && s.1 <= h - 24.0, "{t:?} {s:?}");

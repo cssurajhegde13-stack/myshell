@@ -123,8 +123,6 @@ impl App {
             }
             Tool::Calendar => self.st.day = self.st.today(),
             Tool::Music => {
-                // The volume of single apps is only watched while somebody looks.
-                let _ = self.to.audio.send(audio::Cmd::Watch(true));
                 // It may answer by now.
                 if self.st.lyrics.search == Search::Failed {
                     self.st.lyrics = Words::default();
@@ -191,7 +189,7 @@ impl App {
         let w = &mut self.st.lyrics;
         if w.search == Search::Waiting && !w.song.0.is_empty() {
             w.search = Search::Asking;
-            crate::jobs::lyrics(&self.link, w.song.clone(), w.long);
+            crate::songs::look(&self.link, w.song.clone(), w.long);
         }
     }
     pub fn lyrics_came(&mut self, song: (String, String), found: Vec<Version>, end: Option<bool>) {
@@ -677,6 +675,11 @@ impl App {
             Do::Words => {
                 self.st.lyrics = Words::default();
                 self.lyrics_wanted();
+            }
+            Do::WordsShow => {
+                self.st.words ^= true;
+                self.reveal = true;
+                self.dirty |= topic::TOOLS;
             }
             Do::Picture => crate::jobs::choose_picture(&self.link),
             Do::Watch => {

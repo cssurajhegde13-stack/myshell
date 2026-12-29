@@ -13,6 +13,7 @@ pub const W: f32 = 456.0;
 pub const SWITCH: &str = "Switch to Refract";
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+const MEDIA: f32 = 136.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -51,7 +52,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += super::tools::DOCK;
     }
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        y += MEDIA + 10.0;
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -98,7 +99,7 @@ pub fn draw(ui: &mut Ui) {
     }
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0), true);
+        media(ui, a.cut_top(MEDIA));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -147,7 +148,7 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
-fn player_target(st: &State, source: &str) -> Option<Act> {
+pub(super) fn player_target(st: &State, source: &str) -> Option<Act> {
     if source.is_empty() {
         return None;
     }
@@ -160,91 +161,23 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
-/// `more`: with the way to the volume of the app and the lyrics.
-pub(super) fn media(ui: &mut Ui, r: Rect, more: bool) {
-    let (st, c) = (ui.st, ui.c);
+/// What plays. Anywhere but on its buttons it opens the player.
+fn media(ui: &mut Ui, r: Rect) {
+    use smooth_platform::media::Cmd;
+    let st = ui.st;
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    let open = player_target(st, &t.app);
-    ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
-    let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
-    match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
-        None => {
-            ui.p.fill(cover, 13.0, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
-        }
-    }
-    if let Some(act) = &open {
-        let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
-        s.detail = t.title.clone();
-    }
-    a.cut_left(14.0);
-    let mut top = a.cut_top(40.0);
-    if more && st.cfg.tools.on(Tool::Music) {
-        let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::NOTE, "Volume and lyrics", Act::Open(What::Tool(Tool::Music)));
-    }
-    if t.sources > 1 {
-        let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
-    }
-    let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
-    ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
-    ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    ui.p.fill_gradient(r, 20.0, &[(0.0, tint.alpha(0.42)), (1.0, tint.alpha(0.2))], true);
+    let open = if st.cfg.tools.on(Tool::Music) { Some(Act::Open(What::Tool(Tool::Music))) } else { player_target(st, &t.app) };
     if let Some(act) = open {
-        let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
-        let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
-        let s = ui.spot(hit, tr("Open"), 8.0, act);
-        s.detail = t.title.clone();
+        ui.spot(r, "Open the player", 20.0, act).detail = t.title.clone();
     }
-    let mut keys = a.cut_bottom(32.0);
-    let now = t.now();
-    if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-        if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
-            s.role = Role::Slider;
-            s.glow = None;
-            s.value = v;
-        }
-        let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
-    }
-    use smooth_platform::media::Cmd;
-    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
-}
-
-pub(super) fn transport_keys(
-    ui: &mut Ui,
-    keys: Rect,
-    playing: bool,
-    prev: Option<smooth_platform::media::Cmd>,
-    toggle: Option<smooth_platform::media::Cmd>,
-    next: Option<smooth_platform::media::Cmd>,
-) {
-    let c = ui.c;
-    let m = keys.center(128.0, 32.0);
-    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
-    if let Some(cmd) = prev {
-        ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd));
-    }
-    if let Some(cmd) = toggle {
-        ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
-        let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
-        ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
-        ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
-    }
-    if let Some(cmd) = next {
-        ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd));
-    }
+    super::media::cover(ui, rect(r.x + 12.0, r.y + 12.0, 72.0, 72.0), 14.0);
+    let (x, right) = (r.x + 98.0, r.right() - 153.0);
+    super::media::names(t, &ui.c, rect(x, r.y + 25.0, right - x, 42.0), 14.5).iter().for_each(|x| x.draw.paint(ui.p, x.r));
+    let does = [t.can_prev.then_some(Act::Media(Cmd::Prev)), Some(Act::Media(Cmd::Toggle)), t.can_next.then_some(Act::Media(Cmd::Next))];
+    super::media::transport(ui, (r.right() - 81.0, r.y + 48.0), super::media::CARD, t.playing, does);
+    super::media::seek(ui, rect(r.x + 14.0, r.y + 102.0, r.w - 28.0, 30.0), t);
 }
 
 pub(super) fn timer(ui: &mut Ui, r: Rect) {

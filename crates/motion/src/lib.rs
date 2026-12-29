@@ -225,6 +225,14 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.88)
     }
+    /// Buttons that slide in where there was something else, and a part of a page on its way to another place.
+    pub fn slip(&self) -> Option<Spring> {
+        self.spring(25.0, 1.0)
+    }
+    /// A picture and its title on their way to another place on the same page, becoming larger or smaller.
+    pub fn travel(&self) -> Option<Spring> {
+        self.spring(21.0, 0.72)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(160.0)
     }

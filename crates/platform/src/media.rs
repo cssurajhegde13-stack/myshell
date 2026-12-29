@@ -7,10 +7,20 @@ use std::time::Instant;
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
+use windows::Media::MediaPlaybackAutoRepeatMode;
 use windows::Storage::Streams::*;
 
 type Session = GlobalSystemMediaTransportControlsSession;
+type Status = GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 type Manager = GlobalSystemMediaTransportControlsSessionManager;
+
+/// What is played again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    Nothing,
+    All,
+    One,
+}
 
 #[derive(Clone, Debug)]
 pub struct Track {
@@ -26,6 +36,9 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
+    /// Whether the order is mixed, and what comes again, if the player lets others change it.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
     /// How many apps offer something to play.
     pub sources: usize,
 }
@@ -46,8 +59,8 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
-            && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
-                == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
+            && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources, self.shuffle, self.repeat)
+                == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources, o.shuffle, o.repeat)
             && (self.now() - o.now()).abs() < 1.5
     }
 }
@@ -66,6 +79,8 @@ pub enum Cmd {
     /// No more of it, and next time from the start.
     Stop,
     Seek(f64),
+    Shuffle(bool),
+    Repeat(Repeat),
     /// Follow the next app that has something to play.
     Other,
     Players,
@@ -199,6 +214,15 @@ impl Drop for Watch {
     }
 }
 
+fn status(s: &Session) -> Option<Status> {
+    s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).ok()
+}
+/// Windows goes on to another player as soon as one is paused, and "play" would then start that one. What was paused
+/// here stays for as long as it is there and the other one does not play.
+fn stays(was: Option<Status>, now: Option<Status>) -> bool {
+    was.is_some_and(|s| s != Status::Closed) && now != Some(Status::Playing)
+}
+
 fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
@@ -221,6 +245,13 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        // Many say nothing about it. Then it is off.
+        shuffle: c.IsShuffleEnabled()?.then(|| i.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false)),
+        repeat: c.IsRepeatEnabled()?.then(|| match i.AutoRepeatMode().and_then(|v| v.Value()) {
+            Ok(MediaPlaybackAutoRepeatMode::Track) => Repeat::One,
+            Ok(MediaPlaybackAutoRepeatMode::List) => Repeat::All,
+            _ => Repeat::Nothing,
+        }),
         sources,
     })
 }
@@ -298,8 +329,19 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+            // Another one that begins to play is no news to Windows if it was the next in line already.
+            let idle = cmd == Cmd::Players && !watch.as_ref().is_some_and(|w| status(&w.session) == Some(Status::Playing));
+            if matches!(cmd, Cmd::Sessions | Cmd::Other) || idle || watch.is_none() {
+                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| {
+                    let now = m.GetCurrentSession().ok();
+                    // Windows makes a new object every time, so what is known already is asked itself whether it is still there.
+                    let was = watch.as_ref().map(|w| &w.session).filter(|s| all.iter().any(|x| name(x) == name(s)));
+                    if stays(was.and_then(status), now.as_ref().and_then(status)) {
+                        was.cloned()
+                    } else {
+                        now
+                    }
+                });
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
@@ -314,6 +356,15 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
                     Cmd::Stop => stop(s),
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    Cmd::Shuffle(on) => s.TryChangeShuffleActiveAsync(on).map(|_| ()),
+                    Cmd::Repeat(r) => {
+                        let mode = match r {
+                            Repeat::Nothing => MediaPlaybackAutoRepeatMode::None,
+                            Repeat::All => MediaPlaybackAutoRepeatMode::List,
+                            Repeat::One => MediaPlaybackAutoRepeatMode::Track,
+                        };
+                        s.TryChangeAutoRepeatModeAsync(mode).map(|_| ())
+                    }
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {
@@ -350,4 +401,16 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn what_was_paused_stays_until_something_plays() {
+        let (plays, paused) = (Some(Status::Playing), Some(Status::Paused));
+        assert!(stays(paused, paused) && stays(paused, None));
+        assert!(!stays(paused, plays));
+        assert!(!stays(None, paused) && !stays(Some(Status::Closed), paused));
+    }
 }

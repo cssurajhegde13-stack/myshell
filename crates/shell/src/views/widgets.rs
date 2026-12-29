@@ -504,9 +504,15 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let player = preview_player(st, id);
     if let Some(p) = player {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
-        let cmd = |b| Cmd::Preview(p.key, b);
+        let cmd = |b| Act::Media(Cmd::Preview(p.key, b));
         let toggle = if p.playing { Button::Pause } else { Button::Play };
-        super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
+        super::media::transport(
+            ui,
+            (keys.cx(), keys.cy()),
+            super::media::PREVIEW,
+            p.playing,
+            [p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next))],
+        );
     }
     let rows = list.len().div_ceil(4).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);

@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Out, Piece, Shows, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::entry::{fill, Coming, Part, Rise, Soft, Strip};
 use smooth_compose::glass::{fade, go, scale, still, zoom};
@@ -59,6 +59,8 @@ fn tile(k: f32) -> f32 {
 }
 /// How far the glow around text on clear glass reaches.
 const HALO: f32 = 5.0;
+/// Where the line that is being sung stands.
+const MIDDLE: f32 = 0.42;
 /// How much an icon grows right under the pointer.
 const GROWTH: f32 = 1.4;
 
@@ -290,7 +292,7 @@ impl Body {
     }
     /// Light up the line that is being sung.
     fn sing(&mut self, cx: &Cx) -> Result<()> {
-        const FADE: f32 = 220.0;
+        const FADE: f32 = 150.0;
         if match (&self.out.sung, &self.sung) {
             (Some(now), Some((was, s))) => now.same(was) && !s.stale(),
             (None, None) => true,
@@ -435,6 +437,8 @@ pub const STEP: f32 = 6.0;
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
     root: ContainerVisual,
+    /// Pieces under what is painted.
+    under: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
     size: Rect,
@@ -444,12 +448,15 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    pieces: Vec<(Piece, Layer)>,
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, TextStyle, Verse)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
+    /// The other side is about to be painted.
+    over: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
@@ -462,11 +469,14 @@ impl Page {
         let c = &cx.gfx.compositor;
         let (root, above) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let chrome = cx.gfx.layer()?;
+        let under = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&under)?;
         root.Children()?.InsertAtTop(&chrome.visual)?;
         glass.content.Children()?.InsertAtTop(&root)?;
         glass.above.Children()?.InsertAtTop(&above)?;
         Ok(Page {
             root,
+            under,
             above,
             chrome,
             size: Rect::default(),
@@ -476,11 +486,13 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            pieces: vec![],
             marquee: None,
             verse: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
+            over: false,
             held: None,
             out: Out::default(),
             coming: None,
@@ -547,11 +559,142 @@ impl Page {
         Ok(())
     }
 
+    /// It fades out, and then it is taken away.
+    fn part_from(&mut self, v: &impl Interface, time: Duration) -> Result<()> {
+        fade(v, None, 0.0, time, Duration::ZERO)?;
+        self.gone.push((self.root.clone(), v.cast()?, Instant::now() + time));
+        Ok(())
+    }
+    /// What gives way to something else in its place.
+    fn shrink(&mut self, cx: &Cx, v: &Visual, r: Rect) -> Result<()> {
+        if !self.over {
+            self.drop_part(v);
+            return Ok(());
+        }
+        v.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
+        let time = cx.motion.content_in();
+        zoom(v, None, 0.6, time)?;
+        self.part_from(v, time)
+    }
+    /// The parts with a layer of their own. One that both sides have goes from place to place, a button with another
+    /// sign changes it where it is.
+    fn pieces(&mut self, cx: &Cx) -> Result<()> {
+        /// How far those that slip in are away.
+        const FAR: f32 = 16.0;
+        let k = cx.scale;
+        let (kids, under) = (self.root.Children()?, self.under.Children()?);
+        let slip = cx.motion.slip();
+        let time = cx.motion.content_in();
+        let mut was = std::mem::take(&mut self.pieces);
+        for n in std::mem::take(&mut self.out.pieces) {
+            let at = px(n.r, k);
+            let old = was.iter().position(|w| w.0.key == n.key).map(|i| was.remove(i));
+            let same = old.as_ref().is_some_and(|o| o.0 == n && !o.1.stale());
+            // It is only written anew where it stands, unless it has become something else.
+            let turns = |o: &Piece| {
+                self.over
+                    || match (&o.draw, &n.draw) {
+                        (Shows::Sign(a, ..), Shows::Sign(b, ..)) => a != b,
+                        (Shows::Words(_, a), Shows::Words(_, b)) => a.size != b.size,
+                        _ => false,
+                    }
+            };
+            let (old, layer) = match old {
+                Some((o, l)) if same || !turns(&o) => (None, l),
+                old => {
+                    let l = cx.gfx.layer()?;
+                    match (&old, n.under) {
+                        (Some(o), true) => under.InsertAbove(&l.visual, &o.1.visual)?,
+                        (None, true) => under.InsertAtTop(&l.visual)?,
+                        (_, false) => kids.InsertAtTop(&l.visual)?,
+                    }
+                    (Some(old), l)
+                }
+            };
+            if !same {
+                layer.paint(n.r.w, n.r.h, k, |p| {
+                    let a = p.area();
+                    n.draw.paint(p, a)
+                })?;
+                layer.halo(cx.st.pal.halo.filter(|_| !n.under), HALO * k)?;
+                glide(&layer.visual, at.x, at.y, None)?;
+            }
+            match old {
+                Some(None) if self.over => {
+                    if n.slips {
+                        go(&layer.visual, h!("Offset.X"), Some(at.x + FAR * k), at.x, slip, Duration::ZERO)?;
+                    }
+                    // What lies under a page waits for what comes back over it.
+                    let after = if n.under { cx.motion.cue(90.0) } else { Duration::ZERO };
+                    go(&layer.visual, h!("Opacity"), Some(0.0), 1.0, slip, after)?;
+                }
+                Some(Some((o, l))) => {
+                    self.trade(cx, (&o, &l), (&n, &layer))?;
+                    // The same words, only larger or smaller: two of them on top of each other would look pale.
+                    let one = matches!((&o.draw, &n.draw), (Shows::Words(a, _), Shows::Words(b, _)) if a == b);
+                    if !one && !matches!(n.draw, Shows::Ground(..)) {
+                        go(&layer.visual, h!("Opacity"), Some(0.0), 1.0, slip, Duration::ZERO)?;
+                    }
+                    if one {
+                        self.drop_part(&l.visual);
+                    } else if n.under {
+                        // Not before the other one can be seen in full, or both would be translucent.
+                        let end = cx.motion.cue(130.0);
+                        fade(&l.visual, None, 0.0, time, end)?;
+                        self.gone.push((self.under.clone(), l.visual.cast()?, Instant::now() + end + time));
+                    } else {
+                        self.part_from(&l.visual, time)?;
+                    }
+                }
+                _ => {}
+            }
+            self.pieces.push((n, layer));
+        }
+        for (o, l) in was {
+            let host = if o.under { &self.under } else { &self.root }.clone();
+            let v: Visual = l.visual.cast()?;
+            if !self.over {
+                host.Children()?.Remove(&v)?;
+                continue;
+            }
+            if o.slips {
+                go(&v, h!("Offset.X"), None, px(o.r, k).x + FAR * k, slip, Duration::ZERO)?;
+            }
+            let time = if o.under { cx.motion.content_out() } else { time };
+            fade(&v, None, 0.0, time, Duration::ZERO)?;
+            self.gone.push((host, v, Instant::now() + time));
+        }
+        Ok(())
+    }
+    /// Both go the same way from the place of the old one to that of the new one, so that they look like one.
+    fn trade(&self, cx: &Cx, (o, old): (&Piece, &Layer), (n, new): (&Piece, &Layer)) -> Result<()> {
+        let k = cx.scale;
+        let ((a, p), (b, q)) = (o.draw.grows(o.r), n.draw.grows(n.r));
+        for (v, c) in [(&old.visual, p), (&new.visual, q)] {
+            v.SetCenterPoint(Vector3 { X: c.0 * k, Y: c.1 * k, Z: 0.0 })?;
+        }
+        let on = cx.motion.travel();
+        if matches!(n.draw, Shows::Sign(..)) && o.draw != n.draw {
+            scale(&new.visual, Some(0.6), 1.0, on, Duration::ZERO)?;
+            return scale(&old.visual, None, 0.6, on, Duration::ZERO);
+        }
+        let (from, at) = (px(o.r, k), px(n.r, k));
+        let way = (at.x + q.0 * k - from.x - p.0 * k, at.y + q.1 * k - from.y - p.1 * k);
+        for (v, r, far) in [(&new.visual, at, 0.0), (&old.visual, from, 1.0)] {
+            let (x, y) = (r.x + way.0 * far, r.y + way.1 * far);
+            go(v, h!("Offset.X"), Some(x - way.0), x, on, Duration::ZERO)?;
+            go(v, h!("Offset.Y"), Some(y - way.1), y, on, Duration::ZERO)?;
+        }
+        scale(&new.visual, Some(a / b), 1.0, on, Duration::ZERO)?;
+        scale(&old.visual, Some(1.0), b / a, on, Duration::ZERO)
+    }
+
     /// What is painted next fades in over what is there now. Where both are alike nothing seems to happen.
     fn turn_over(&mut self, cx: &Cx) -> Result<()> {
         if let Some(c) = self.coming.take() {
             c.finish()?;
         }
+        self.over = true;
         let new = cx.gfx.layer()?;
         self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
         let old = std::mem::replace(&mut self.chrome, new);
@@ -564,7 +707,10 @@ impl Page {
 
     /// The list that was there fades out under the new one, then goes.
     fn retire(&mut self, cx: &Cx, old: Body) -> Result<()> {
-        let out = cx.motion.content_out();
+        let out = if self.over { cx.motion.popover() } else { cx.motion.content_out() };
+        if self.over {
+            go(&old.clip, h!("Offset.Y"), None, px(old.area, cx.scale).y + 16.0 * cx.scale, cx.motion.slip(), Duration::ZERO)?;
+        }
         fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
         self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
         Ok(())
@@ -608,7 +754,8 @@ impl Page {
                 self.drop_part(&v);
             }
         }
-        self.chrome.halo(cx.st.pal.halo, HALO * k)?;
+        // On a ground of its own nothing has to be lifted off what is behind the glass.
+        self.chrome.halo(cx.st.pal.halo.filter(|_| !views::player(w)), HALO * k)?;
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
@@ -653,13 +800,26 @@ impl Page {
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
+                    if self.over {
+                        // The rest is on its way first.
+                        let after = cx.motion.cue(45.0);
+                        let y = px(area, k).y;
+                        go(&b.clip, h!("Offset.Y"), Some(y + 24.0 * k), y, cx.motion.travel(), after)?;
+                        go(&b.clip, h!("Opacity"), Some(0.0), 1.0, cx.motion.slip(), after)?;
+                    }
                     self.body = Some(b);
                 }
-                self.body.as_mut().unwrap().show_up(cx, w, entry.as_ref(), page)?;
+                let b = self.body.as_mut().unwrap();
+                b.show_up(cx, w, entry.as_ref(), page)?;
+                if let Some(r) = b.out.centre.filter(|_| b.centred.is_none()) {
+                    // It begins at the right line.
+                    b.centred = Some(r);
+                    b.resume(cx, w, r.cy() - b.area.h * MIDDLE)?;
+                }
             }
             None => {
                 if let Some(b) = self.body.take() {
-                    if swap {
+                    if swap || self.over {
                         self.retire(cx, b)?;
                     } else {
                         self.drop_part(&b.clip);
@@ -667,6 +827,7 @@ impl Page {
                 }
             }
         }
+        self.over = false;
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
@@ -709,13 +870,16 @@ impl Page {
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
                         kids.InsertAtTop(&w.visual)?;
+                        if self.over {
+                            go(&w.visual, h!("Opacity"), Some(0.0), 1.0, cx.motion.slip(), Duration::ZERO)?;
+                        }
                         self.wave = Some((r, c, w));
                     }
                 }
             }
             None => {
-                if let Some(w) = self.wave.take() {
-                    self.drop_part(&w.2.visual);
+                if let Some((r, _, w)) = self.wave.take() {
+                    self.shrink(cx, &w.visual.cast()?, r)?;
                 }
             }
         }
@@ -733,11 +897,16 @@ impl Page {
             }
             None => {
                 if let Some(m) = self.marquee.take() {
-                    self.drop_part(&m.2.visual);
+                    if self.over {
+                        self.part_from(&m.2.visual, cx.motion.content_in())?;
+                    } else {
+                        self.drop_part(&m.2.visual);
+                    }
                 }
             }
         }
         self.verse(cx)?;
+        self.pieces(cx)?;
         match self.out.caret {
             Some(r) => {
                 if self.caret.is_none() {
@@ -1053,7 +1222,7 @@ impl Page {
                 return Ok(());
             }
             // By itself, so without the mark that shows where one has scrolled to.
-            b.roll(cx, w, r.cy() - b.area.h * 0.42, spring)?;
+            b.roll(cx, w, r.cy() - b.area.h * MIDDLE, cx.motion.feedback())?;
             return b.mark(cx.scale, spring);
         }
         match self.body.as_mut().and_then(|b| Some((b.out.ring.map(|r| r.0).or(b.out.caret)?, b))) {
@@ -1168,6 +1337,7 @@ impl Surface {
         let still = views::docked(&self.what) && views::docked(what);
         let bar = |w: &What| matches!(w, What::Island(_));
         let (from_bar, to_bar) = (bar(&self.what), bar(what));
+        let was_full = views::player(&self.what);
         self.what = what.clone();
         self.glass.high(!to_bar)?;
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
@@ -1198,16 +1368,22 @@ impl Surface {
             }
             let parted = entry.is_some();
             next.paint(cx, &self.glass, what, r, false, entry)?;
-            let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
+            // A picture that fills the glass comes in over what was there, or the glass would be empty for a moment.
+            let full = views::player(what) || was_full;
+            let (out, into) = (if full { cx.motion.popover() } else { cx.motion.content_out() }, cx.motion.content_in());
             if to_bar && !from_bar {
                 next.arrive(cx, 30.0, 120.0)?;
             } else if !into.is_zero() && !parted {
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
-                    fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
+                    fade(v, Some(0.0), 1.0, into, cx.motion.cue(35.0))?;
                     // It opens up together with the glass.
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
-                    zoom(v, Some(0.95), 1.0, into * 3)?;
+                    if full {
+                        scale(v, Some(0.92), 1.0, cx.motion.rise(), Duration::ZERO)?;
+                    } else {
+                        zoom(v, Some(0.95), 1.0, into * 3)?;
+                    }
                 }
             }
             let was = std::mem::replace(&mut self.page, next);

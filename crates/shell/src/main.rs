@@ -21,6 +21,7 @@ mod render;
 mod reply;
 mod search;
 mod sketch;
+mod songs;
 mod spaces;
 mod state;
 mod surface;

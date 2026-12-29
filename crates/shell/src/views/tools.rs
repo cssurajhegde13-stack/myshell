@@ -88,7 +88,7 @@ pub fn about(t: Tool) -> &'static str {
         Tool::Calculator => "Sums, units such as 5 km to miles, and money such as 100 usd to inr",
         Tool::Clock => "Alarms, timer, stopwatch, other time zones, and focus without distractions",
         Tool::Calendar => "The month, the day and its free time, bills that come again",
-        Tool::Music => "What plays, the volume of its app, and the lyrics if you want them",
+        Tool::Music => "What plays with its cover, the volume, and the lyrics if you want them",
         Tool::Mail => "Your inbox, once you have connected it",
         Tool::Tasks => "What runs, what keeps the PC busy, and what starts with Windows",
         Tool::Ask => "Questions to Claude Code or Codex, with your own account",
@@ -106,7 +106,7 @@ pub fn size(st: &State, ctx: Ctx, t: Tool) -> (f32, f32) {
         Tool::Notes => high(500.0),
         Tool::Calculator => high(442.0),
         Tool::Clock => high(super::times::clock_height(st).min(580.0)),
-        Tool::Music => high(super::media::music_height(st)),
+        Tool::Music => return super::media::player_size(st, ctx),
         Tool::Downloads => high(super::media::downloads_height(st).min(520.0)),
         Tool::Mail => high(super::mail::height(st)),
         Tool::Calendar => high(super::times::calendar_height(st)),
@@ -116,6 +116,9 @@ pub fn size(st: &State, ctx: Ctx, t: Tool) -> (f32, f32) {
     (if t == Tool::Tasks { 660.0 } else { W }, h)
 }
 pub fn draw(ui: &mut Ui, t: Tool) {
+    if t == Tool::Music {
+        return super::media::player(ui);
+    }
     let mut a = dock(ui, Some(t));
     match t {
         Tool::Workspaces => workspaces(ui, &mut a),
@@ -123,7 +126,7 @@ pub fn draw(ui: &mut Ui, t: Tool) {
         Tool::Calculator => super::times::calculator(ui, &mut a),
         Tool::Clock => super::times::clock_panel(ui, &mut a),
         Tool::Calendar => super::times::calendar(ui, &mut a),
-        Tool::Music => super::media::music(ui, &mut a),
+        Tool::Music => {}
         Tool::Downloads => super::media::downloads(ui, &mut a),
         Tool::Mail => super::mail::draw(ui, &mut a),
         Tool::Tasks => super::more::tasks(ui, &mut a),
@@ -293,7 +296,16 @@ pub fn demo(st: &mut State, name: &str) {
         st.drafts.insert(Field::Note, t);
         st.field = Some(Field::Note);
     }
-    if name.starts_with("music-") {
+    if name.starts_with("music-paused") {
+        st.track.iter_mut().for_each(|t| (t.playing, t.can_prev, t.shuffle) = (false, false, None));
+    } else if name.starts_with("music-nothing") {
+        (st.track, st.cover) = (None, None);
+    } else if name.starts_with("music-bare") {
+        st.cover = None;
+    } else if name.starts_with("music-ask") {
+        (st.words, st.cfg.tools.lyrics) = (true, false);
+    } else if name.starts_with("music-") {
+        st.words = true;
         use smooth_core::lyrics::{Line, Lyrics, Word};
         st.cfg.tools.lyrics = true;
         let words = [
