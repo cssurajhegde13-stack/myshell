@@ -11,7 +11,7 @@ use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const W: f32 = 880.0;
+pub const W: f32 = 920.0;
 pub const H: f32 = 620.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
@@ -261,6 +261,7 @@ fn rows(l: &mut List, p: Page) {
             }
             pointers(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            l.toggle("Bolder text", "Heavier letters everywhere, easier to read on glass", cfg.look.bold, |c| c.look.bold ^= true);
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));

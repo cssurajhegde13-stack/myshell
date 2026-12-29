@@ -173,24 +173,24 @@ impl Motion {
     }
     /// The pill growing into a panel, an island opening.
     pub fn panel(&self) -> Option<Spring> {
-        self.spring(15.0, 0.78)
+        self.spring(17.5, 0.75)
     }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
-        self.spring(19.0, 1.0)
+        self.spring(24.0, 1.0)
     }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
-        self.spring(22.0, 0.82)
+        self.spring(22.0, 0.88)
     }
     pub fn content_in(&self) -> Duration {
-        self.time(150.0)
+        self.time(230.0)
     }
     pub fn content_out(&self) -> Duration {
-        self.time(80.0)
+        self.time(100.0)
     }
     pub fn popover(&self) -> Duration {
-        self.time(140.0)
+        self.time(180.0)
     }
     /// Coming over the edge of the screen. `near` is 1 at the pointer and falls to 0 far from it:
     /// what is close swings the most, so the bar looks fullest where the pointer is.

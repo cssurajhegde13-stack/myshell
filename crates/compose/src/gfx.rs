@@ -25,6 +25,9 @@ pub struct Gfx {
     pub shared: Rc<Shared>,
     /// Bumped when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
+    /// `look`: how much clear glass looks at what is behind the window, 0 – 1; and until when it rests.
+    pub(crate) look: CompositionPropertySet,
+    pub(crate) rests: Cell<Option<std::time::Instant>>,
 }
 
 /// Painting happens on the processor: a page is a few milliseconds of work, once, and every
@@ -52,8 +55,20 @@ impl Gfx {
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d3d = d3d_device()?;
             let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
+            let look = compositor.CreatePropertySet()?;
+            look.InsertScalar(h!("look"), 1.0)?;
             let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
+            Ok(Rc::new(Gfx {
+                compositor,
+                shared: Rc::new(Shared::new(&factory)?),
+                factory,
+                device: RefCell::new(device),
+                d3d: RefCell::new(d3d),
+                surfaces,
+                generation: Cell::new(1),
+                look,
+                rests: Cell::new(None),
+            }))
         }
     }
     /// Only what is needed to measure text.

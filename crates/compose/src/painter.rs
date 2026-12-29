@@ -3,7 +3,7 @@
 use crate::gfx::Gfx;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use windows::core::*;
@@ -38,6 +38,7 @@ type Key = (u32, u16, Align, bool, bool);
 
 /// Fonts; the same for every device.
 pub struct Shared {
+    bold: Cell<bool>,
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
@@ -66,11 +67,19 @@ impl Shared {
                 tabular,
                 widths: Default::default(),
                 cut: Default::default(),
+                bold: Cell::new(true),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
+        }
+    }
+    /// Every text a step heavier than it was asked for, or as it was.
+    pub fn set_bold(&self, on: bool) {
+        if self.bold.replace(on) != on {
+            self.formats.borrow_mut().clear();
+            self.widths.borrow_mut().clear();
         }
     }
     /// Empty name: the system's own typeface.
@@ -113,6 +122,7 @@ impl Shared {
             } else {
                 fam.0.clone()
             };
+            let weight = if icon || !self.bold.get() { weight } else { heavier(weight) };
             let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -202,6 +212,14 @@ pub struct Painter<'a> {
     clips: Vec<Rect>,
 }
 
+/// Plain text and headings both gain, so that one still stands out from the other.
+fn heavier(weight: u16) -> u16 {
+    if weight < 600 {
+        600
+    } else {
+        700
+    }
+}
 fn c(v: Color) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: v.r, g: v.g, b: v.b, a: v.a }
 }
@@ -478,5 +496,18 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bolder_headings_still_stand_out_and_the_width_follows() {
+        assert!(heavier(400) > 400 && heavier(600) > heavier(400));
+        let sh = Gfx::fonts().unwrap();
+        let bold = sh.measure("Notifications", 13.0, 400, None).0;
+        sh.set_bold(false);
+        assert!(sh.measure("Notifications", 13.0, 400, None).0 < bold);
     }
 }

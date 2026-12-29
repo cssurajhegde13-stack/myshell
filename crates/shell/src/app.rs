@@ -272,6 +272,7 @@ impl App {
         let (link, rx) = Link::new(host);
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
+        gfx.shared.set_bold(cfg.look.bold);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
@@ -2211,6 +2212,7 @@ impl App {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
             }
+            self.gfx.shared.set_bold(now.look.bold);
             self.look();
             if was.look.glass != now.look.glass {
                 self.wallpaper();

@@ -364,6 +364,10 @@ impl App {
             return;
         };
         let place = place.unwrap();
+        // Putting the costly part of clear glass away takes a moment itself: before anything moves.
+        if button == Button::Left && matches!(spot.act, Act::Open(_)) && !self.motion.reduced {
+            let _ = smooth_compose::glass::still(&self.gfx, std::time::Duration::from_millis(400));
+        }
         // A tray right-click hands focus over on release, after the click is confirmed.
         if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
             self.resume_tray_input(h);

@@ -203,6 +203,8 @@ pub struct Look {
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
+    /// Every text a step heavier.
+    pub bold: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -477,6 +479,7 @@ impl Default for Look {
             cursor: Cursor::Windows,
             accent: String::new(),
             font: String::new(),
+            bold: true,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,

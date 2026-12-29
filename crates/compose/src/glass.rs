@@ -112,8 +112,12 @@ pub struct Glass {
     frost: RefCell<Option<SpriteVisual>>,
     /// The thick edge of clear glass.
     edge: RefCell<Vec<Visual>>,
+    /// What is higher than this is a panel.
+    tall: Cell<f32>,
 }
 
+/// How long clear glass takes to turn soft again once it has arrived.
+const LOOK: Duration = Duration::from_millis(220);
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
 impl Glass {
@@ -188,6 +192,7 @@ impl Glass {
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
             edge: RefCell::new(vec![]),
+            tall: Cell::new(f32::MAX),
         })
     }
 
@@ -205,6 +210,9 @@ impl Glass {
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(e)?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
+        if e.to_string_lossy().contains("s.look") {
+            x.SetReferenceParameter(h!("s"), &self.gfx.look)?;
+        }
         Ok(x)
     }
 
@@ -278,6 +286,7 @@ impl Glass {
         for v in self.edge.take() {
             kids.Remove(&v)?;
         }
+        self.tall.set(scale.map_or(f32::MAX, |k| 60.0 * k));
         let Some(k) = scale else { return Ok(()) };
         let round = h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))");
         let line = |at: Option<&HSTRING>, width: f32, brush: &CompositionBrush| -> Result<CompositionSpriteShape> {
@@ -309,8 +318,19 @@ impl Glass {
             v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
             let soft = (p.tint.0.a * 9.0).min(0.85);
-            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Clamp((g.h - {}) / {}, 0, 1) * {soft}", 60.0 * k, 60.0 * k)))?)?;
+            let high = format!("Clamp((g.h - {}) / {}, 0, 1) * {soft}", 60.0 * k, 60.0 * k);
+            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("{high} * s.look")))?)?;
             v.SetBrush(&behind)?;
+            kids.InsertAbove(&v, &self.backdrop)?;
+            // Not to be seen is not enough: the compositor would still work it out.
+            v.StartAnimation(h!("IsVisible"), &self.expr(h!("s.look > 0"))?)?;
+            edge.push(v.cast()?);
+            // Stands in for it on the way: as easy to read on, and costs nothing.
+            let v = c.CreateSpriteVisual()?;
+            v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+            v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("{high} * (1 - s.look)")))?)?;
+            v.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid.alpha(1.0)))?)?;
             kids.InsertAbove(&v, &self.backdrop)?;
             edge.push(v.cast()?);
             // White text needs something darker than a white page. Only there, and only with some tint allowed.
@@ -321,7 +341,8 @@ impl Glass {
             v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
             v.SetBrush(&brush)?;
-            v.SetOpacity((p.tint.0.a * 5.5).min(0.5))?;
+            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("s.look * {}", (p.tint.0.a * 5.5).min(0.5))))?)?;
+            v.StartAnimation(h!("IsVisible"), &self.expr(h!("s.look > 0"))?)?;
             kids.InsertBelow(&v, &self.tint)?;
             edge.push(v.cast()?);
         }
@@ -335,6 +356,8 @@ impl Glass {
             v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
             v.SetBrush(&brush)?;
+            v.StartAnimation(h!("Opacity"), &self.expr(h!("s.look"))?)?;
+            v.StartAnimation(h!("IsVisible"), &self.expr(h!("s.look > 0"))?)?;
             kids.InsertBelow(&v, &self.tint)?;
             edge.push(v.cast()?);
         }
@@ -395,11 +418,20 @@ impl Glass {
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
+        let (height, mut far) = (vals[3].value(now), false);
         for (i, a) in vals.iter_mut().enumerate() {
             if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
                 continue;
             }
+            // Small glass gives way a little all the time, and its edge would flicker.
+            let much = if height.max(s.rect.h) > self.tall.get() { 8.0 } else { 24.0 };
+            far |= spring.is_some() && (a.value(now) - target[i]).abs() > much;
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
+        }
+        let left = vals.iter().map(|v| v.left(now, 1.5)).max().unwrap_or_default();
+        drop(vals);
+        if far {
+            still(&self.gfx, left)?;
         }
         Ok(())
     }
@@ -470,6 +502,7 @@ impl Glass {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
+        self.rest_while(time)?;
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
         zoom(&self.root, Some(0.93), 1.0, time)
     }
@@ -479,8 +512,16 @@ impl Glass {
         }
         self.visible.set(false);
         self.fade_until.set(Some(Instant::now() + time));
+        self.rest_while(time)?;
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
+    }
+    /// Only panels: tooltips come and go all the time.
+    fn rest_while(&self, time: Duration) -> Result<()> {
+        if self.target().rect.h > self.tall.get() {
+            still(&self.gfx, time)?;
+        }
+        Ok(())
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
@@ -493,6 +534,23 @@ impl Glass {
             other => Ok(other),
         }
     }
+}
+
+/// Something moves for a while. The parts of clear glass that look at what is behind the window cost
+/// half the pictures per second meanwhile, all of them, wherever they are: they rest until it is over.
+pub fn still(gfx: &Gfx, time: Duration) -> Result<()> {
+    let end = Instant::now() + time;
+    if time.is_zero() || gfx.rests.get().is_some_and(|t| t >= end) {
+        return Ok(());
+    }
+    gfx.rests.set(Some(end));
+    let all = time + LOOK;
+    let a = gfx.compositor.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, 0.0)?;
+    a.InsertKeyFrame(time.as_secs_f32() / all.as_secs_f32(), 0.0)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, 1.0, &gfx.compositor.CreateLinearEasingFunction()?)?;
+    a.SetDuration(span(all))?;
+    gfx.look.StartAnimation(h!("look"), &a)
 }
 
 /// Run one number on a spring in the compositor, starting from where it is and how fast it moves.
