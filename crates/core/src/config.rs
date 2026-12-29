@@ -72,6 +72,10 @@ choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
+choice!(
+    /// Who answers in the Ask panel, by its program on this PC.
+    Asker { Claude, Codex }
+);
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Size {
@@ -121,6 +125,8 @@ pub enum Island {
     Wallpaper,
     /// Dolby Atmos, on or off.
     Atmos,
+    /// A field to search and ask in.
+    Search,
     Tray,
     ShowDesktop,
 }
@@ -139,6 +145,7 @@ impl Island {
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Atmos,
+        Island::Search,
         Island::Tray,
         Island::ShowDesktop,
     ];
@@ -292,6 +299,8 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    /// What this PC does not know is looked up on the internet.
+    pub online: bool,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
@@ -359,9 +368,14 @@ pub enum Tool {
     Music,
     Downloads,
     Mail,
+    Tasks,
+    Ask,
+    News,
+    Terminal,
 }
 impl Tool {
-    pub const ALL: &'static [Tool] = &[Tool::Workspaces, Tool::Notes, Tool::Calculator, Tool::Clock, Tool::Calendar, Tool::Music, Tool::Downloads, Tool::Mail];
+    pub const ALL: &'static [Tool] =
+        &[Tool::Workspaces, Tool::Notes, Tool::Calculator, Tool::Clock, Tool::Calendar, Tool::Music, Tool::Downloads, Tool::Mail, Tool::Tasks, Tool::Ask, Tool::News, Tool::Terminal];
     /// Its name in the settings file.
     pub fn id(self) -> String {
         format!("{self:?}").to_lowercase()
@@ -378,6 +392,10 @@ impl Tool {
             Tool::Mail => 'E',
             // As in browsers.
             Tool::Downloads => 'J',
+            Tool::Tasks => 'U',
+            Tool::Ask => 'A',
+            Tool::News => 'H',
+            Tool::Terminal => 'X',
         }
     }
 }
@@ -405,6 +423,19 @@ pub struct Tools {
     /// The address of the mailbox to read; empty for none. Its password is in the Windows vault.
     pub mail: String,
     pub mail_tell: bool,
+    /// The world clock.
+    pub cities: Vec<String>,
+    /// Ask frankfurter.dev for exchange rates when an amount is to be converted.
+    pub rates: bool,
+    /// Who answers in the Ask panel.
+    pub asker: Asker,
+    /// Put away what is on the list while the focus timer runs.
+    pub focus_away: bool,
+    pub distractions: Vec<String>,
+    /// Say when a wireless device is nearly empty.
+    pub low_battery: bool,
+    /// Ctrl+Shift+Esc opens MyShell's task manager.
+    pub tasks_key: bool,
 }
 impl Default for Tools {
     fn default() -> Self {
@@ -420,6 +451,13 @@ impl Default for Tools {
             calls: true,
             mail: String::new(),
             mail_tell: true,
+            cities: vec![],
+            rates: true,
+            asker: Asker::Claude,
+            focus_away: true,
+            distractions: crate::focus::USUAL.map(String::from).into(),
+            low_battery: true,
+            tasks_key: true,
         }
     }
 }
@@ -536,7 +574,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, online: true, recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {
@@ -639,6 +677,8 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.tools.cities.retain(|c| crate::zones::zone(c).is_some());
+        self.tools.distractions.truncate(crate::focus::MOST);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {

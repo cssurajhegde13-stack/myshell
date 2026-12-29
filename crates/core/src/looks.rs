@@ -1,9 +1,9 @@
 //! When to look at something that cannot say that it has changed, but leaves a mark somewhere when it does.
 
 /// So many looks follow a change: the mark may be there a moment before the thing itself.
-const AFTER: u32 = 2;
+const AFTER: u32 = 5;
 /// And after so many turns without one there is a look anyway, in case the mark is wrong.
-const ANYWAY: u32 = 40;
+const ANYWAY: u32 = 120;
 
 /// Asked once every turn, with the mark as it is now.
 pub struct Looks<M> {

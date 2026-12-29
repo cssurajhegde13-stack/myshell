@@ -15,6 +15,8 @@ const ZONE_STEPS: u32 = 400_000;
 pub struct Event {
     pub title: String,
     pub place: String,
+    /// Where to join it online; empty if it is not known.
+    pub link: String,
     /// Local seconds.
     pub start: i64,
     pub end: i64,
@@ -25,6 +27,8 @@ pub struct Event {
 struct Raw<'a> {
     title: String,
     place: String,
+    /// The best address of a meeting so far, and how much it can be trusted.
+    link: (u8, String),
     /// By the clocks of its zone. The other times are local seconds.
     start: Option<(i64, bool, Option<&'a Zone>)>,
     end: Option<i64>,
@@ -212,6 +216,19 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             _ => {}
         }
         let Some(r) = cur.as_mut().filter(|_| nested == 0) else { continue };
+        // A line made for the address counts more than one in a text of many.
+        let trust = match name.as_str() {
+            "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" | "X-MICROSOFT-ONLINEMEETINGCONFLINK" | "CONFERENCE" => 4,
+            "LOCATION" => 3,
+            "URL" => 2,
+            "DESCRIPTION" => 1,
+            _ => 0,
+        };
+        if trust > r.link.0 {
+            if let Some(u) = crate::meet::find(&unescape(val)) {
+                r.link = (trust, u);
+            }
+        }
         match name.as_str() {
             "SUMMARY" => r.title = unescape(val).chars().take(TITLE).collect(),
             "LOCATION" => r.place = unescape(val).chars().take(PLACE).collect(),
@@ -255,7 +272,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
                 if out.len() == EVENTS {
                     break;
                 }
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
+                out.push(Event { title: r.title.clone(), place: r.place.clone(), link: r.link.1.clone(), start: s, end: s + len, all_day });
             }
         }
     }
@@ -599,5 +616,15 @@ mod tests {
     fn garbage_is_harmless() {
         assert!(events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", Date::new(2026, 1, 1), Date::new(2026, 2, 1), &|x| x)
             .is_empty());
+    }
+    #[test]
+    fn where_to_join_a_meeting() {
+        let one = |more: &str| {
+            let t = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Call\r\nDTSTART:20261224T150000\r\n{more}END:VEVENT\r\nEND:VCALENDAR\r\n");
+            events(&t, Date::new(2026, 12, 24), Date::new(2026, 12, 25), &|t| t)[0].link.clone()
+        };
+        assert_eq!(one(""), "");
+        assert_eq!(one("LOCATION:Room 4\r\nDESCRIPTION:Hello\\nhttps://zoom.us/j/1\\, and https://a.b\r\n"), "https://zoom.us/j/1");
+        assert_eq!(one("X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij\r\nDESCRIPTION:https://zoom.us/j/1\r\n"), "https://meet.google.com/abc-defg-hij");
     }
 }

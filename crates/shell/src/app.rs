@@ -25,6 +25,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
+use smooth_platform::stats::Sort;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -39,6 +40,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    /// Go on with a search on the internet.
+    Beyond,
+    /// The names of all files have not been needed for a while.
+    Names,
     Minute,
     Second,
     Stats,
@@ -97,6 +102,8 @@ pub enum Tick {
     Tile,
     /// An alarm has rung long enough.
     Hush,
+    /// How full are the batteries of wireless devices?
+    Devices,
 }
 
 struct TrayMenu {
@@ -229,6 +236,8 @@ pub struct App {
     pub said: (String, Instant),
     /// It came while a panel was in the way.
     pub untold: Option<(notify::Note, To)>,
+    /// What to say about an answer that a program has just taken.
+    pub passed: Option<Toast>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -351,6 +360,7 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             untold: None,
+            passed: None,
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -542,14 +552,15 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let programs = self.panel() == Some(&What::Tool(Tool::Tasks)) && self.st.more.page != TaskPage::Starts;
+        let stats = programs || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
                 Tick::Stats,
                 if self.st.cpu.len() < 2 {
                     250
-                } else if widget.is_some() {
+                } else if widget.is_some() || programs {
                     1000
                 } else {
                     2000
@@ -611,6 +622,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
+                self.focus_guard();
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Tool(Tool::Music))) { topic::MEDIA } else { 0 };
                 self.reveal |= self.panel() == Some(&What::Tool(Tool::Music));
             }
@@ -619,23 +631,26 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
+                let programs = self.panel() == Some(&What::Tool(Tool::Tasks)) && self.st.more.page != TaskPage::Starts;
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
-                    disks: widget == Some(Island::Disk) || disk_bar,
-                    disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                    disks: programs || widget == Some(Island::Disk) || disk_bar,
+                    disk_activity: programs || widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
-                        Some(Island::Memory) => Some(true),
-                        Some(Island::Cpu) => Some(false),
+                        Some(Island::Memory) => Some(Sort::Memory),
+                        Some(Island::Cpu) => Some(Sort::Cpu),
+                        _ if programs => Some(self.st.more.by),
                         _ => None,
                     },
+                    all: programs,
                 };
                 let _ = self.to.stats.send(ask);
             }
             Tick::Pill => {
                 let now = Instant::now();
                 // It does not leave from under the pointer.
-                let pointed = matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _))) || self.panel() == Some(&What::Peek);
+                let pointed = matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _))) || matches!(self.panel(), Some(What::Peek | What::Unread));
                 if let Some(t) = self.st.toast.as_mut().filter(|t| t.until <= now) {
                     if pointed && matches!(t.to, To::Sender | To::Mail(_)) {
                         t.until = now + Duration::from_secs(1);
@@ -675,6 +690,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Hush => self.hush(false),
+            Tick::Devices => self.devices_look(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -698,10 +714,18 @@ impl App {
             }
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
+                if self.st.cfg.search.files && q.chars().count() >= 2 && !crate::search::only_an_answer(&self.st, &q) {
                     jobs::files(&self.link, q);
                 }
             }
+            Tick::Beyond => {
+                let q = self.st.draft(Field::Search).trim().to_string();
+                if let Some(what) = crate::search::beyond(&self.st, &q).filter(|_| self.finds()) {
+                    jobs::beyond(&self.link, q, what);
+                }
+            }
+            Tick::Names if self.finds() => self.later(Tick::Names, 5 * 60_000),
+            Tick::Names => jobs::names_drop(),
             Tick::Towns => {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
@@ -1048,6 +1072,7 @@ impl App {
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET;
+                    self.devices_came();
                 }
             }
             Msg::Screens(v) => {
@@ -1068,7 +1093,12 @@ impl App {
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
-            Msg::Answered(id, o) => self.answered(Whose::Note(id), o, String::new()),
+            Msg::Answered(n, text, o) => {
+                if o == smooth_platform::answer::Outcome::Taken {
+                    self.handed(&n, text);
+                }
+                self.answered(Whose::Note(n.id), o, String::new())
+            }
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
@@ -1101,7 +1131,22 @@ impl App {
                     st.traffic.pop_front();
                 }
                 st.stats = s;
-                if let Some(t) = top {
+                if let Some((mut t, whole)) = top {
+                    let s = &st.stats;
+                    let busy = s.disks.iter().map(|d| d.busy).fold(0.0, f32::max);
+                    st.loads.push_back([s.mem_used as f32 / s.mem_total.max(1) as f32, busy, whole.gpu.unwrap_or(0.0)]);
+                    while st.loads.len() > 60 {
+                        st.loads.pop_front();
+                    }
+                    st.whole = whole;
+                    if st.more.by == Sort::Name {
+                        t.sort_by_cached_key(|p| st.app_name(&p.exe).to_lowercase());
+                    }
+                    // Nothing moves from under the pointer while somebody is busy with one of them.
+                    if st.more.open.is_some() || st.more.ending.is_some() {
+                        let was: HashMap<&str, usize> = st.top.iter().enumerate().map(|(i, p)| (p.exe.as_str(), i)).collect();
+                        t.sort_by_key(|p| was.get(p.exe.as_str()).copied().unwrap_or(usize::MAX));
+                    }
                     st.top = t;
                 }
                 self.dirty |= topic::STATS;
@@ -1177,10 +1222,31 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::Beyond(q, found) => {
+                if st.draft(Field::Search).trim() == q && !found.is_empty() {
+                    let hits = crate::search::beyond_hits(st, &found, smooth_core::smart::read(&q) == smooth_core::smart::Wish::Question);
+                    // What was chosen stays chosen.
+                    let chosen = st.results.get(st.selected).filter(|_| st.selected > 0).map(|h| (h.title.clone(), h.kind));
+                    // The answer is there to read without choosing anything.
+                    if let (Some(first), Some(ask)) = (hits.iter().find(|h| !h.text.is_empty()), st.results.iter_mut().find(|h| matches!(h.act, Act::Do(Do::AskThis(_))))) {
+                        ask.text = format!("From Wikipedia: {}", first.text);
+                    }
+                    st.results.extend(hits);
+                    crate::search::sort(&mut st.results);
+                    if let Some(i) = chosen.and_then(|c| st.results.iter().position(|h| (&h.title, h.kind) == (&c.0, c.1))) {
+                        st.selected = i;
+                    }
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
+                    // Somebody who types all of a file's name means the file, not a web page called that.
+                    if let Some(h) = st.results.iter_mut().find(|h| matches!(h.icon, IconRef::File(_)) && h.title.eq_ignore_ascii_case(&q)) {
+                        h.score = 950;
+                    }
                     crate::search::sort(&mut st.results);
                     self.dirty |= topic::SEARCH;
                 }
@@ -1268,6 +1334,10 @@ impl App {
             Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
             Msg::Lyrics(song, found) => self.lyrics_came(song, found),
             Msg::Downloads(e) => self.downloads_came(e),
+            Msg::Heard(turn, h) => self.heard(turn, h),
+            Msg::Terminal(round, n) => self.term_news(round, n),
+            Msg::News(subject, v) => self.news_came(subject, v),
+            Msg::Rates(r) => self.rates_came(r),
             Msg::Finished(v) => {
                 self.st.finished = v;
                 self.dirty |= topic::TOOLS;
@@ -1445,7 +1515,9 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let tools = self.tool_keys(on);
-        if tools || win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        let tasks = on && self.st.cfg.tools.tasks_key && self.st.cfg.tools.on(Tool::Tasks);
+        keys::TASKS.store(tasks, Relaxed);
+        if tools || tasks || win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1492,8 +1564,12 @@ impl App {
         self.apps_again = vec![10_000, 4000];
         self.later(Tick::Apps, ms);
     }
+    /// Is there a panel open that searches: Start, or the field on the bar?
+    pub fn finds(&self) -> bool {
+        matches!(self.panel(), Some(What::Start | What::Widget(Island::Search)))
+    }
     fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
+        if !self.finds() {
             return;
         }
         let q = self.st.draft(Field::Search).to_string();
@@ -1559,7 +1635,7 @@ impl App {
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
-        if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+        if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id) && self.st.listed(Some(id)).is_empty()) {
             self.close(!self.soft);
         }
         if let Some(p) = &self.passing {
@@ -1645,7 +1721,7 @@ impl App {
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden, and so can a message.
-            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Peek));
+            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Peek | What::Unread));
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
@@ -1825,6 +1901,7 @@ impl App {
         self.st.peek = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
+        self.st.finding = (what == What::Widget(Island::Search)).then_some(monitor);
         self.focus = None;
         self.set_field(None);
         if fresh {
@@ -1865,7 +1942,11 @@ impl App {
         let watch = matches!(w, What::Quick(Quick::Sound | Quick::Call));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
-            What::Start => {
+            What::Start | What::Widget(Island::Search) => {
+                if self.st.cfg.search.files {
+                    jobs::names_ready();
+                    self.later(Tick::Names, 5 * 60_000);
+                }
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1894,6 +1975,9 @@ impl App {
                     }
                     Quick::Main => {
                         let _ = self.to.net.send(net::Cmd::Refresh);
+                    }
+                    Quick::Power => {
+                        let _ = self.to.net.send(net::Cmd::Devices);
                     }
                     _ => {}
                 }
@@ -1927,6 +2011,7 @@ impl App {
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.st.peek = None;
+        self.st.finding = None;
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2014,6 +2099,7 @@ impl App {
                 if self.st.kept.as_ref().is_some_and(|k| k.toast.to == To::Sender && !there(k.toast.note.id)) {
                     self.st.kept = None;
                 }
+                self.all_read();
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
@@ -2057,7 +2143,8 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, reply: None };
+        let n =
+            notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), earlier: vec![], at: util::now(), face: None, link: None, reply: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender, full: String::new() });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2143,7 +2230,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, reply: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, earlier: vec![], at: util::now(), face: None, link: None, reply: None });
                 }
             }
         }

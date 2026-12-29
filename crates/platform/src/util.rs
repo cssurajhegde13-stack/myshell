@@ -60,6 +60,42 @@ pub fn to_local(utc: i64) -> i64 {
         ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
     }
 }
+/// How far the clocks of a time zone are ahead of UTC at a moment, by the name Windows has for it.
+fn ahead(zone: &str, utc: i64) -> Option<i64> {
+    use windows::Win32::System::Time::*;
+    let ticks = (utc + EPOCH) * 10_000_000;
+    let ft = |t: i64| FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
+    unsafe {
+        let mut z = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        let (mut found, mut i) = (false, 0);
+        while !found && EnumDynamicTimeZoneInformation(i, &mut z) == 0 {
+            found = text(&z.TimeZoneKeyName) == zone;
+            i += 1;
+        }
+        let (mut a, mut b, mut out) = Default::default();
+        if !found || FileTimeToSystemTime(&ft(ticks), &mut a).is_err() || SystemTimeToTzSpecificLocalTimeEx(Some(&z), &a, &mut b).is_err() || SystemTimeToFileTime(&b, &mut out).is_err() {
+            return None;
+        }
+        Some(((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH - utc)
+    }
+}
+thread_local!(static AHEAD: std::cell::RefCell<std::collections::HashMap<String, (i64, Option<i64>)>> = Default::default());
+/// Local seconds in another time zone. Clocks are changed on a quarter of an hour, so until then it stays the same.
+pub fn zone_time(zone: &str, utc: i64) -> Option<i64> {
+    let quarter = utc.div_euclid(900);
+    AHEAD.with_borrow_mut(|m| {
+        if m.get(zone).is_none_or(|x| x.0 != quarter) {
+            m.insert(zone.into(), (quarter, ahead(zone, utc)));
+        }
+        m[zone].1.map(|a| utc + a)
+    })
+}
+/// The country in the region settings of Windows: `IN`.
+pub fn country() -> String {
+    let mut b = [0u16; 16];
+    unsafe { windows::Win32::Globalization::GetUserDefaultGeoName(&mut b) };
+    text(&b)
+}
 pub fn local_now() -> i64 {
     to_local(now())
 }
@@ -294,6 +330,14 @@ pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// This thread can wait for all others: what it does is not urgent.
+pub fn calm() {
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
 pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -425,6 +469,18 @@ pub fn beep() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_city_has_a_clock() {
+        use super::ahead;
+        // In July and in January: half the world has changed its clocks in between.
+        for (name, _, zone) in smooth_core::zones::CITIES {
+            assert!(ahead(zone, 1_783_944_000).is_some() && ahead(zone, 1_800_014_400).is_some(), "{name}: {zone}");
+        }
+        assert_eq!(ahead("India Standard Time", 1_800_014_400), Some(19800));
+        assert_eq!(ahead("GMT Standard Time", 1_783_944_000), Some(3600));
+        assert_eq!(ahead("GMT Standard Time", 1_800_014_400), Some(0));
+        assert_eq!(super::zone_time("Nowhere", 0), None);
+    }
     #[test]
     fn knows_the_language_of_windows() {
         let name = super::ui_language();

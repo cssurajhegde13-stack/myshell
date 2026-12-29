@@ -6,6 +6,7 @@ pub mod home;
 pub mod mail;
 pub mod media;
 pub mod menu;
+pub mod more;
 pub mod notes;
 pub mod quick;
 pub mod reply;
@@ -67,6 +68,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Sketch => "Draw on it".into(),
         What::Reply => "Reply".into(),
         What::Peek | What::Glance => "Message".into(),
+        What::Unread => "Unread messages".into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
@@ -91,19 +93,22 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Atmos) => SOUND,
-        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS | NOTES,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Widget(I::Search) => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Island(I::Search) => EDIT | VIEW,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW | NOTES,
         What::Sketch => VIEW | EDIT,
         What::Reply => VIEW | EDIT | ICONS | CLOCK,
         What::Peek | What::Glance => VIEW | ICONS | CLOCK,
+        What::Unread => VIEW | ICONS | CLOCK | NOTES | PILL,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -111,8 +116,9 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
+        What::Tool(smooth_core::config::Tool::Tasks) => STATS | NOTES | TOOLS | VIEW | ICONS | MEDIA | APPS,
         What::Tool(_) => NOTES | TOOLS | VIEW | EDIT | ICONS | LISTS | AGENDA | TIMER | CLOCK | MEDIA | SOUND,
-        What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
+        What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA | NOTES | CLOCK,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
@@ -168,6 +174,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        // Its pages are laid out differently; in another order the list starts at its top.
+        What::Tool(smooth_core::config::Tool::Tasks) => (format!("tasks{:?}", st.more.page), format!("{:?}", st.more.by)),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -185,11 +193,12 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Sketch => sketch::size(st, ctx),
         What::Reply => reply::size(st, sh),
         What::Peek => reply::peek_size(st, sh, ctx),
+        What::Unread => reply::unread_size(st, sh, ctx),
         What::Glance => reply::glance_size(st, sh, ctx),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, sh, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tool(t) => tools::size(st, ctx, *t),
@@ -246,6 +255,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Sketch => sketch::draw(ui),
         What::Reply => reply::draw(ui),
         What::Peek => reply::peek(ui),
+        What::Unread => reply::unread(ui),
         What::Glance => reply::glance(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
@@ -274,6 +284,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Clips => clips::body(ui),
         What::Reply => reply::body(ui),
         What::Peek => reply::peek_body(ui),
+        What::Unread => reply::messages(ui, None),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
@@ -297,7 +308,9 @@ mod tests {
             for t in smooth_core::config::Tool::ALL {
                 let w = What::Tool(*t);
                 let s = size(&st, &sh, ctx, &w);
-                assert!(docked(&w) && s.0 == home.0 && s.1 <= h - 24.0, "{t:?} {s:?}");
+                // Only the task manager has columns that need more.
+                let wide = if *t == smooth_core::config::Tool::Tasks { s.0 > home.0 } else { s.0 == home.0 };
+                assert!(docked(&w) && wide && s.1 <= h - 24.0, "{t:?} {s:?}");
             }
         }
     }

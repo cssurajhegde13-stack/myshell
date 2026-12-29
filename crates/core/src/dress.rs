@@ -3,13 +3,23 @@ use crate::config::{Glass, Look, MotionStyle, Theme};
 
 pub struct Dress(pub &'static str, Theme, Glass, f32, &'static str, MotionStyle);
 
-pub const ALL: [Dress; 6] = [
+pub const ALL: [Dress; 16] = [
     Dress("Glass", Theme::Dark, Glass::Clear, 0.08, "", MotionStyle::Springy),
     Dress("Frost", Theme::Dark, Glass::Frosted, 0.25, "", MotionStyle::Springy),
     Dress("Night", Theme::Dark, Glass::Live, 0.88, "#7aa2f7", MotionStyle::Calm),
     Dress("Violet", Theme::Dark, Glass::Live, 0.7, "#a78bfa", MotionStyle::Springy),
     Dress("Ember", Theme::Dark, Glass::Live, 0.78, "#fb923c", MotionStyle::Springy),
     Dress("Paper", Theme::Light, Glass::Live, 0.86, "#2dd4bf", MotionStyle::Calm),
+    Dress("Water", Theme::Dark, Glass::Liquid, 0.4, "", MotionStyle::Springy),
+    Dress("Ocean", Theme::Dark, Glass::Frosted, 0.5, "#38bdf8", MotionStyle::Calm),
+    Dress("Forest", Theme::Dark, Glass::Live, 0.8, "#4ade80", MotionStyle::Calm),
+    Dress("Rose", Theme::Dark, Glass::Live, 0.72, "#fb7185", MotionStyle::Springy),
+    Dress("Candy", Theme::Dark, Glass::Liquid, 0.55, "#f472b6", MotionStyle::Springy),
+    Dress("Gold", Theme::Dark, Glass::Live, 0.9, "#facc15", MotionStyle::Calm),
+    Dress("Ink", Theme::Dark, Glass::Solid, 0.95, "#cbd5e1", MotionStyle::Calm),
+    Dress("Snow", Theme::Light, Glass::Frosted, 0.45, "#3b82f6", MotionStyle::Calm),
+    Dress("Lilac", Theme::Light, Glass::Live, 0.8, "#a78bfa", MotionStyle::Springy),
+    Dress("Dew", Theme::Light, Glass::Liquid, 0.5, "#0ea5e9", MotionStyle::Springy),
 ];
 
 pub fn wear(l: &mut Look, d: &Dress) {
@@ -17,6 +27,7 @@ pub fn wear(l: &mut Look, d: &Dress) {
     *match d.2 {
         Glass::Clear => &mut l.smoke,
         Glass::Frosted => &mut l.frost,
+        Glass::Liquid => &mut l.liquid,
         _ => &mut l.tint,
     } = d.3;
 }

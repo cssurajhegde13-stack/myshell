@@ -20,6 +20,10 @@ pub fn name(t: Tool) -> &'static str {
         Tool::Music => "Music",
         Tool::Downloads => "Downloads",
         Tool::Mail => "Mail",
+        Tool::Tasks => "Task manager",
+        Tool::Ask => "Ask",
+        Tool::News => "News",
+        Tool::Terminal => "Terminal",
     }
 }
 pub fn glyph(t: Tool) -> char {
@@ -32,6 +36,10 @@ pub fn glyph(t: Tool) -> char {
         Tool::Music => g::NOTE,
         Tool::Downloads => g::DOWNLOAD,
         Tool::Mail => g::MAIL,
+        Tool::Tasks => g::PULSE,
+        Tool::Ask => g::CHAT,
+        Tool::News => g::NEWS,
+        Tool::Terminal => g::TERMINAL,
     }
 }
 /// As wide as Home, so that the dock keeps its size from one to the next.
@@ -77,11 +85,15 @@ pub fn about(t: Tool) -> &'static str {
     match t {
         Tool::Workspaces => "Sets of apps and web pages that open together, each in its place",
         Tool::Notes => "Plain text files on this PC, with headings, lists and boxes to tick off",
-        Tool::Calculator => "Type or click; the last results stay",
-        Tool::Clock => "Alarms, timer and stopwatch",
+        Tool::Calculator => "Sums, units such as 5 km to miles, and money such as 100 usd to inr",
+        Tool::Clock => "Alarms, timer, stopwatch, other time zones, and focus without distractions",
         Tool::Calendar => "The month, the day and its free time, bills that come again",
         Tool::Music => "What plays, the volume of its app, and the lyrics if you want them",
         Tool::Mail => "Your inbox, once you have connected it",
+        Tool::Tasks => "What runs, what keeps the PC busy, and what starts with Windows",
+        Tool::Ask => "Questions to Claude Code or Codex, with your own account",
+        Tool::News => "Headlines of Google News for your country, fetched when you open it",
+        Tool::Terminal => "PowerShell, for typing commands",
         Tool::Downloads => "How far browsers and Steam are, and what came last",
     }
 }
@@ -98,8 +110,10 @@ pub fn size(st: &State, ctx: Ctx, t: Tool) -> (f32, f32) {
         Tool::Downloads => high(super::media::downloads_height(st).min(520.0)),
         Tool::Mail => high(super::mail::height(st)),
         Tool::Calendar => high(super::times::calendar_height(st)),
+        t => high(super::more::height(t)),
     };
-    (W, h)
+    // There is more to see side by side here.
+    (if t == Tool::Tasks { 660.0 } else { W }, h)
 }
 pub fn draw(ui: &mut Ui, t: Tool) {
     let mut a = dock(ui, Some(t));
@@ -112,6 +126,10 @@ pub fn draw(ui: &mut Ui, t: Tool) {
         Tool::Music => super::media::music(ui, &mut a),
         Tool::Downloads => super::media::downloads(ui, &mut a),
         Tool::Mail => super::mail::draw(ui, &mut a),
+        Tool::Tasks => super::more::tasks(ui, &mut a),
+        Tool::Ask => super::more::asking(ui, &mut a),
+        Tool::News => super::more::news(ui, &mut a),
+        Tool::Terminal => super::more::terminal(ui, &mut a),
     }
 }
 pub fn body(ui: &mut Ui, t: Tool) {
@@ -124,6 +142,10 @@ pub fn body(ui: &mut Ui, t: Tool) {
         Tool::Music => super::media::words(ui),
         Tool::Downloads => super::media::downloads_list(ui),
         Tool::Mail => super::mail::body(ui),
+        Tool::Tasks => super::more::tasks_list(ui),
+        Tool::Ask => super::more::talk(ui),
+        Tool::News => super::more::stories(ui),
+        Tool::Terminal => super::more::screen(ui),
     }
 }
 
@@ -141,7 +163,7 @@ const SET: f32 = 58.0;
 fn set_height(st: &State, i: usize) -> f32 {
     let more = st.sets.get(i).filter(|_| st.set_open == Some(i)).map_or(0.0, |s| {
         let rows = apps_of(s).len() + s.pages.len();
-        rows as f32 * 34.0 + 46.0 + 2.0 * 44.0 + 52.0
+        rows as f32 * 34.0 + 46.0 + 3.0 * 44.0 + 52.0
     });
     SET + more
 }
@@ -229,7 +251,7 @@ fn sets_list(ui: &mut Ui) {
         }
         let r = b.cut_top(46.0);
         ui.field(r.inset(0.0, 5.0), Field::SetPage, "Add a web page: youtube.com", Some(g::GLOBE), 12.5);
-        for (t, on, d) in [("Silence notifications", s.quiet, Do::SetQuiet(i)), ("Put other windows away", s.alone, Do::SetAlone(i))] {
+        for (t, on, d) in [("Silence notifications", s.quiet, Do::SetQuiet(i)), ("Put other windows away", s.alone, Do::SetAlone(i)), ("Button on the bar", s.bar, Do::SetBar(i))] {
             let r = b.cut_top(44.0);
             ui.text(t, r, 12.5, 400, c.text);
             ui.toggle(r.inset(-6.0, 3.0), 6.0, 12.0, on, t, Act::Do(d));
@@ -248,7 +270,7 @@ pub fn demo(st: &mut State, name: &str) {
     let spot = |app: &str| Spot { app: app.into(), place: [0, 0, 900, 700], shape: Shape::Normal };
     if name.starts_with("workspaces") && !name.ends_with("empty") {
         st.sets = vec![
-            Set { name: "Work".into(), spots: vec![spot("MSEdge"), spot("Notes"), spot("Notes")], pages: vec!["https://calendar.google.com".into()], quiet: true, alone: false },
+            Set { name: "Work".into(), spots: vec![spot("MSEdge"), spot("Notes"), spot("Notes")], pages: vec!["https://calendar.google.com".into()], quiet: true, alone: false, bar: true },
             Set { name: "Evening".into(), spots: vec![spot("MSEdge")], ..Default::default() },
         ];
         st.set_open = name.ends_with("open").then_some(0);
@@ -256,6 +278,7 @@ pub fn demo(st: &mut State, name: &str) {
     if name.ends_with("empty") {
         return;
     }
+    super::more::demo(st, name);
     use smooth_core::notes::Note;
     let now = smooth_platform::util::now();
     let note = |book: &str, file: &str, text: &str, ago: i64| Note { book: book.into(), file: file.into(), text: text.into(), at: now - ago, changed: false };
@@ -336,6 +359,9 @@ pub fn demo(st: &mut State, name: &str) {
             Some(a)
         })
         .collect();
+    if name == "clock-more" {
+        st.desk.alarms.clear();
+    }
     if name == "clock-ringing" {
         st.desk.ringing = Some((st.today().at(450), "Wake up".into()));
         st.desk.watch.laps = vec![std::time::Duration::from_millis(61230), std::time::Duration::from_millis(130450)];

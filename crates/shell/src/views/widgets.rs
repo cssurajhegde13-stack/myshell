@@ -2,6 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::painter::Shared;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
@@ -16,15 +17,22 @@ const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
-pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
+pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
+        What::Widget(Island::Search) => super::start::found_size(st, ctx),
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = st.windows_on(id, ctx.monitor).len().max(1);
+            let n = st.windows_on(id, ctx.monitor).len();
+            let said = super::reply::said_height(st, sh, id);
+            if n == 0 && said > 0.0 {
+                return (super::reply::W, said.min(max));
+            }
+            let n = n.max(1);
             let cols = n.min(4) as f32;
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
+            let wide = cols * 236.0 + 20.0;
+            (if said > 0.0 { wide.max(super::reply::W) } else { wide }, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys + said).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -53,6 +61,9 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    if *w == What::Widget(Island::Search) {
+        return super::start::found(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
@@ -144,12 +155,16 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
+            let from = senders(st);
             for (n, t) in rest.iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
                 let name = st.app_name(&t.id);
                 let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
                 ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+                if from.contains(&t.id) {
+                    ui.p.circle(r.cx() + 16.0, r.y + 14.0, 4.5, c.accent);
+                }
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {
                     let col = if st.alert(t) { c.warn } else { c.accent };
@@ -236,7 +251,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
         ui.p.fill_gradient(rect(b.x + b.w * (l - lo) / k, b.y, (b.w * (h - l) / k).max(5.0), 5.0), 2.5, &[(0.0, c.accent), (1.0, c.warn)], true);
     }
 }
-fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
+pub fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
     use smooth_core::feeds::Sky::*;
     match s {
         Clear => tr("Clear"),
@@ -477,6 +492,15 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
     let list = st.windows_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
+    // What the app has to say comes first.
+    let said = super::reply::said_height(st, ui.p.shared(), id);
+    if said > 0.0 {
+        let r = area.cut_top(if list.is_empty() { area.h } else { said.min(area.h - 120.0) });
+        super::reply::said(ui, r, id);
+        if list.is_empty() {
+            return;
+        }
+    }
     let player = preview_player(st, id);
     if let Some(p) = player {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
@@ -487,7 +511,9 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let rows = list.len().div_ceil(4).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+        // In the middle, if the messages above need more room.
+        let left = area.x + (area.w - list.len().min(4) as f32 * 236.0 - 20.0) / 2.0;
+        let r = rect(left + 13.0 + (n % 4) as f32 * 236.0, area.y + 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
@@ -528,6 +554,9 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if let What::Windows(id) = w {
+        return super::reply::messages(ui, Some(id));
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -611,11 +640,12 @@ mod tests {
         let mut st = example();
         let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
-        let height = size(&st, ctx, &what).1;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let height = size(&st, &sh, ctx, &what).1;
         st.cfg.home.media = false;
-        assert_eq!(height, size(&st, ctx, &what).1 + TRANSPORT);
+        assert_eq!(height, size(&st, &sh, ctx, &what).1 + TRANSPORT);
         st.cfg.home.media = true;
         ctx.h = 300.0;
-        assert_eq!(size(&st, ctx, &what).1, 210.0);
+        assert_eq!(size(&st, &sh, ctx, &what).1, 210.0);
     }
 }

@@ -7,7 +7,7 @@ use smooth_core::config::Tool;
 use smooth_core::date::{clock, countdown, minutes, Date};
 use smooth_core::i18n::{long_date, month_year, tr, weekday_short};
 use smooth_core::store::{money, month_cost};
-use smooth_core::{calc, rect, Rect};
+use smooth_core::{rect, Rect};
 
 // The calculator.
 
@@ -26,8 +26,12 @@ pub fn calculator(ui: &mut Ui, a: &mut Rect) {
     ui.field(field, Field::Calc, "0", None, 20.0);
     // What it comes to, while it is being typed.
     let comma = smooth_platform::util::decimal_comma();
-    if let Some(v) = calc::eval(st.draft(Field::Calc), comma) {
-        let s = format!("= {}", desk::shown(v));
+    if let Some((s, about)) = crate::more::answer(st, st.draft(Field::Calc)) {
+        if !about.is_empty() {
+            let mut h = h;
+            ui.right(&about, h.cut_right(260.0), 11.5, 400, c.faint);
+        }
+        let s = format!("= {s}");
         let w = ui.p.measure(&s, 14.0, 600) + 20.0;
         let long = ui.p.measure(st.draft(Field::Calc), 20.0, 400);
         if long + w + 30.0 < field.w {
@@ -62,7 +66,7 @@ pub fn calculator(ui: &mut Ui, a: &mut Rect) {
         }
     }
     if st.desk.tape.is_empty() {
-        return ui.empty(*a, g::CALC, "Type or click", "15% of 80, sqrt(2), 5,000 × 12");
+        return ui.empty(*a, g::CALC, "Type or click", "15% of 80,  5 km to miles,  100 usd to inr");
     }
     ui.out.body = Some((*a, st.desk.tape.len() as f32 * TAPE));
 }
@@ -90,7 +94,8 @@ const ALARM: f32 = 92.0;
 pub fn clock_height(st: &State) -> f32 {
     let ring = if st.desk.ringing.is_some() || st.desk.snooze.is_some() { 62.0 } else { 0.0 };
     let laps = st.desk.watch.laps.len().min(3) as f32 * 22.0;
-    let list = if st.desk.alarms.is_empty() { 96.0 } else { st.desk.alarms.len() as f32 * (ALARM + 6.0) };
+    // Below the alarms are other places and what focus time puts away.
+    let list = st.desk.alarms.len() as f32 * (ALARM + 6.0) + 340.0;
     ring + 52.0 + 10.0 + 52.0 + laps + 14.0 + 38.0 + 10.0 + list
 }
 pub fn clock_panel(ui: &mut Ui, a: &mut Rect) {
@@ -151,10 +156,8 @@ pub fn clock_panel(ui: &mut Ui, a: &mut Rect) {
     a.cut_top(14.0);
     ui.field(a.cut_top(38.0), Field::Alarm, "New alarm: 7:30 wake up weekdays", Some(g::BELL), 13.5);
     a.cut_top(10.0);
-    if st.desk.alarms.is_empty() {
-        return ui.empty(*a, g::BELL, "No alarms", "They ring while the PC is on and awake");
-    }
-    ui.out.body = Some((*a, st.desk.alarms.len() as f32 * (ALARM + 6.0) - 6.0));
+    let long = st.desk.alarms.len() as f32 * (ALARM + 6.0) + super::more::clock_more_height(ui, a.w);
+    ui.out.body = Some((*a, long));
 }
 pub fn alarms(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
@@ -185,6 +188,7 @@ pub fn alarms(ui: &mut Ui) {
             ui.spot(r, name, 10.0, Act::Do(Do::AlarmDay(i, d))).role = Role::Toggle(on);
         }
     }
+    super::more::clock_more(ui, &mut a);
 }
 
 // The calendar.
@@ -288,6 +292,11 @@ pub fn day(ui: &mut Ui) {
             if again {
                 s.tip = Some("Delete it for every day".into());
             }
+        }
+        if let Some(l) = st.join(start, &title) {
+            r.cut_right(8.0);
+            ui.button(r.cut_right(58.0).center(58.0, 30.0), None, "Join", Kind::Primary, Act::Url(l.clone())).tip = Some(smooth_core::meet::name(&l).into());
+            r.cut_right(8.0);
         }
         if place.is_empty() {
             ui.text(&title, r, 13.0, 400, c.text);

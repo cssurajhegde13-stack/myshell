@@ -11,6 +11,7 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod more;
 mod overlay;
 mod pick;
 mod pointer;

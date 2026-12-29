@@ -98,7 +98,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+                i(
+                    g::SPEED,
+                    tr("Task Manager"),
+                    if st.cfg.tools.on(smooth_core::config::Tool::Tasks) { Act::Open(What::Tool(smooth_core::config::Tool::Tasks)) } else { Act::Url("taskmgr.exe".into()) },
+                ),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),

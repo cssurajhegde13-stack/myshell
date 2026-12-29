@@ -17,6 +17,8 @@ pub struct Set {
     pub quiet: bool,
     /// Everything else is put away.
     pub alone: bool,
+    /// It has a button next to the apps.
+    pub bar: bool,
 }
 
 /// The address of a web page the way a browser wants it; nothing if it is not one.

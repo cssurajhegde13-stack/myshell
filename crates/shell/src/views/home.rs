@@ -138,7 +138,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
+            let extra = if on == Tab::Todo { 0.0 } else { 36.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
@@ -357,6 +357,10 @@ pub fn body(ui: &mut Ui) {
             }
         }
         Tab::Notes => {
+            // First, so that nobody has to scroll past all of them to get rid of them.
+            let mut top = a.cut_top(36.0).inset(8.0, 0.0);
+            ui.button(top.cut_right(84.0).center(84.0, 26.0), None, "Clear all", Kind::Normal, Act::NotesClear);
+            ui.text(&smooth_core::i18n::plural(st.notes.len() as u64, "notification", "notifications"), top, 12.5, 400, c.dim);
             for n in &st.notes {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
@@ -374,7 +378,6 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }
@@ -446,6 +449,11 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         }
         if i == 3 && list.len() > 4 {
             ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
+        }
+        if let Some(l) = st.join(*start, title).filter(|_| !past) {
+            r.cut_right(6.0);
+            ui.button(r.cut_right(52.0).center(52.0, 26.0), None, "Join", Kind::Primary, Act::Url(l.clone())).tip = Some(smooth_core::meet::name(&l).into());
+            r.cut_right(6.0);
         }
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });

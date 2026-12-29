@@ -72,7 +72,12 @@ pub fn pill_height(st: &State) -> f32 {
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
-    if let Some(whole) = whole(st, i) {
+    if i == Island::Search && st.finding == Some(ctx.monitor) {
+        let a = ui.p.area();
+        let s = ui.spot(a, "Search or ask", a.h / 2.0, Act::Field(Field::Search));
+        s.role = Role::Field;
+        s.glow = None;
+    } else if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
@@ -92,6 +97,9 @@ pub fn draw(ui: &mut Ui, i: Island) {
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
 
+/// How wide the text of the search field is.
+const FIND: f32 = 190.0;
+
 /// Where a click on it leads.
 pub fn leads(t: &Toast) -> Act {
     match &t.to {
@@ -102,6 +110,7 @@ pub fn leads(t: &Toast) -> Act {
         To::File(p) => Act::Reveal(p.clone()),
         To::Mail(uid) => Act::Do(Do::MailRead(*uid)),
         To::Alarm => Act::Do(Do::AlarmStop(false)),
+        To::Handed => Act::Do(Do::Show(t.note.aumid.clone())),
     }
 }
 /// What answers it, if it can be answered here.
@@ -219,6 +228,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Search => Some(("Search or ask".into(), Act::Toggle(What::Widget(i)))),
         Island::Atmos => Some((
             "Dolby Atmos".into(),
             match st.sound.atmos {
@@ -583,6 +593,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.sized(atmos(st).0, "Atmos off", 13.0, 600, if on { c.text } else { c.dim });
             f.gap(13.0);
         }
+        Island::Search => {
+            let on = st.finding == Some(ctx.monitor);
+            f.gap(4.0);
+            f.icon(g::SEARCH, 15.0, if on { c.accent } else { c.dim });
+            f.gap(8.0);
+            f.add(FIND, |ui, r| {
+                if on {
+                    ui.edit(r, Field::Search, "Search or ask", 13.5);
+                } else {
+                    ui.text("Search or ask", r, 13.0, 400, c.dim);
+                }
+            });
+        }
         Island::Wallpaper => {
             f.x = 5.0;
             f.add(74.0, |ui, r| {
@@ -611,6 +634,10 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// The apps that have a message nobody has looked at.
+pub fn senders(st: &State) -> Vec<String> {
+    st.unread_of(None).iter().map(|t| st.sender(&t.note)).collect()
+}
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -624,13 +651,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
+    let from = senders(st);
     for t in &tasks[..n] {
         f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let unread = if from.contains(&t.id) { ", unread messages" } else { "" };
+            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}{unread}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
@@ -642,6 +671,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
+            if !unread.is_empty() {
+                ui.out.sprites.push(Sprite { key: format!("unread:{}", t.id), r: rect(icon.right() - 6.0, icon.y - 2.0, 8.0, 8.0), draw: Drawn::Dot(c.accent), magnify: false });
+            }
             if !t.windows.is_empty() {
                 let w = if on {
                     16.0
@@ -666,6 +698,25 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+        });
+    }
+    // Sets of apps that open together.
+    for (i, s) in st.sets.iter().enumerate().filter(|s| s.1.bar) {
+        f.add(SLOT, |ui, r| {
+            let a = r.center(icon + 2.0, icon + 2.0);
+            ui.p.fill(a, a.h * 0.26, c.track);
+            let apps = crate::tools::apps_of(s);
+            if apps.is_empty() {
+                ui.p.icon(g::GLOBE, a, a.h * 0.5, c.text);
+            }
+            for (k, (id, _)) in apps.iter().take(4).enumerate() {
+                let q = (a.h - 6.0) / 2.0;
+                let (x, y) = if apps.len() == 1 { (a.cx() - q / 2.0, a.cy() - q / 2.0) } else { (a.x + 2.0 + (k % 2) as f32 * (q + 2.0), a.y + 2.0 + (k / 2) as f32 * (q + 2.0)) };
+                ui.picture(&IconRef::App(id.clone()), rect(x, y, q, q).inset(0.5, 0.5));
+            }
+            let s = ui.spot(r.center(38.0, 34.0), &format!("Open {}", s.name), 11.0, Act::Do(Do::SetOpen(i)));
+            s.alt = Act::Open(What::Tool(smooth_core::config::Tool::Workspaces));
+            s.tip = Some(st.sets[i].name.clone());
         });
     }
     f.gap(5.0);
@@ -950,7 +1001,16 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
             f.gap(8.0);
             f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
-            f.gap(18.0);
+            match st.join(start, &title) {
+                Some(l) => {
+                    f.gap(12.0);
+                    f.add(54.0, |ui, r| {
+                        ui.button(r.center(54.0, 28.0), None, "Join", Kind::Primary, Act::Url(l));
+                    });
+                    f.gap(9.0);
+                }
+                None => f.gap(18.0),
+            }
         }
     }
 }

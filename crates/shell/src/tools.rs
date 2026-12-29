@@ -93,6 +93,10 @@ impl App {
             }
             Do::SetQuiet(i) => self.change_set(i, |s| s.quiet ^= true),
             Do::SetAlone(i) => self.change_set(i, |s| s.alone ^= true),
+            Do::SetBar(i) => {
+                self.change_set(i, |s| s.bar ^= true);
+                self.dirty |= topic::APPS;
+            }
             Do::SetPageDrop(i, k) => self.change_set(i, |s| {
                 if k < s.pages.len() {
                     s.pages.remove(k);
@@ -138,7 +142,7 @@ impl App {
         if store::save(&file("workspaces.json"), &self.st.sets).is_err() {
             self.say("Workspaces could not be saved", "");
         }
-        self.dirty |= topic::TOOLS;
+        self.dirty |= topic::TOOLS | topic::APPS;
     }
     fn change_set(&mut self, i: usize, f: impl FnOnce(&mut Set)) {
         if let Some(s) = self.st.sets.get_mut(i) {

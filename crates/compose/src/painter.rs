@@ -41,6 +41,8 @@ pub struct Shared {
     bold: Cell<bool>,
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
+    /// Where every sign is as wide as the next, by size and weight.
+    mono: RefCell<HashMap<(u32, u16), IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
@@ -69,6 +71,7 @@ impl Shared {
                 cut: Default::default(),
                 bold: Cell::new(true),
                 formats: Default::default(),
+                mono: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
@@ -106,6 +109,32 @@ impl Shared {
             let mut c = None;
             let (mut i, mut ok) = (0, BOOL(0));
             self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
+        }
+    }
+    fn mono(&self, size: f32, weight: u16) -> Result<IDWriteTextFormat> {
+        let key = ((size * 100.0) as u32, weight);
+        if let Some(f) = self.mono.borrow().get(&key) {
+            return Ok(f.clone());
+        }
+        unsafe {
+            let name = ["Cascadia Mono", "Consolas"].into_iter().find(|n| self.has_family(n)).unwrap_or("Courier New");
+            let f = self.dwrite.CreateTextFormat(&HSTRING::from(name), None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-US"))?;
+            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            self.mono.borrow_mut().insert(key, f.clone());
+            Ok(f)
+        }
+    }
+    /// How wide one sign is in the typeface where all are.
+    pub fn mono_width(&self, size: f32) -> f32 {
+        const MANY: f32 = 100.0;
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let long = [b'0' as u16; MANY as usize];
+        let measured = self.mono(size, 400).and_then(|f| unsafe { self.dwrite.CreateTextLayout(&long, &f, 1e5, 100.0)?.GetMetrics(&mut m) });
+        if measured.is_ok() && m.width > 0.0 {
+            m.width / MANY
+        } else {
+            size * 0.6
         }
     }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
@@ -407,6 +436,18 @@ impl<'a> Painter<'a> {
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+    /// Text in the typeface where all signs are equally wide. It goes on beyond `a` if it is too long.
+    pub fn mono(&self, s: &str, a: Rect, size: f32, weight: u16, col: Color) {
+        if s.trim().is_empty() || !self.sees(a) {
+            return;
+        }
+        let Some(b) = self.brush(col) else { return };
+        unsafe {
+            let sh = &self.gfx.shared;
+            let Ok(l) = sh.mono(size, weight).and_then(|f| sh.dwrite.CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), &f, a.w, a.h)) else { return };
+            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {

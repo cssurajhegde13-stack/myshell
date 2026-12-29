@@ -79,12 +79,12 @@ fn main() {
             "stats" => {
                 let mut s = stats::Sampler::default();
                 s.sample(true, true);
-                s.top(5, false);
+                s.top(5, smooth_platform::stats::Sort::Cpu, false);
                 wait(500);
                 let t = Instant::now();
                 println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
                 let t = Instant::now();
-                println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
+                println!("{:#?} in {:?}", s.top(4, smooth_platform::stats::Sort::Cpu, false), t.elapsed());
             }
             "clip" => println!(
                 "{}",

@@ -640,7 +640,7 @@ fn entity(e: &str) -> Option<char> {
         }
     })
 }
-fn without_tags(html: &str) -> String {
+pub(crate) fn without_tags(html: &str) -> String {
     let mut out = String::new();
     let mut rest = html;
     while let Some(c) = rest.chars().next() {

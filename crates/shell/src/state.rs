@@ -38,6 +38,8 @@ pub enum What {
     Reply,
     /// The whole message, while the pointer is on it.
     Peek,
+    /// All messages nobody has looked at yet, while the pointer is on the pill.
+    Unread,
     /// The same next to a list of messages. Only to be read, so the pointer never gets onto it.
     Glance,
     /// A new version, and what is new in it.
@@ -145,6 +147,21 @@ pub enum Field {
     Reply,
     /// Words on a picture.
     Sketch,
+    /// A question for Claude or Codex.
+    Ask,
+    /// A city for the world clock, and something to put away during focus time.
+    City,
+    Away,
+    /// A program in the task manager.
+    Program,
+}
+/// The pages of the task manager.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskPage {
+    #[default]
+    Running,
+    Numbers,
+    Starts,
 }
 impl Field {
     pub fn secret(self) -> bool {
@@ -187,6 +204,14 @@ pub enum Claude {
 /// What the panels behind Win+Alt can do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
+    /// Ask Claude or Codex this.
+    AskThis(String),
+    /// Search for this example.
+    Try(&'static str),
+    /// Bring this app to the front, or start it.
+    Show(String),
+    /// This answer need not be kept any more.
+    HandedDrop(usize),
     /// Windows share the screen, or stop doing so.
     Tile,
     Layout(Layout),
@@ -196,6 +221,7 @@ pub enum Do {
     SetUpdate(usize),
     SetQuiet(usize),
     SetAlone(usize),
+    SetBar(usize),
     SetPageDrop(usize, usize),
     SetDrop(usize, String),
     SetDelete(usize),
@@ -234,6 +260,30 @@ pub enum Do {
     MailBack,
     MailSeen(u32, bool),
     MailLeave,
+    /// What starts with Windows, or what runs.
+    TasksPage(TaskPage),
+    TasksBy(os::stats::Sort),
+    /// Show more of this program, or less.
+    TaskOpen(String),
+    TaskWindow(String),
+    /// Ask whether to end this program, and end it.
+    TaskEnd(Option<String>),
+    TaskEndNow(String),
+    StartOn(usize),
+    Asker(smooth_core::config::Asker),
+    AskNew,
+    AskStop,
+    /// Copy this answer.
+    AskCopy(String),
+    NewsAbout(usize),
+    NewsAgain,
+    TermNew,
+    TermCopy,
+    TermPaste,
+    /// Make another version of a copied text.
+    Tidy(u64, smooth_core::tidy::Tidy),
+    CityDrop(usize),
+    AwayDrop(usize),
 }
 
 /// Drawing on a picture.
@@ -374,6 +424,8 @@ pub struct Hit {
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
+    /// What there is to read about it.
+    pub text: String,
 }
 
 #[derive(Clone, Debug)]
@@ -419,6 +471,8 @@ impl Toast {
         }
     }
 }
+/// How long an answer can be looked up again.
+const HANDED: Duration = Duration::from_secs(60 * 60);
 /// The latest message, which stays.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kept {
@@ -474,6 +528,8 @@ pub enum To {
     File(String),
     /// Read this letter; 0 for the list.
     Mail(u32),
+    /// An answer of the user's that a program took. Whether it went out, only that program knows.
+    Handed,
 }
 
 /// What is known about new versions.
@@ -603,12 +659,19 @@ pub struct State {
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
+    /// Memory, disk and graphics card while the task manager is open.
+    pub loads: VecDeque<[f32; 3]>,
+    pub whole: os::stats::Whole,
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
     pub kept: Option<Kept>,
+    /// The screen on which the search field on the bar is in use.
+    pub finding: Option<isize>,
+    /// The latest answers that were handed to a program, newest first, in case one did not go out.
+    pub handed: Vec<Toast>,
     /// The one that is being read.
     pub peek: Option<Toast>,
     pub glance: Option<Toast>,
@@ -684,6 +747,7 @@ pub struct State {
     pub downloads: Vec<smooth_core::downloads::Item>,
     pub finished: Vec<os::downloads::Done>,
     pub post: crate::post::Post,
+    pub more: crate::more::More,
 }
 
 impl State {
@@ -727,11 +791,15 @@ impl State {
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
+            loads: Default::default(),
+            whole: Default::default(),
             top: vec![],
             notes: vec![],
             notes_denied: false,
             toast: None,
             kept: None,
+            finding: None,
+            handed: vec![],
             peek: None,
             glance: None,
             since: Default::default(),
@@ -787,6 +855,7 @@ impl State {
             downloads: vec![],
             finished: vec![],
             post: Default::default(),
+            more: Default::default(),
         }
     }
     pub fn today(&self) -> Date {
@@ -830,6 +899,29 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    /// The messages that are still there, all of them or those of one app. One that only the pill knows comes first.
+    pub fn unread_of(&self, app: Option<&str>) -> Vec<Toast> {
+        let told = self.told().filter(|t| t.message() && !self.notes.iter().any(|n| n.id == t.note.id && n.id != 0));
+        let notes = self.notes.iter().map(|n| Toast { note: n.clone(), until: Instant::now(), to: To::Sender, full: String::new() });
+        told.cloned().into_iter().chain(notes).filter(|t| app.is_none_or(|a| self.sender(&t.note) == a)).collect()
+    }
+    /// What pointing at the pill or an app lists: the messages, and after them the answers that were just given.
+    pub fn listed(&self, app: Option<&str>) -> Vec<Toast> {
+        let recent = |t: &&Toast| t.until > Instant::now() && app.is_none_or(|a| self.sender(&t.note) == a);
+        let mut all = self.unread_of(app);
+        all.extend(self.handed.iter().filter(recent).cloned());
+        all
+    }
+    /// Remember an answer that a program took, for as long as somebody may wonder where it is.
+    pub fn hand(&mut self, to: &os::notify::Note, text: String, now: i64) -> Toast {
+        let app = if to.app.is_empty() { "the app" } else { &to.app };
+        let title = if to.title.is_empty() { format!("Handed to {app}") } else { format!("Your reply to {}", to.title) };
+        let note = os::notify::Note { id: 0, title, body: text, earlier: vec![], at: now, link: None, reply: None, ..to.clone() };
+        let t = Toast { note, until: Instant::now() + HANDED, to: To::Handed, full: String::new() };
+        self.handed.insert(0, t.clone());
+        self.handed.truncate(3);
+        t
+    }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {
             return a.name.clone();
@@ -855,6 +947,10 @@ impl State {
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
+    /// The newest window of the program that lies there.
+    pub fn window_of(&self, exe: &str) -> Option<isize> {
+        self.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(exe)).map(|w| w.hwnd)
+    }
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
         let own: Vec<_> = all.iter().copied().filter(|w| w.monitor == monitor).collect();
@@ -934,6 +1030,11 @@ impl State {
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).flat_map(|e| days.into_iter().filter_map(|d| Some((e.on(d)?, e.title.as_str()))));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
+    /// Where to join something online that begins at this time.
+    pub fn join(&self, start: i64, title: &str) -> Option<String> {
+        let link = self.events.iter().find(|e| e.start == start && e.title == title).map(|e| e.link.clone());
+        link.filter(|l| !l.is_empty()).or_else(|| smooth_core::meet::find(title))
+    }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
         let (a, b) = (day.at(0), day.add(1).at(0));
@@ -967,7 +1068,7 @@ mod tests {
         look(&mut st);
         assert_eq!(st.pill(), Pill::Timer);
         std::thread::sleep(Duration::from_millis(2));
-        let note = os::notify::Note { id: 5, app: "Chat".into(), aumid: "chat".into(), title: "A".into(), body: "B".into(), at: 0, face: None, link: None, reply: None };
+        let note = os::notify::Note { id: 5, app: "Chat".into(), aumid: "chat".into(), title: "A".into(), body: "B".into(), earlier: vec![], at: 0, face: None, link: None, reply: None };
         let toast = Toast { note, until: Instant::now(), to: To::Sender, full: String::new() };
         st.kept = Some(Kept { toast: toast.clone(), at: Instant::now() });
         look(&mut st);
@@ -982,6 +1083,40 @@ mod tests {
         st.kept = None;
         assert_eq!(st.pill(), Pill::Timer);
         assert!(toast.message() && !Toast { note: os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), ..toast.note.clone() }, ..toast }.message());
+    }
+    #[test]
+    fn unread_messages_go_to_the_app_they_are_from() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let note = |id, from: &str| os::notify::Note { id, app: from.into(), aumid: from.into(), title: "A".into(), body: "B".into(), earlier: vec![], at: 0, face: None, link: None, reply: None };
+        let toast = |n: &os::notify::Note, to| Toast { note: n.clone(), until: Instant::now(), to, full: String::new() };
+        st.notes = vec![note(1, "chat"), note(2, "post"), note(3, "chat")];
+        let ids = |st: &State, app| st.unread_of(app).iter().map(|t| t.note.id).collect::<Vec<_>>();
+        assert_eq!((ids(&st, None), ids(&st, Some("chat")), ids(&st, Some("x"))), (vec![1, 2, 3], vec![1, 3], vec![]));
+        // The one in the pill is not told twice, a letter is only there, and a word of our own is no message.
+        st.kept = Some(Kept { toast: toast(&st.notes[0], To::Sender), at: Instant::now() });
+        assert_eq!(ids(&st, None), [1, 2, 3]);
+        st.kept = Some(Kept { toast: toast(&note(0, "mail"), To::Mail(7)), at: Instant::now() });
+        assert_eq!(ids(&st, None), [0, 1, 2, 3]);
+        let own = os::notify::Note { aumid: String::new(), app: smooth_core::APP.into(), ..note(0, "") };
+        st.kept = Some(Kept { toast: toast(&own, To::Sender), at: Instant::now() });
+        assert_eq!(ids(&st, None), [1, 2, 3]);
+    }
+    #[test]
+    fn an_answer_can_be_looked_up_again() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let note = os::notify::Note { id: 4, app: "Chat".into(), aumid: "chat".into(), title: "Olek".into(), body: "Hi".into(), earlier: vec![], at: 0, face: None, link: None, reply: None };
+        for n in 0..5 {
+            st.hand(&note, format!("answer {n}"), n);
+        }
+        let texts = |st: &State, app| st.listed(app).iter().map(|t| t.note.body.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&st, Some("chat")), ["answer 4", "answer 3", "answer 2"]);
+        assert!(texts(&st, Some("post")).is_empty());
+        // It is nothing to be read: no dot, and not among the messages.
+        assert!(st.unread_of(None).is_empty() && !st.handed[0].message());
+        st.notes = vec![note];
+        assert_eq!(texts(&st, None)[..2], ["Hi", "answer 4"]);
+        st.handed[0].until = Instant::now();
+        assert_eq!(texts(&st, None), ["Hi", "answer 3", "answer 2"]);
     }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
@@ -1010,7 +1145,7 @@ mod tests {
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
+        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true, link: String::new() }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
@@ -1025,7 +1160,7 @@ mod tests {
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
-        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
+        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, link: String::new() }];
         assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);

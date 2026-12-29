@@ -18,6 +18,11 @@ pub enum Whose {
     Letter(u32),
 }
 
+/// Panels in which a message, or the app it is from, can be pointed at.
+pub fn reads(w: &What) -> bool {
+    tells(w) || *w == What::Widget(Island::Apps)
+}
+
 impl App {
     /// Is a panel open where notifications show up, one that does not show them itself?
     fn pill_taken(&self) -> bool {
@@ -65,6 +70,44 @@ impl App {
         self.open_soft(What::Peek, monitor, from);
     }
 
+    /// The pointer rests on the pill: show everything that has not been looked at.
+    pub fn show_unread(&mut self, monitor: isize, from: smooth_core::Rect) {
+        // A letter has more to say than the pill has room for.
+        if let Some(t) = self.st.told().filter(|t| matches!(t.to, To::Mail(_))).cloned() {
+            let t = self.in_full(t);
+            for x in self.st.toast.iter_mut().chain(self.st.kept.as_mut().map(|k| &mut k.toast)).filter(|x| x.to == t.to) {
+                x.full = t.full.clone();
+            }
+        }
+        self.st.peek = None;
+        self.open_soft(What::Unread, monitor, from);
+    }
+    /// A panel that only has messages to show leaves with the last of them.
+    pub fn all_read(&mut self) {
+        let over = match self.panel() {
+            Some(What::Unread) => self.st.listed(None).is_empty(),
+            Some(What::Windows(id)) => !self.st.owner.values().any(|o| o == id) && self.st.listed(Some(id)).is_empty(),
+            _ => false,
+        };
+        if over {
+            self.close(!self.soft);
+        }
+    }
+    /// What an app has to say: its message, or all of them as one.
+    fn message_from(&self, app: &str) -> Option<Toast> {
+        let mut all = self.st.unread_of(Some(app));
+        if all.len() < 2 {
+            return all.pop();
+        }
+        let text: Vec<String> = all.iter().map(|t| format!("{}\n{}", t.note.title, if t.full.is_empty() { crate::views::reply::whole(t) } else { t.full.clone() }).trim().to_string()).collect();
+        let n: usize = all.iter().map(|t| 1 + t.note.earlier.len()).sum();
+        let mut t = all.swap_remove(0);
+        (t.note.title, t.note.app) = (self.st.app_name(app), format!("{n} messages"));
+        (t.note.body, t.note.face, t.full) = (text.join("\n\n"), None, String::new());
+        t.note.earlier.clear();
+        Some(t)
+    }
+
     /// With all there is to read of it. The text of a letter may have to be fetched first; it stays unread.
     fn in_full(&mut self, mut t: Toast) -> Toast {
         match t.to {
@@ -87,6 +130,11 @@ impl App {
                 let note = st.notes.iter().find(|n| *id != 0 && n.id == *id).map(|n| plain(n.clone(), To::Sender));
                 note.or_else(|| told().filter(|t| t.note.id == *id).cloned())
             }
+            Act::App(id) | Act::Launch(id) => self.message_from(id),
+            Act::Result(i) => match &st.results.get(*i)?.act {
+                Act::Launch(id) => self.message_from(id),
+                _ => None,
+            },
             // One that is open says everything already.
             Act::MailReply(_) if st.post.open.is_some() => None,
             Act::Do(Do::MailRead(0)) => told().filter(|t| t.to == To::Mail(0)).cloned(),
@@ -98,7 +146,7 @@ impl App {
     pub fn under(&self) -> Option<(Toast, isize, smooth_core::Rect)> {
         let (win, slot, place) = self.hover?;
         let s = self.screens.iter().find(|s| s.input == win)?;
-        let panel = s.surface(slot).filter(|p| tells(&p.what) && !self.soft && self.shown.menu.is_none())?;
+        let panel = s.surface(slot).filter(|p| reads(&p.what) && !self.soft && self.shown.menu.is_none())?;
         let (spot, r) = s.spot(slot, place?)?;
         Some((self.message_of(&spot.act)?, s.m.id, smooth_core::rect(panel.rect.x, r.y, panel.rect.w, r.h)))
     }
@@ -164,6 +212,14 @@ impl App {
         }
         self.dirty |= topic::VIEW;
     }
+    /// A program took the answer. That is all it says, so do not claim that it was sent.
+    pub fn handed(&mut self, n: &Note, text: String) {
+        let mut t = self.st.hand(n, text, smooth_platform::util::now());
+        let app = if n.app.is_empty() { "the app" } else { &n.app };
+        (t.note.title, t.until) = (format!("Handed to {app}"), Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64));
+        t.note.body = "Click to check that it went out".into();
+        self.passed = Some(t);
+    }
     pub fn answered(&mut self, whose: Whose, o: Outcome, why: String) {
         // Another one may have been begun since.
         let current = self.st.answering.as_ref().is_some_and(|a| {
@@ -175,7 +231,7 @@ impl App {
         });
         let open = current && self.panel() == Some(&What::Reply);
         if o == Outcome::Taken {
-            let (app, late) = self.st.answering.as_ref().filter(|_| current).map_or_else(Default::default, |a| (a.note.app.clone(), a.late));
+            let late = self.st.answering.as_ref().is_some_and(|a| current && a.late);
             match whose {
                 Whose::Note(id) => self.dismiss(id),
                 Whose::Letter(uid) => self.mail_seen(uid, true),
@@ -189,10 +245,17 @@ impl App {
                 self.close(true);
             }
             self.untold = untold;
-            if late {
-                self.say("Did your reply go out?", &format!("The message was read elsewhere. Look in {}", if app.is_empty() { "the app" } else { &app }));
-            } else {
-                self.say("Reply sent", &if app.is_empty() { app } else { format!("Handed to {app}") });
+            match self.passed.take() {
+                Some(mut t) => {
+                    if late {
+                        t.note.title = "Did your reply go out?".into();
+                    }
+                    crate::uia::announce(self, &format!("{} {}", t.note.title, t.note.body));
+                    self.st.toast = Some(t);
+                    self.dirty |= topic::NOTES;
+                }
+                // The mail server said yes.
+                None => self.say("Reply sent", ""),
             }
         } else {
             if current {

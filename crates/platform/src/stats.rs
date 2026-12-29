@@ -1,13 +1,13 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
-use windows::Win32::System::ProcessStatus::*;
+use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
@@ -32,11 +32,45 @@ pub struct Stats {
     pub down: f64,
     pub up: f64,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Process {
+    /// Where it lies, or only its name if Windows keeps that to itself.
     pub exe: String,
     pub cpu: f32,
     pub memory: u64,
+    /// Bytes per second that it reads and writes.
+    pub moved: f64,
+    /// 0–1.
+    pub gpu: f32,
+    /// Of how many processes it is made.
+    pub parts: u32,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Cpu,
+    Memory,
+    Disk,
+    Gpu,
+    /// By what they are called, which only the caller knows.
+    Name,
+}
+/// All processes taken together.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Whole {
+    pub gpu: Option<f32>,
+    pub processes: u32,
+    pub threads: u32,
+    /// Bytes per second.
+    pub moved: f64,
+    /// Seconds since Windows was started.
+    pub up_for: u64,
+}
+struct Known {
+    created: u64,
+    used: u64,
+    moved: u64,
+    exe: String,
 }
 
 #[derive(Default)]
@@ -45,8 +79,10 @@ pub struct Sampler {
     net: Option<(u64, u64, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
-    /// `(creation_time, kernel + user)` per PID for `top()`.
-    per_process: HashMap<u32, (u64, u64)>,
+    /// What was known of each process the last time, for `top()`.
+    per_process: HashMap<u32, Known>,
+    /// `Some(None)` if this PC cannot tell.
+    gpu: Option<Option<crate::gpu::Gpu>>,
     process_total: u64,
     top_at: Option<Instant>,
 }
@@ -107,59 +143,149 @@ impl Sampler {
         self.per_process.clear();
         self.process_total = 0;
         self.top_at = None;
+        self.gpu = None;
     }
 
-    /// The hungriest programs, processes of one program added together.
-    pub fn top(&mut self, n: usize, by_memory: bool) -> Vec<Process> {
+    /// The hungriest programs, processes of one program added together. `all`: also what belongs to Windows and
+    /// cannot be looked into, and how much each works the graphics card.
+    pub fn top(&mut self, n: usize, by: Sort, all: bool) -> (Vec<Process>, Whole) {
         let now = Instant::now();
         // When the widget was closed (e.g. with no stats island on the bar), old deltas are stale.
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
             self.clear_top();
         }
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
-        let mut seen = HashMap::with_capacity(self.per_process.len());
+        let secs = self.top_at.map_or(1.0, |t| now.saturating_duration_since(t).as_secs_f64().max(0.1));
+        if !all {
+            self.gpu = None;
+        } else if self.gpu.is_none() {
+            self.gpu = Some(crate::gpu::Gpu::new());
+        }
+        let gpu = self.gpu.as_mut().and_then(Option::as_mut).map(|g| g.load());
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
-        let mut buf = [0u16; 1024];
-        unsafe {
-            let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![] };
-            let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut more = Process32FirstW(s, &mut e).is_ok();
-            while more {
-                let pid = e.th32ProcessID;
-                if let Some(p) = (pid > 4).then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()).flatten() {
-                    let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
-                    let _ = GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
-                    let (mut a, mut b, mut k, mut u) = Default::default();
-                    let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
-                    let mut len = buf.len() as u32;
-                    let exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).map(|_| String::from_utf16_lossy(&buf[..len as usize])).unwrap_or_default();
-                    let _ = CloseHandle(p);
-                    let (created, used) = (ft(a), ft(k) + ft(u));
-                    let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
-                    seen.insert(pid, (created, used));
-                    if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
-                        entry.0 += cpu;
-                        entry.1 += c.PrivateUsage as u64;
-                    }
-                }
-                more = Process32NextW(s, &mut e).is_ok();
+        let list = running();
+        let mut whole = Whole { gpu: gpu.as_ref().map(|g| g.all), processes: list.len() as u32, threads: list.iter().map(|p| p.threads).sum(), moved: 0.0, up_for: unsafe { GetTickCount64() } / 1000 };
+        let mut by_exe: HashMap<String, Process> = HashMap::new();
+        let mut seen = HashMap::with_capacity(list.len());
+        for r in list {
+            let old = self.per_process.remove(&r.pid).filter(|o| o.created == r.created);
+            let cpu = process_cpu(old.as_ref().map(|o| (o.created, o.used)), r.created, r.used, dt);
+            let moved = old.as_ref().map_or(0, |o| r.moved.saturating_sub(o.moved));
+            // Where a program lies does not change while it runs.
+            let exe = old.map_or_else(|| crate::util::process_path(r.pid).unwrap_or_default(), |o| o.exe);
+            let name = if exe.is_empty() { r.name } else { exe.clone() };
+            seen.insert(r.pid, Known { created: r.created, used: r.used, moved: r.moved, exe });
+            if !name.contains('\\') && !all {
+                continue;
             }
-            let _ = CloseHandle(s);
+            let e = by_exe.entry(name).or_default();
+            e.cpu += cpu;
+            e.memory += r.memory;
+            e.moved += moved as f64 / secs;
+            e.parts += 1;
+            e.gpu = (e.gpu + gpu.as_ref().and_then(|g| g.each.get(&r.pid)).copied().unwrap_or(0.0)).min(1.0);
         }
+        whole.moved = by_exe.values().map(|p| p.moved).sum();
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
-        if by_memory {
-            out.sort_by_key(|p| std::cmp::Reverse(p.memory));
-        } else {
-            out.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
-        }
+        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, p)| Process { exe, ..p }).collect();
+        sort(&mut out, by);
         out.truncate(n);
-        out
+        (out, whole)
     }
+}
+pub fn sort(v: &mut [Process], by: Sort) {
+    let first = |a: &Process, b: &Process| match by {
+        Sort::Cpu => b.cpu.total_cmp(&a.cpu),
+        Sort::Memory => b.memory.cmp(&a.memory),
+        Sort::Disk => b.moved.total_cmp(&a.moved),
+        Sort::Gpu => b.gpu.total_cmp(&a.gpu),
+        Sort::Name => std::cmp::Ordering::Equal,
+    };
+    v.sort_by(|a, b| first(a, b).then(b.memory.cmp(&a.memory)).then_with(|| a.exe.cmp(&b.exe)));
+}
+
+/// One process, as Windows tells it to everybody.
+struct Running {
+    pid: u32,
+    name: String,
+    created: u64,
+    /// Processor time.
+    used: u64,
+    /// Read and written, in bytes.
+    moved: u64,
+    memory: u64,
+    threads: u32,
+}
+/// SYSTEM_PROCESS_INFORMATION. The published one leaves out most of what Task Manager shows as well.
+#[repr(C)]
+struct Info {
+    next: u32,
+    threads: u32,
+    private: i64,
+    _faults: [u32; 2],
+    _cycles: u64,
+    created: i64,
+    user: i64,
+    kernel: i64,
+    name: UNICODE_STRING,
+    _priority: i32,
+    pid: usize,
+    _parent: usize,
+    _handles: [u32; 2],
+    _key: usize,
+    _memory: [usize; 12],
+    _counts: [i64; 3],
+    read: i64,
+    written: i64,
+    _other: i64,
+}
+/// All processes at once, also those of Windows, without opening any of them.
+fn running() -> Vec<Running> {
+    type Ask = unsafe extern "system" fn(u32, *mut c_void, u32, *mut u32) -> i32;
+    const PROCESSES: u32 = 5;
+    const TOO_SMALL: i32 = 0xC000_0004u32 as i32;
+    let ask = unsafe { GetModuleHandleW(w!("ntdll.dll")).ok().and_then(|m| GetProcAddress(m, s!("NtQuerySystemInformation"))) };
+    let Some(ask) = ask.map(|f| unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Ask>(f) }) else { return vec![] };
+    // As words of eight bytes, so that everything in it lies where it has to.
+    let mut b: Vec<u64> = vec![0; 128 * 1024];
+    let mut n = 0u32;
+    loop {
+        match unsafe { ask(PROCESSES, b.as_mut_ptr().cast(), (b.len() * 8) as u32, &mut n) } {
+            0 => break,
+            TOO_SMALL if b.len() < 4 << 20 => b = vec![0; (n as usize / 8 + 16 * 1024).max(b.len() * 2)],
+            _ => return vec![],
+        }
+    }
+    let end = (n as usize).min(b.len() * 8);
+    let (mut out, mut at) = (vec![], 0usize);
+    while at + size_of::<Info>() <= end && at % 8 == 0 {
+        let i = unsafe { &*b.as_ptr().cast::<u8>().add(at).cast::<Info>() };
+        // The first is not a process but the time in which there is nothing to do.
+        if i.pid != 0 {
+            let name = if i.name.Buffer.is_null() { String::new() } else { unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(i.name.Buffer.0, i.name.Length as usize / 2)) } };
+            out.push(Running {
+                pid: i.pid as u32,
+                name: if name.is_empty() { "System".into() } else { name },
+                created: i.created as u64,
+                used: (i.user + i.kernel) as u64,
+                moved: (i.read + i.written) as u64,
+                memory: i.private as u64,
+                threads: i.threads,
+            });
+        }
+        if i.next == 0 {
+            break;
+        }
+        at += i.next as usize;
+    }
+    out
+}
+/// The name of the processor.
+pub fn processor() -> String {
+    let s = crate::util::reg_text(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default();
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32 {
@@ -246,12 +372,28 @@ mod tests {
         assert_eq!(busy((500, 900), (1, 2)), 0.0);
     }
     #[test]
+    fn everything_that_runs_is_listed() {
+        let me = std::process::id();
+        let v = running();
+        let mine = v.iter().find(|p| p.pid == me).expect("this one runs");
+        assert!(mine.memory > 100_000 && mine.memory < 4 << 30 && mine.threads > 0 && mine.created > 0);
+        assert!(v.iter().any(|p| p.pid == 4) && v.len() > 20);
+        let mut s = Sampler::default();
+        s.top(500, Sort::Cpu, true);
+        std::thread::sleep(Duration::from_millis(120));
+        let (all, whole) = s.top(500, Sort::Memory, true);
+        assert!(all.is_sorted_by(|a, b| a.memory >= b.memory) && whole.processes as usize >= all.len() && whole.up_for > 0);
+        assert!(all.iter().map(|p| p.cpu).sum::<f32>() < 1.3 && all.iter().any(|p| !p.exe.contains('\\')));
+        // The small panel shows only what can be named and drawn.
+        assert!(s.top(6, Sort::Cpu, false).0.iter().all(|p| p.exe.contains('\\')));
+    }
+    #[test]
     fn process_cpu_ignores_reused_pids_and_clears_state() {
         assert_eq!(process_cpu(None, 10, 50, 100), 0.0);
         assert_eq!(process_cpu(Some((10, 20)), 10, 45, 100), 0.25);
         assert_eq!(process_cpu(Some((10, 20)), 99, 45, 100), 0.0);
         let mut s = Sampler { process_total: 123, top_at: Some(Instant::now()), ..Default::default() };
-        s.per_process.insert(42, (10, 20));
+        s.per_process.insert(42, Known { created: 10, used: 20, moved: 0, exe: String::new() });
         s.clear_top();
         assert!(s.per_process.is_empty());
         assert_eq!(s.process_total, 0);

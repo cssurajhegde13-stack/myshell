@@ -20,6 +20,8 @@ pub enum Key {
     Notifications,
     Tray,
     Search,
+    /// Ctrl+Shift+Esc.
+    Tasks,
     /// Win+V: what was copied.
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
@@ -48,6 +50,8 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
+/// Ctrl+Shift+Esc opens ours.
+pub static TASKS: AtomicBool = AtomicBool::new(false);
 /// Which keys together with Win+Alt are ours, see `place`.
 pub static TOOLS: AtomicU64 = AtomicU64::new(0);
 /// Whether Ctrl+Alt+G is ours; with 2 also the keys that move windows which share the screen.
@@ -131,6 +135,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    tasks: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -275,8 +280,12 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
-        // Ctrl+Esc is the standard Windows fallback for Start; Ctrl+Shift+Esc stays Task Manager.
-        if on.win && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
+        let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+        if on.tasks && v == VK_ESCAPE && ctrl && self.shift && !self.win && !self.alt {
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Tasks) };
+        }
+        // Ctrl+Esc is the standard Windows fallback for Start.
+        if on.win && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && ctrl {
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
         }
         if on.switching && self.alt {
@@ -384,6 +393,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    tasks: TASKS.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -470,7 +480,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false, tools: 0, tiles: 0 };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tasks: false, switching: false, deaf: false, tools: 0, tiles: 0 };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -493,7 +503,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false, tools: 0, tiles: 0 };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, tasks: false, switching: false, deaf: false, tools: 0, tiles: 0 };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -542,7 +552,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false, tools: 0, tiles: 0 };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, tasks: false, switching: false, deaf: false, tools: 0, tiles: 0 };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -787,6 +797,11 @@ mod tests {
         // Ctrl+Shift+Esc stays Task Manager, and handing Win back to Windows leaves Ctrl+Esc alone.
         let v = run(&mut Machine::default(), &ALL, &[(CTRL, true), (VK_LSHIFT.0, true), (ESC, true), (ESC, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+        // Unless ours is to open instead.
+        let v = run(&mut Machine::default(), &On { tasks: true, ..ALL }, &[(CTRL, true), (VK_LSHIFT.0, true), (ESC, true), (ESC, true), (ESC, false), (VK_LSHIFT.0, false), (CTRL, false)]);
+        assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::Tasks) });
+        assert_eq!(v[3], Verdict { swallow: true, ..Default::default() });
+        assert!(v[4].swallow && !v[5].swallow && !v[6].swallow);
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }

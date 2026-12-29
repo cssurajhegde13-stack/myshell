@@ -12,6 +12,16 @@ const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 /// The part about staying awake in the power panel.
+/// The devices that say how full they are.
+fn charged(st: &State) -> impl Iterator<Item = (&str, u8)> {
+    st.net.devices.iter().filter(|d| d.connected).filter_map(|d| Some((d.name.as_str(), d.battery?)))
+}
+fn devices_height(st: &State) -> f32 {
+    match charged(st).count() {
+        0 => 0.0,
+        n => 28.0 + n as f32 * 42.0 + 8.0,
+    }
+}
 const AWAKE: f32 = 28.0 + 40.0 + 22.0 + 10.0;
 
 fn tray(st: &State) -> Vec<usize> {
@@ -65,7 +75,15 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + atmos_height(st) + 44.0 + session_height(st)).min(620.0),
         Quick::Power => {
-            PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + AWAKE + 28.0 + st.plans.len() as f32 * 42.0 + 44.0
+            PAD * 2.0
+                + 48.0
+                + if st.battery.is_some() { 76.0 } else { 0.0 }
+                + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 }
+                + AWAKE
+                + devices_height(st)
+                + 28.0
+                + st.plans.len() as f32 * 42.0
+                + 44.0
         }
     };
     (W, h.min(ctx.h - 24.0))
@@ -171,10 +189,17 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ),
     }
     let bt = n.bluetooth.unwrap_or(false);
+    let named;
     let sub = match n.devices.iter().find(|d| d.connected) {
         _ if n.bluetooth.is_none() => tr("Not available"),
         _ if !bt => tr("Off"),
-        Some(d) => &d.name,
+        Some(d) => match d.battery {
+            Some(b) => {
+                named = format!("{} · {}", smooth_core::i18n::percent(b), d.name);
+                &named
+            }
+            None => &d.name,
+        },
         None => tr("On"),
     };
     wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
@@ -381,6 +406,24 @@ fn power(ui: &mut Ui, mut a: Rect) {
     };
     ui.text(&note, a.cut_top(22.0).inset(4.0, 0.0), 11.5, 400, c.faint);
     a.cut_top(10.0);
+    if charged(st).next().is_some() {
+        ui.text("Devices", a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        for (name, b) in charged(st) {
+            let r = a.cut_top(42.0).inset(0.0, 2.0);
+            ui.p.fill(r, 12.0, c.card);
+            let mut r = r.inset(14.0, 0.0);
+            ui.p.icon(g::BLUETOOTH, r.cut_left(18.0), 14.0, c.dim);
+            r.cut_left(10.0);
+            let col = if b <= 20 { c.bad } else { c.good };
+            ui.right(&smooth_core::i18n::percent(b), r.cut_right(44.0), 13.0, 600, c.text);
+            let bar = r.cut_right(64.0).center(56.0, 6.0);
+            ui.p.fill(bar, 3.0, c.track);
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * b as f32 / 100.0).max(6.0), bar.h), 3.0, col);
+            r.cut_right(10.0);
+            ui.text(name, r, 13.0, 400, c.text);
+        }
+        a.cut_top(8.0);
+    }
     ui.text(tr("Plan"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
     for p in &st.plans {
         let r = a.cut_top(42.0).inset(0.0, 2.0);

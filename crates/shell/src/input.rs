@@ -282,7 +282,7 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         let message = self.under().map(|u| u.0.to);
-        let inside = hit.is_some_and(|(w, s, _)| self.index(w).and_then(|n| self.screens[n].surface(s)).is_some_and(|p| crate::views::tells(&p.what)));
+        let inside = hit.is_some_and(|(w, s, _)| self.index(w).and_then(|n| self.screens[n].surface(s)).is_some_and(|p| crate::reply::reads(&p.what)));
         if self.glancing() && inside {
             // From one message to the next without waiting, and without a flicker in the gap between them.
             self.cancel(Tick::Tip);
@@ -304,7 +304,7 @@ impl App {
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
         let windows = match &spot {
-            Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
+            Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| self.has_more(t)).map(|t| t.id.clone()),
             _ => None,
         };
         if self.soft {
@@ -325,7 +325,7 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if self.shown.panel.is_none() && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.to_peek(&s.0)) {
+        } else if self.shown.panel.is_none() && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.to_peek(&s.0) || self.to_list(&s.0)) {
             self.after(Tick::Tip, if calling { rest } else { 350 });
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
@@ -334,6 +334,16 @@ impl App {
     /// Is this the message in the pill, and not a button on it?
     fn to_peek(&self, a: &Act) -> bool {
         matches!(a, Act::NoteOpen(_) | Act::Do(Do::MailRead(_))) && self.st.pill() == Pill::Toast && self.st.told().is_some_and(Toast::message)
+    }
+    /// Is there something to see when pointing at the button of an app: its windows, or its messages?
+    fn has_more(&self, t: &smooth_core::tasks::Task) -> bool {
+        !t.windows.is_empty() || !self.st.listed(Some(&t.id)).is_empty()
+    }
+    /// Does the pointer on this part of the pill show all messages? One that is in the pill already is shown by itself.
+    fn to_list(&self, a: &Act) -> bool {
+        let whole = matches!(a, Act::Toggle(What::Home | What::Tool(_)) | Act::Do(Do::Show(_)));
+        let n = if whole || self.to_peek(a) { self.st.listed(None).len() } else { 0 };
+        n > if whole { 0 } else { 1 }
     }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
@@ -357,7 +367,7 @@ impl App {
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
-            if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
+            if self.st.tasks.iter().any(|t| t.id == *id && self.has_more(t)) {
                 if self.soft || self.shown.panel.is_none() {
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
@@ -367,8 +377,13 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
-        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() && self.to_peek(&s.act) {
-            return self.peek(mon, r);
+        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() {
+            if self.to_list(&s.act) {
+                return self.show_unread(mon, r);
+            }
+            if self.to_peek(&s.act) {
+                return self.peek(mon, r);
+            }
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
@@ -711,13 +726,15 @@ impl App {
     /// The field that has the caret when nothing else does.
     pub fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
+            What::Start | What::Widget(Island::Search) => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Reply => Some(Field::Reply),
             What::Tool(Tool::Notes) => Some(if self.st.desk.open.is_some() { Field::Note } else { Field::NoteFind }),
             What::Tool(Tool::Calculator) => Some(Field::Calc),
             What::Tool(Tool::Clock) => Some(Field::Alarm),
             What::Tool(Tool::Calendar) => Some(Field::Agenda),
+            What::Tool(Tool::Ask) => Some(Field::Ask),
+            What::Tool(Tool::Tasks) if self.st.more.page == TaskPage::Running => Some(Field::Program),
             What::Tool(Tool::Mail) if self.st.cfg.tools.mail.is_empty() => Some(Field::Mail),
             _ => None,
         }
@@ -802,6 +819,12 @@ impl App {
         if self.shown.menu.is_some() {
             return;
         }
+        if self.panel() == Some(&What::Tool(Tool::Terminal)) {
+            if let win::Ime::Commit(s) = ime {
+                self.term_write(&s);
+            }
+            return;
+        }
         if self.st.field.is_none() {
             self.set_field(self.home_field());
         }
@@ -836,6 +859,9 @@ impl App {
         if self.shown.menu.is_some() {
             return;
         }
+        if self.panel() == Some(&What::Tool(Tool::Terminal)) {
+            return self.term_write(c.encode_utf8(&mut [0; 4]));
+        }
         if self.st.field.is_none() {
             self.set_field(self.home_field());
         }
@@ -851,6 +877,9 @@ impl App {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 120);
+                // First what is on this PC, and only then the internet, once the typing has stopped.
+                self.later(Tick::Beyond, 900);
+                self.rates_wanted(f);
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),
@@ -859,6 +888,7 @@ impl App {
             Field::Note => self.note_edited(),
             Field::Calc => self.calc_edited(),
             Field::Sketch => self.sketch_written(),
+            Field::Program => self.dirty |= topic::STATS,
             _ => {}
         }
     }
@@ -884,7 +914,7 @@ impl App {
             self.key_used = true;
             return;
         }
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.finds() && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
@@ -1130,6 +1160,7 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
+            Key::Search if crate::search::on_bar(&self.st) => toggle(self, What::Widget(Island::Search), false),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
@@ -1175,6 +1206,7 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Tasks => toggle(self, What::Tool(Tool::Tasks), false),
             Key::Tool(k) => {
                 if let Some(w) = self.tool_key(k) {
                     toggle(self, w, false);

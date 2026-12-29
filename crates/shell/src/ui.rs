@@ -98,6 +98,11 @@ pub mod g {
     pub const SAVE: char = '\u{E74E}';
     pub const CUP: char = '\u{EC32}';
     pub const KEY: char = '\u{E8D7}';
+    pub const CHAT: char = '\u{E8BD}';
+    pub const NEWS: char = '\u{E7BC}';
+    pub const TERMINAL: char = '\u{E756}';
+    pub const PULSE: char = '\u{E9D9}';
+    pub const ROCKET: char = '\u{E7B5}';
     pub const STOP: char = '\u{E71A}';
     pub const SEND: char = '\u{E724}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];

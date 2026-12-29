@@ -300,6 +300,18 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     if !matches!(i.kind, StashKind::Text(_)) {
         ui.center(&title(i), a.cut_bottom(22.0), 14.0, 600, c.text);
     }
+    // Other versions of a text. The one it is made from stays in the list.
+    if matches!(i.kind, StashKind::Text(_)) && i.link().is_none() && i.color().is_none() {
+        let mut two = a.cut_bottom(60.0);
+        for four in smooth_core::tidy::Tidy::ALL.chunks(4) {
+            for (t, r) in four.iter().zip(two.cut_top(27.0).columns(4, 5.0)) {
+                ui.p.fill(r, 10.0, c.track);
+                ui.center(t.label(), r, 11.5, 600, c.text);
+                ui.spot(r, t.about(), 10.0, Act::Do(Do::Tidy(i.id, *t))).tip = Some(t.about().into());
+            }
+            two.cut_top(5.0);
+        }
+    }
     a.cut_bottom(8.0);
 
     if let Some(p) = i.face() {

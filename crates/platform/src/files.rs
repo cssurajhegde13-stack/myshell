@@ -24,6 +24,8 @@ pub struct Hit {
     pub name: String,
     pub path: String,
     pub folder: bool,
+    /// Found by what is written in it, not by its name.
+    pub inside: bool,
 }
 
 /// Files and folders under the user's profile whose name contains every word of `query`.
@@ -43,6 +45,14 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
         }
     }
     out
+}
+
+/// Files under the user's profile with these words written in them.
+pub fn inside(query: &str, max: usize) -> Result<Vec<Hit>> {
+    let words: Vec<String> = query.split_whitespace().map(|w| w.replace(['"', '*', '(', ')', ':'], "")).filter(|w| !w.is_empty()).collect();
+    let Some(home) = home().filter(|_| !words.is_empty()) else { return Ok(vec![]) };
+    let filter = words.iter().map(|w| format!("System.Search.Contents:\"{w}\"")).collect::<Vec<_>>().join(" AND ");
+    Ok(find(&home, &filter, max)?.into_iter().filter(|h| !h.folder).map(|h| Hit { inside: true, ..h }).collect())
 }
 
 /// What programs keep for themselves, and shortcuts to apps, which are found as apps.
@@ -68,7 +78,7 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     let items = dir.CreateItemQueryWithOptions(&o)?.GetItemsAsync(0, max as u32)?.join()?;
     Ok(items
         .into_iter()
-        .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false) }))
+        .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false), inside: false }))
         .filter(|h| !h.path.is_empty() && !OF_NO_USE.iter().any(|p| h.path.contains(p)))
         .collect())
 }

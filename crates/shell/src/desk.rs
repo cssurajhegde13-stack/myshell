@@ -83,6 +83,7 @@ impl App {
         self.st.desk.tape = store::load(&file("tape.json"));
         self.st.desk.alarms = store::load(&file("alarms.json"));
         self.st.desk.looked = self.st.now;
+        self.more_load();
     }
     pub fn desk_open(&mut self, t: Tool) {
         match t {
@@ -107,7 +108,7 @@ impl App {
                 self.st.post.open = None;
                 self.mail_look();
             }
-            _ => {}
+            t => self.more_open(t),
         }
         self.set_field(self.home_field());
     }
@@ -382,6 +383,7 @@ impl App {
     // The calculator.
 
     pub fn calc_edited(&mut self) {
+        self.rates_wanted(Field::Calc);
         let Some(last) = self.st.desk.tape.last().map(|t| t.1.clone()) else { return };
         let t = self.st.drafts.entry(Field::Calc).or_default();
         // A sign alone goes on from the last result.
@@ -392,9 +394,9 @@ impl App {
     }
     pub fn calc_done(&mut self) {
         let text = self.st.draft(Field::Calc).trim().to_string();
-        let Some(v) = calc::eval(&text, util::decimal_comma()) else { return };
+        let Some((s, _)) = crate::more::answer(&self.st, &text) else { return };
         let d = &mut self.st.desk;
-        d.tape.push((text, shown(v)));
+        d.tape.push((text, s));
         let n = d.tape.len();
         d.tape.drain(..n.saturating_sub(TAPE));
         self.st.drafts.insert(Field::Calc, TextBox::default());
@@ -614,7 +616,7 @@ impl App {
                     *w = Watch::default();
                 }
             }
-            _ => {}
+            d => self.more_do(d),
         }
         // The pill shows the stopwatch.
         self.dirty |= topic::TOOLS | topic::TIMER;
@@ -632,6 +634,7 @@ impl App {
                 self.note_new();
             }
             (Tool::Notes, VK_F) if ctrl => self.desk_do(Do::NoteList),
+            (Tool::Terminal, k) => return self.term_key(k, ctrl, shift),
             _ if self.st.field == Some(Field::Note) => return self.note_key(k, ctrl, shift),
             (Tool::Calculator, VK_ESCAPE) if !self.st.draft(Field::Calc).is_empty() => self.calc_key('C'),
             _ => return false,

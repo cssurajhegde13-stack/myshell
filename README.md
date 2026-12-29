@@ -10,6 +10,7 @@ What is different so far:
 - it remembers which apps are open and where, and offers to bring them back after the next sign-in (*Settings → General*, or `myshell --reopen`);
 - the glass can be clear (*Settings → Appearance → Background*): what is behind it is seen as it is, and only the edge bends the light; liquid, like the glass on an iPhone: hardly blurred, with an edge that works like a lens, and one slider from clear to tinted; or frosted: softly blurred, in livelier colours, with a bright edge;
 - answering notifications in the pill, for apps whose notifications take a reply, and mail from a connected Gmail mailbox (over smtp.gmail.com), which is told about as it comes in; the latest message stays in the pill until it is dealt with or something newer begins, and pointing at a message, there or in a list, shows all of it; and they show in Start, Home and the tools too when one of those is open;
+- a search field on the bar: it answers sums, units, money, the time and the weather anywhere, finds apps, settings and files on the whole PC by name (and in your own folders by what is written in them), and only then asks the internet (Wikipedia and Open-Meteo; *Settings → Search → Go on online* turns that off). What looks like a password, a number or an address is not sent;
 - the folder windows of File Explorer can be made of glass too (*Settings → Appearance → File Explorer*, with a tint of its own; dark mode only): liquid, with the same lens at the edge as the bar; frosted; or clear, with light that runs together at the edge.
 - the mouse pointer can have another look in all programs (*Settings → Appearance → Mouse pointer*); quitting MyShell brings back the usual one.
 - the AI limits show the 5-hour and the weekly one side by side, and each account has a choice of what is on the bar (*Settings → AI limits*).
@@ -42,13 +43,20 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 - Tools inside the dock: the pill opens into them, and a line of buttons goes from Home to workspaces, notes, a calculator, alarms and a stopwatch, a calendar with bills, music with lyrics (lrclib.net, off by default), downloads (browsers and Steam), and mail (Gmail, iCloud and other IMAP mailboxes; the password is in the Windows vault)
 - Windows that share the screen, six styles of Alt+Tab, the mouse wheel over an app for its own volume
+- Unread messages by pointing: at an app on the bar, open or not, for what it has to say, and at the pill for all of them, with buttons to answer. A dot marks the apps that have some
 - Calls in the pill: microphone, sound, devices, hang up
 - Ready-made looks and a picture behind the panels
 - Drawing on a screenshot in the open pill: pen, highlighter, arrow, box, text, and squares over what nobody should see
 - Copying the words out of a picture or a part of the screen, with the text recognition of Windows; nothing leaves the computer
 - Stay awake: the computer does not fall asleep for one hour, four hours, or until it is switched off
+- **Task manager** (also Ctrl + Shift + Esc): everything that runs, with its use of processor, memory, disk and graphics card; the last minute of the whole PC as charts; and what starts with Windows. To find, to end or to switch off. What runs with more rights than MyShell is shown, but only the Task Manager of Windows, one click away, can end it
+- **Ask**: a chat with Claude Code or Codex, if one of them is installed
+- **News** for your country and a small **terminal**
+- **Units and money** in search and in the calculator, a **world clock**, **Join** for online meetings
+- **Focus** puts distracting apps and sites away while its timer runs
+- **Tidy** copied text, sets of apps as **buttons on the bar**, batteries of wireless devices, 16 ready-made looks
 
-The last three were inspired by [Pilune](https://github.com/JunnDung/pilune) (GPL-3.0).
+Screenshot tools, Stay awake and everything from the task manager on were inspired by [Pilune](https://github.com/JunnDung/pilune) (GPL-3.0).
 
 ## What it does
 
@@ -198,6 +206,9 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
+| News | the country of your Windows and the topic, to Google News, while you open that panel |
+| Exchange rates | nothing but the request for the whole list, to [frankfurter.dev](https://frankfurter.dev), when you type an amount of money |
+| Ask | your question, through Claude Code or Codex as you have set it up |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and

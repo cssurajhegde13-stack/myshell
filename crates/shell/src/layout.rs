@@ -25,7 +25,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        // Next to them stand the sets that have a button.
+        let sets = st.sets.iter().filter(|s| s.bar).count() as f32 * bar::SLOT;
+        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others - sets);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;

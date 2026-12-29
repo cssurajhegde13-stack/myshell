@@ -32,11 +32,46 @@ fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
+/// What to try, for those who do not know yet what can be asked.
+const TRY: [(char, &str, &str); 6] = [
+    (g::CALC, "18% of 2400", "Sums"),
+    (g::CLOCK, "time in Istanbul", "The time anywhere"),
+    (g::SUN, "weather in Goa", "The weather anywhere"),
+    (g::SWAP, "5 miles in km", "Units and money"),
+    (g::GLOBE, "who invented the telephone?", "Questions"),
+    (g::FILE, "invoice", "Files, apps and settings"),
+];
+/// The panel above the search field on the bar: only what was found, the field stays where it is.
+pub fn found_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if searching(st) {
+        let (w, h) = size(st, ctx);
+        return (w, h - 60.0);
+    }
+    (400.0, 2.0 * PAD + 30.0 + TRY.len() as f32 * 40.0)
+}
+pub fn found(ui: &mut Ui) {
+    let c = ui.c;
+    let mut a = ui.p.area().inset(PAD, PAD);
+    if searching(ui.st) {
+        return results(ui, a);
+    }
+    ui.text("You can type things like", a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
+    for (glyph, what, about) in TRY {
+        let r = a.cut_top(40.0);
+        ui.spot(r.inset(0.0, 1.0), what, 12.0, Act::Do(Do::Try(what)));
+        let mut r = r.inset(10.0, 0.0);
+        ui.p.icon(glyph, r.cut_left(20.0), 15.0, c.dim);
+        r.cut_left(12.0);
+        ui.right(about, r, 12.0, 400, c.faint);
+        ui.text(what, r, 13.5, 600, c.text);
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
-        let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
+        let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE + if h.text.is_empty() { 0.0 } else { 150.0 }).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
@@ -196,9 +231,19 @@ fn results(ui: &mut Ui, mut a: Rect) {
     }
     side.cut_top(10.0);
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
-    ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
+    ui.center(if h.sub.is_empty() || !h.text.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    if !h.text.is_empty() {
+        let r = side.cut_top(side.h - 48.0);
+        ui.para(&h.text, r, 12.5, c.text);
+        side.cut_top(12.0);
+    }
+    let what = match &h.act {
+        Act::Copy(_) => tr("Copy"),
+        Act::Do(Do::AskThis(_)) => "Ask",
+        _ => tr("Open"),
+    };
+    ui.button(side.cut_top(36.0), None, what, Kind::Primary, Act::Result(st.selected));
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;

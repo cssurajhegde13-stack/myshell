@@ -455,6 +455,24 @@ pub fn end(pid: u32) -> bool {
         r
     }
 }
+/// End every process of a program. How many of them there were, and how many are gone.
+pub fn end_program(exe: &str) -> (usize, usize) {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut pids = vec![];
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return (0, 0) };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            pids.push(e.th32ProcessID);
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    pids.retain(|p| *p > 4 && crate::util::process_path(*p).is_some_and(|x| x.eq_ignore_ascii_case(exe)));
+    let gone = pids.iter().filter(|p| end_task(**p)).count();
+    (pids.len(), gone)
+}
 pub fn elevated(pid: u32) -> bool {
     use windows::Win32::Security::*;
     unsafe {
@@ -820,5 +838,21 @@ mod tests {
         assert!(!is_shell_overlay("CabinetWClass", r"C:\Windows\explorer.exe"));
         assert!(!is_shell_overlay("Chrome_WidgetWin_1", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
         assert!(!is_shell_overlay("GLFW30", r"C:\Program Files\Java\bin\javaw.exe"));
+    }
+    #[test]
+    fn a_program_is_ended_by_its_path_and_no_other() {
+        let dir = std::env::temp_dir().join(format!("myshell-end-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("waits.exe");
+        std::fs::copy(r"C:\Windows\System32\PING.EXE", &exe).unwrap();
+        let run = |e: &std::path::Path| std::process::Command::new(e).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let (mut one, mut other) = (run(&exe), run(std::path::Path::new(r"C:\Windows\System32\PING.EXE")));
+        assert_eq!(super::end_program(&exe.to_string_lossy()), (1, 1));
+        let _ = one.wait();
+        assert!(other.try_wait().unwrap().is_none(), "it has the same name at another place");
+        let _ = other.kill();
+        let _ = other.wait();
+        assert_eq!(super::end_program(&exe.to_string_lossy()), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

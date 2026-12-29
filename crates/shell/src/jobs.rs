@@ -33,11 +33,13 @@ pub enum Msg {
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
     /// What became of the answer to this notification.
-    Answered(u32, os::answer::Outcome),
+    Answered(os::notify::Note, String, os::answer::Outcome),
+    /// What the internet has to say to a search.
+    Beyond(String, Vec<Learnt>),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Folders(os::pane::Event),
-    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Stats(os::stats::Stats, Option<(Vec<os::stats::Process>, os::stats::Whole)>),
     Copied(Copied),
     /// A picture to draw on, and for which screen; `None` if it cannot be opened.
     PictureOpen(String, isize, Option<Pixels>),
@@ -84,6 +86,12 @@ pub enum Msg {
     /// For which title and artist, and what was found.
     Lyrics((String, String), smooth_core::lyrics::Lyrics),
     Downloads(os::downloads::Event),
+    /// The number of the question, and what came of it.
+    Heard(u64, os::console::Heard),
+    /// Which terminal, and what is new in it.
+    Terminal(u64, os::console::News),
+    News(usize, Option<Vec<smooth_core::rss::Story>>),
+    Rates(smooth_core::units::Rates),
     Finished(Vec<os::downloads::Done>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -261,10 +269,12 @@ pub fn read_words(link: &Link, s: Source, from: Option<Copied>) {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
-    pub top: Option<bool>,
+    pub top: Option<os::stats::Sort>,
+    /// For the task manager: everything, not only the six that need most.
+    pub all: bool,
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
+/// Measures the computer when asked: with `top` also what takes the most.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
@@ -276,7 +286,7 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             }
             let now = s.sample(ask.disks, ask.disk_activity);
             let list = match ask.top {
-                Some(m) => Some(s.top(6, m)),
+                Some(by) => Some(s.top(if ask.all { 500 } else { 6 }, by, ask.all)),
                 None => {
                     s.clear_top();
                     None
@@ -349,8 +359,11 @@ pub fn describe(link: &Link, exe: String) {
     });
 }
 pub fn answer(link: &Link, n: &os::notify::Note, text: String) {
-    let (link, id, aumid, Some(to)) = (link.clone(), n.id, n.aumid.clone(), n.reply.clone()) else { return };
-    thread("answering", move || link.send(Msg::Answered(id, os::answer::send(&aumid, &to, &text))));
+    let (link, n, Some(to)) = (link.clone(), n.clone(), n.reply.clone()) else { return };
+    thread("answering", move || {
+        let o = os::answer::send(&n.aumid, &to, &text);
+        link.send(Msg::Answered(n, text, o));
+    });
 }
 pub fn recent(link: &Link) {
     let link = link.clone();
@@ -359,6 +372,64 @@ pub fn recent(link: &Link) {
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+}
+
+/// What to look up on the internet.
+#[derive(Clone, Debug)]
+pub enum Beyond {
+    Time(String),
+    Weather(String),
+    Facts,
+}
+pub enum Learnt {
+    /// The place, and its clock in seconds.
+    Time(String, i64),
+    Weather(String, feeds::Weather),
+    Article(smooth_core::online::Article),
+}
+pub fn beyond(link: &Link, query: String, what: Beyond) {
+    let link = link.clone();
+    let turn = QUERY.load(SeqCst);
+    thread("beyond", move || {
+        let place = |name: &str| {
+            let j = os::web::get(&format!("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name={}", smooth_core::search::encode(name))).ok()?;
+            let t = feeds::towns(&j).into_iter().next()?;
+            let name = if t.region.is_empty() { t.name.clone() } else { format!("{}, {}", t.name, t.region) };
+            Some((name, os::web::get(&forecast(&t)).ok()?))
+        };
+        let found = match &what {
+            Beyond::Time(p) => place(p).and_then(|(n, j)| Some(Learnt::Time(n, os::util::now() + smooth_core::online::offset(&j)?))).into_iter().collect(),
+            Beyond::Weather(p) => place(p).and_then(|(n, j)| Some(Learnt::Weather(n, feeds::weather(&j)?))).into_iter().collect(),
+            Beyond::Facts => {
+                os::web::get(&smooth_core::online::wikipedia(&query, 3)).map(|j| smooth_core::online::articles(&j)).unwrap_or_default().into_iter().map(Learnt::Article).collect::<Vec<_>>()
+            }
+        };
+        if QUERY.load(SeqCst) == turn {
+            link.send(Msg::Beyond(query, found));
+        }
+    });
+}
+
+/// The names of everything on this PC, while they are in use.
+static NAMES: std::sync::Mutex<Option<Arc<os::names::Names>>> = std::sync::Mutex::new(None);
+/// Older than this it may not know the newest files.
+const NAMES_OLD: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+fn names() -> Arc<os::names::Names> {
+    // Whoever comes while the list is being made waits for it.
+    let mut n = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    match &*n {
+        Some(n) if n.made.elapsed() < NAMES_OLD => n.clone(),
+        _ => n.insert(Arc::new(os::names::Names::gather())).clone(),
+    }
+}
+/// Have the list ready before the first word is typed.
+pub fn names_ready() {
+    thread("names", || drop(names()));
+}
+pub fn names_drop() {
+    if let Ok(mut n) = NAMES.try_lock() {
+        *n = None;
+    }
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
@@ -377,6 +448,29 @@ pub fn files(link: &Link, query: String) {
             let more = os::files::elsewhere(&query, MAX - hits.len());
             if !more.is_empty() && current() {
                 hits.extend(more);
+                link.send(Msg::Files(query.clone(), hits.clone()));
+            }
+        }
+        // Where Windows has no index: everywhere else on the disks.
+        let add = |hits: &mut Vec<os::files::Hit>, more: Vec<os::files::Hit>| {
+            let before = hits.len();
+            for h in more {
+                if hits.len() < MAX && !hits.iter().any(|x| x.path.eq_ignore_ascii_case(&h.path)) {
+                    hits.push(h);
+                }
+            }
+            hits.len() > before
+        };
+        if hits.len() < MAX && current() {
+            let all = names();
+            if current() && add(&mut hits, all.find(&query, MAX)) {
+                link.send(Msg::Files(query.clone(), hits.clone()));
+            }
+        }
+        // And last what is written in files.
+        if hits.len() < MAX && query.chars().count() >= 4 && current() {
+            let more = os::files::inside(&query, MAX).unwrap_or_default();
+            if current() && add(&mut hits, more) {
                 link.send(Msg::Files(query, hits));
             }
         }
@@ -384,12 +478,15 @@ pub fn files(link: &Link, query: String) {
 }
 
 pub fn weather(link: &Link, t: &Town) {
-    let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
-        t.lat, t.lon
-    );
+    let url = forecast(t);
     let link = link.clone();
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+}
+fn forecast(t: &Town) -> String {
+    format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
+        t.lat, t.lon
+    )
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
@@ -609,6 +706,25 @@ pub fn lyrics(link: &Link, song: (String, String), duration: f64) {
     thread("lyrics", move || {
         let found = os::web::get(&lyrics::url(&song.0, &song.1)).map(|j| lyrics::choose(&j, duration)).unwrap_or_default();
         link.send(Msg::Lyrics(song, found));
+    });
+}
+/// The headlines for the country of the user. What they have read or like is told to nobody.
+pub fn news(link: &Link, subject: usize) {
+    use smooth_core::rss;
+    let link = link.clone();
+    thread("news", move || {
+        let found = os::web::get(&rss::address(subject, &os::util::country())).map(|x| rss::read(&x, 40)).ok();
+        link.send(Msg::News(subject, found));
+    });
+}
+/// The whole list of rates, so that nobody learns what is being converted.
+pub fn rates(link: &Link) {
+    let link = link.clone();
+    thread("rates", move || {
+        let found = os::web::get("https://api.frankfurter.dev/v1/latest?base=USD").ok().and_then(|j| smooth_core::units::Rates::read(&j, os::util::now()));
+        if let Some(r) = found {
+            link.send(Msg::Rates(r));
+        }
     });
 }
 pub fn finished(link: &Link) {

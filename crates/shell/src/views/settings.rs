@@ -196,6 +196,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::Atmos => "Dolby Atmos",
+        Island::Search => "Search",
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -347,7 +348,8 @@ fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            l.toggle(tr("Find files"), "Everywhere on this PC", cfg.search.files, |c| c.search.files ^= true);
+            l.toggle("Go on online", "What this PC does not know is looked up at Wikipedia and Open-Meteo", cfg.search.online, |c| c.search.online ^= true);
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
@@ -450,6 +452,7 @@ fn rows(l: &mut List, p: Page) {
                     picks!(cfg.tools.layout, tools.layout; "One large" => Layout::Main, "Side by side" => Layout::Columns, "Grid" => Layout::Grid, "Spiral" => Layout::Spiral),
                 );
             }
+            l.toggle("Ctrl + Shift + Esc opens the task manager here", "Off: the one of Windows", cfg.tools.tasks_key, |c| c.tools.tasks_key ^= true);
             l.section("Calendar");
             l.toggle("Remind me", "When an entry of your own begins or a bill is due", cfg.tools.remind, |c| c.tools.remind ^= true);
             l.section("Mail");
@@ -459,6 +462,14 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Mailbox", &cfg.tools.mail, "Disconnect", Act::Do(Do::MailLeave));
                 l.toggle("Tell me about new mail", "In the pill, as it comes in", cfg.tools.mail_tell, |c| c.tools.mail_tell ^= true);
             }
+            l.section("Ask");
+            l.pick("Who answers", "Works through the program on this PC, with your own account", picks!(cfg.tools.asker, tools.asker; "Claude" => Asker::Claude, "Codex" => Asker::Codex));
+            l.section("Numbers");
+            l.toggle("Exchange rates", "Fetched when you type an amount of money, such as 100 usd to inr", cfg.tools.rates, |c| c.tools.rates ^= true);
+            l.section("Focus");
+            l.toggle("Put distractions away", "While the focus timer runs. The list is in the Clock panel", cfg.tools.focus_away, |c| c.tools.focus_away ^= true);
+            l.section("Devices");
+            l.toggle("Tell me when one is nearly empty", "Headphones, mice and others that report their battery by Bluetooth", cfg.tools.low_battery, |c| c.tools.low_battery ^= true);
             l.section("Calls");
             l.toggle("Calls in the pill", "Discord, Teams, Zoom, WhatsApp and others: microphone, sound, hang up", cfg.tools.calls, |c| c.tools.calls ^= true);
             l.section("Music");
@@ -580,6 +591,7 @@ fn rows(l: &mut List, p: Page) {
             } else {
                 "Nothing, unless you switch it on: weather (Open-Meteo), calendars and limits at the addresses you add, public contributions from GitHub. Web searches open in your browser."
             });
+            l.note("Only while you use them: the News panel fetches headlines from Google News, an amount of money fetches the exchange rates of the European Central Bank (frankfurter.dev), and the Ask panel hands your question to Claude Code or Codex. They can all be switched off under Features.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -630,7 +642,19 @@ fn looks(l: &mut List) {
     use smooth_core::dress::{wear, wears, ALL};
     let look = &l.ui.st.cfg.look;
     let items: Vec<_> = ALL.iter().map(|x| (x.0.to_string(), wears(look, x), Act::Set(Rc::new(move |c| wear(&mut c.look, x))))).collect();
-    l.choose("Ready-made looks", "Several settings at once", &items);
+    l.section("Ready-made looks");
+    for four in items.chunks(4) {
+        let row = l.a.cut_top(44.0);
+        if l.dry {
+            continue;
+        }
+        for ((name, on, act), r) in four.iter().zip(row.columns(4, 6.0)) {
+            let (r, c) = (r.inset(0.0, 3.0), l.ui.c);
+            l.ui.p.fill(r, 13.0, if *on { c.accent.alpha(0.26) } else { c.card });
+            l.ui.center(name, r, 13.0, 600, c.text);
+            l.ui.spot(r, name, 13.0, act.clone()).role = Role::Radio(*on);
+        }
+    }
 }
 fn accent(l: &mut List) {
     let st = l.ui.st;

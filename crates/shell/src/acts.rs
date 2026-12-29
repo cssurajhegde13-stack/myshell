@@ -232,8 +232,10 @@ impl App {
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.handed.clear();
                 self.untell(|_| true);
-                self.dirty |= topic::NOTES;
+                self.all_read();
+                self.dirty |= topic::NOTES | topic::VIEW;
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
@@ -481,7 +483,7 @@ impl App {
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
+    pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
@@ -503,7 +505,7 @@ impl App {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
-        if self.panel() == Some(&What::Start) {
+        if self.finds() {
             self.close(true);
         }
     }
@@ -518,6 +520,7 @@ impl App {
         if self.panel() == Some(&What::Peek) {
             self.close(false);
         }
+        self.all_read();
         self.glance_again();
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
@@ -568,7 +571,10 @@ impl App {
             Field::Mail => self.set_field(Some(Field::MailKey)),
             Field::MailKey => self.mail_join(),
             Field::Reply => self.reply_send(text),
-            Field::Note | Field::NoteFind | Field::Sketch => {}
+            Field::Ask => self.ask(text),
+            Field::City => self.city_add(&text),
+            Field::Away => self.away_add(&text),
+            Field::Note | Field::NoteFind | Field::Sketch | Field::Program => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

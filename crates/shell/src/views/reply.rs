@@ -6,7 +6,7 @@ use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::answer::Outcome;
 
-const W: f32 = 420.0;
+pub const W: f32 = 420.0;
 const PAD: f32 = 18.0;
 const HEAD: f32 = 40.0;
 const FIELD: f32 = 42.0;
@@ -35,7 +35,7 @@ fn trouble(a: &Answering) -> Option<String> {
 
 pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
     let Some(a) = &st.answering else { return (W, 120.0) };
-    let words = words(sh, &a.note.body).min(MOST);
+    let words = words(sh, &chat(&a.note)).min(MOST);
     let gap = if words > 0.0 { 12.0 } else { 0.0 };
     (W, 2.0 * PAD + HEAD + 12.0 + words + gap + FIELD + if trouble(a).is_some() { TROUBLE } else { 0.0 })
 }
@@ -61,10 +61,24 @@ fn head(ui: &mut Ui, mut h: Rect, n: &smooth_platform::notify::Note, letter: boo
 // The whole message, while the pointer is on it.
 
 const FOOT: f32 = 34.0;
+/// All that is unread in a chat, the latest last. If it is a lot, the oldest are left out.
+fn chat(n: &smooth_platform::notify::Note) -> String {
+    let mut room = LONG.saturating_sub(n.body.chars().count());
+    let fits = n.earlier.iter().rev().take_while(|t| {
+        let len = t.chars().count() + 2;
+        let ok = len <= room;
+        room = room.saturating_sub(len);
+        ok
+    });
+    let mut all: Vec<&str> = fits.map(String::as_str).collect();
+    all.reverse();
+    all.push(&n.body);
+    all.join("\n\n")
+}
 /// As much as there is of it.
-fn whole(t: &Toast) -> String {
+pub fn whole(t: &Toast) -> String {
     match (t.note.body.is_empty() || t.to == To::Mail(0), t.full.is_empty()) {
-        (_, true) => t.note.body.clone(),
+        (_, true) => chat(&t.note),
         (true, _) => t.full.clone(),
         _ => format!("{}\n\n{}", t.note.body, t.full),
     }
@@ -101,6 +115,110 @@ pub fn peek_body(ui: &mut Ui) {
     let a: Rect = ui.p.area();
     if let Some(t) = &ui.st.peek {
         ui.para(&whole(t), a.inset(12.0, 10.0), SIZE, ui.c.text);
+    }
+}
+
+// Several messages, one below the other, each with all it says.
+
+const GAP: f32 = 8.0;
+const WHO: f32 = 36.0;
+/// Where the pill was, so that a click still does what it would have done.
+const STRIP: f32 = 40.0;
+/// More than these nobody reads by pointing, and each has to be measured.
+const LIST: usize = 30;
+const LONG: usize = 4000;
+
+fn text_of(t: &Toast) -> String {
+    whole(t).chars().take(LONG).collect()
+}
+fn row(sh: &Shared, t: &Toast) -> f32 {
+    let text = text_of(t);
+    let h = if text.is_empty() { 0.0 } else { 8.0 + sh.measure(&text, SIZE, 400, Some(W - 24.0 - 24.0)).1.ceil() + 2.0 };
+    12.0 + WHO + h + 12.0
+}
+fn long(sh: &Shared, all: &[Toast]) -> f32 {
+    all.iter().take(LIST).map(|t| row(sh, t) + GAP).sum::<f32>() - GAP
+}
+pub fn unread_size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
+    let all = st.listed(None);
+    (W, 24.0 + STRIP + long(sh, &all).clamp(60.0, (ctx.h - 200.0).clamp(120.0, 460.0)))
+}
+pub fn unread(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let all = st.listed(None);
+    let mut a = ui.p.area().inset(12.0, 12.0);
+    let r = if st.cfg.bar.edge == smooth_core::config::Edge::Top { a.cut_top(STRIP) } else { a.cut_bottom(STRIP) };
+    ui.spot(r, tr("Home"), 14.0, Act::Open(What::Home));
+    let mut q = r.inset(10.0, 0.0);
+    // At the side: the pill was in the middle, and a click meant for it must not hit this.
+    ui.button(q.cut_right(84.0).center(84.0, 28.0), None, "Clear all", Kind::Normal, Act::NotesClear);
+    q.cut_right(12.0);
+    let label = match all.iter().filter(|t| t.to != To::Handed).map(|t| 1 + t.note.earlier.len()).sum::<usize>() {
+        0 => "Your latest replies".into(),
+        1 => "1 unread message".into(),
+        n => format!("{n} unread messages"),
+    };
+    ui.text(&label, q, 13.0, 600, c.text);
+    ui.right(tr("Home"), q, 12.5, 400, c.dim);
+    ui.out.body = Some((a, long(ui.p.shared(), &all)));
+}
+/// The room the messages of an app take above its windows; nothing if there are none.
+pub fn said_height(st: &State, sh: &Shared, app: &str) -> f32 {
+    match st.listed(Some(app)) {
+        all if all.is_empty() => 0.0,
+        all => 24.0 + long(sh, &all).min(320.0),
+    }
+}
+pub fn said(ui: &mut Ui, a: Rect, app: &str) {
+    let all = ui.st.listed(Some(app));
+    ui.out.body = Some((a.inset((a.w - W).max(0.0) / 2.0 + 12.0, 12.0), long(ui.p.shared(), &all)));
+}
+/// Which of the answers this is.
+fn nth(st: &State, t: &Toast) -> usize {
+    st.handed.iter().position(|x| x.note == t.note).unwrap_or(usize::MAX)
+}
+pub fn messages(ui: &mut Ui, app: Option<&str>) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for t in st.listed(app).iter().take(LIST) {
+        let r = a.cut_top(row(ui.p.shared(), t));
+        a.cut_top(GAP);
+        ui.card(r);
+        let mut q = r.inset(12.0, 12.0);
+        let mut h = q.cut_top(WHO);
+        let face = h.cut_left(34.0).center(32.0, 32.0);
+        if matches!(t.to, To::Mail(_)) {
+            ui.p.circle(face.cx(), face.cy(), 16.0, c.track);
+            ui.p.icon(g::MAIL, face, 15.0, c.text);
+        } else {
+            ui.sender(&t.note, face);
+        }
+        h.cut_left(10.0);
+        ui.icon_button(h.cut_right(28.0).center(26.0, 26.0), g::CLOSE, tr("Dismiss"), if t.to == To::Handed { Act::Do(Do::HandedDrop(nth(st, t))) } else { Act::NoteDismiss(t.note.id) });
+        h.cut_right(4.0);
+        ui.button(h.cut_right(54.0).center(54.0, 28.0), None, tr("Open"), Kind::Normal, super::bar::leads(t));
+        if let Some(act) = super::bar::answer(st, t) {
+            h.cut_right(6.0);
+            ui.button(h.cut_right(56.0).center(56.0, 28.0), None, "Reply", Kind::Primary, act);
+        }
+        if t.to == To::Handed {
+            h.cut_right(6.0);
+            ui.button(h.cut_right(54.0).center(54.0, 28.0), None, tr("Copy"), Kind::Normal, Act::Do(Do::AskCopy(t.note.body.clone())));
+        }
+        h.cut_right(8.0);
+        let n = &t.note;
+        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(h.x, h.y, h.w, 19.0), 13.5, 600, c.text);
+        let about = match n.earlier.len() {
+            _ if t.to == To::Handed => format!("Not confirmed by {}", n.app),
+            0 => n.app.clone(),
+            more => format!("{} · {} messages", n.app, more + 1),
+        };
+        ui.text(&format!("{about} · {}", super::home::ago(st, n.at)), rect(h.x, h.y + 19.0, h.w, 16.0), 11.5, 400, c.dim);
+        let text = text_of(t);
+        if !text.is_empty() {
+            q.cut_top(8.0);
+            ui.para(&text, q, SIZE, c.text);
+        }
     }
 }
 
@@ -182,6 +300,6 @@ pub fn draw(ui: &mut Ui) {
 pub fn body(ui: &mut Ui) {
     let a: Rect = ui.p.area();
     if let Some(k) = &ui.st.answering {
-        ui.para(&k.note.body, a.inset(12.0, 10.0), SIZE, ui.c.text);
+        ui.para(&chat(&k.note), a.inset(12.0, 10.0), SIZE, ui.c.text);
     }
 }

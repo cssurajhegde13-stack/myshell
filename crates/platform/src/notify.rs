@@ -1,6 +1,7 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
+use smooth_core::chats::Chats;
 use smooth_core::looks::Looks;
 use smooth_core::toast::{face, lines, link, reply, Face, Reply};
 use std::collections::HashSet;
@@ -8,7 +9,7 @@ use std::ffi::CStr;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
@@ -20,6 +21,8 @@ pub struct Note {
     pub aumid: String,
     pub title: String,
     pub body: String,
+    /// What the same chat said before and nobody has read yet, oldest first.
+    pub earlier: Vec<String>,
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
@@ -46,6 +49,10 @@ pub enum Cmd {
 fn database() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))
 }
+/// Quick messages replace each other, and one that is gone before the next look is lost.
+const TURN: Duration = Duration::from_millis(500);
+/// So many turns something may take to be written down.
+const LATE: u32 = 15;
 type Stamp = (u64, SystemTime);
 /// Changes whenever a notification comes or goes, and costs next to nothing to ask for. The time in the
 /// folder lags behind, only an open file tells the real one.
@@ -63,26 +70,38 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
 /// from the last time.
-fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
-    const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
+fn read(ids: &[u32], known: &[Note], chats: &mut Chats) -> Option<Vec<Note>> {
+    const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime, ifnull(n.Tag, '') || '/' || ifnull(n.\"Group\", '') FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
     let db = Db::open(&database()?)?;
-    let mut out = vec![];
+    let (mut out, mut there) = (vec![], vec![]);
     for id in ids {
-        let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
+        let Some([xml, sender, at, tag]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 4]>::try_from(r).ok()) else { continue };
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
+        let (body, reply) = (lines.join("\n"), reply(&xml));
+        // Without a tag nothing can be replaced, and two of them would look like one.
+        let key = format!("{sender} {tag}");
+        let earlier = if tag == "/" || there.contains(&key) {
+            vec![]
+        } else {
+            let earlier = chats.look(&key, *id, at.parse().unwrap_or(0), &title, &body, reply.is_some());
+            there.push(key);
+            earlier
+        };
         out.push(Note {
             id: *id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
             title,
-            body: lines.join("\n"),
+            body,
+            earlier,
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
-            reply: reply(&xml).filter(|_| crate::answer::possible(&sender)),
+            reply: reply.filter(|_| crate::answer::possible(&sender)),
             aumid: sender,
         });
     }
+    chats.tidy(&there.iter().map(String::as_str).collect::<Vec<_>>(), Instant::now());
     Some(out)
 }
 /// The official way, in case the other one stops working.
@@ -105,6 +124,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         aumid: info.and_then(|i| i.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default(),
         title,
         body: lines.join("\n"),
+        earlier: vec![],
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
@@ -133,27 +153,28 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             post(Event::Denied);
         }
         let mut last: Vec<Note> = vec![];
-        // What there was at the last look, words or not.
-        let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
-        let mut seen: Option<HashSet<u32>> = None;
+        let mut late = 0;
+        let mut seen: Option<HashSet<(u32, i64)>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
         // Still to be done, if the look right after it fails.
-        let (mut cleared, mut forced) = (false, false);
+        let mut cleared = false;
         let mut looks = Looks::default();
+        let mut chats = Chats::default();
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(TURN) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
-                    forced = true;
+                    chats.done(id);
                     looks.again();
                 }
                 Ok(Cmd::Clear) => {
                     let _ = l.ClearNotifications();
-                    (cleared, forced) = (true, true);
+                    chats.clear();
+                    cleared = true;
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),
@@ -175,12 +196,9 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
             still_gone(&mut gone, &ids, cleared);
             cleared = false;
-            if !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
-                continue;
-            }
-            let mut now = match read(&ids, &last) {
+            let mut now = match read(&ids, &last, &mut chats) {
                 Some(v) => v,
-                None if late < 5 => {
+                None if late < LATE => {
                     late += 1;
                     looks.again();
                     continue;
@@ -188,21 +206,18 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
-            late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
-            looked = if late == 0 {
-                ids
-            } else {
+            late = if now.len() < ids.len() && late < LATE { late + 1 } else { 0 };
+            if late > 0 {
                 looks.again();
-                vec![]
-            };
-            forced = false;
+            }
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             // Leave out the ones the user got rid of, so a closed panel stays cleared.
             now.retain(|n| !gone.contains(&n.id));
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
-            let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
+            // A chat may put its next message under the same number.
+            let ids: HashSet<(u32, i64)> = now.iter().map(|n| (n.id, if n.reply.is_some() { n.at } else { 0 })).collect();
             // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
+            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).map(|i| i.0).collect());
             seen = Some(ids);
             if now != last {
                 last = now.clone();
@@ -245,5 +260,37 @@ mod tests {
         assert!(gone.contains(&7), "held back while Windows still lists it");
         still_gone(&mut gone, &[8], false);
         assert!(gone.is_empty(), "forgotten once Windows drops it");
+    }
+
+    /// Really tells Windows something, silently, and takes it back.
+    #[test]
+    #[ignore]
+    fn messages_that_replace_each_other_are_all_there() {
+        let program: &HSTRING = h!("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let (tx, rx) = channel();
+        let _to = start(std::sync::Arc::new(move |e| drop(tx.send(e))));
+        std::thread::sleep(Duration::from_secs(2));
+        let from = ToastNotificationManager::CreateToastNotifierWithId(program).unwrap();
+        for text in ["one", "two", "three", "four"] {
+            let xml = windows::Data::Xml::Dom::XmlDocument::new().unwrap();
+            let words = format!("<toast><visual><binding template='ToastGeneric'><text>MyShell test</text><text>{text}</text></binding></visual><audio silent='true'/></toast>");
+            xml.LoadXml(&HSTRING::from(words)).unwrap();
+            let t = ToastNotification::CreateToastNotification(&xml).unwrap();
+            t.SetTag(h!("myshell-test")).unwrap();
+            t.SetGroup(h!("test")).unwrap();
+            t.SetSuppressPopup(true).unwrap();
+            from.Show(&t).unwrap();
+            std::thread::sleep(Duration::from_millis(900));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        let own = |e: Event| match e {
+            Event::All(v, _) => v.into_iter().filter(|n| n.title == "MyShell test").map(|n| (n.id, n.body, n.earlier)).collect(),
+            _ => vec![],
+        };
+        let seen: Vec<_> = rx.try_iter().map(own).collect();
+        ToastNotificationManager::History().unwrap().RemoveGroupedTagWithId(h!("myshell-test"), h!("test"), program).unwrap();
+        println!("{seen:?}");
+        let last = seen.last().unwrap();
+        assert_eq!((last.len(), last[0].1.as_str(), last[0].2.join(" ")), (1, "four", "one two three".into()));
     }
 }

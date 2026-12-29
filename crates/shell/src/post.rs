@@ -44,7 +44,18 @@ impl Post {
     /// A letter as something that can be told about.
     pub fn note(&self, own: &str, l: &Letter) -> Note {
         let subject = if l.subject.is_empty() { "No subject" } else { &l.subject };
-        Note { id: 0, app: mail::provider(own).map_or("Mail", |p| p.name).into(), aumid: String::new(), title: l.from.clone(), body: subject.into(), at: l.at, face: None, link: None, reply: None }
+        Note {
+            id: 0,
+            app: mail::provider(own).map_or("Mail", |p| p.name).into(),
+            aumid: String::new(),
+            title: l.from.clone(),
+            body: subject.into(),
+            earlier: vec![],
+            at: l.at,
+            face: None,
+            link: None,
+            reply: None,
+        }
     }
     /// Unread letters that have come since the last look.
     fn fresh(&mut self) -> Vec<Letter> {
