@@ -9,6 +9,7 @@
 mod frame;
 mod links;
 mod paint;
+mod shine;
 mod toolbar;
 
 use std::ffi::c_void;

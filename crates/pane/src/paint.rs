@@ -18,6 +18,8 @@ thread_local! {
     static BUFFERS: RefCell<Vec<(isize, isize)>> = const { RefCell::new(vec![]) };
     /// The colours Explorer uses for backgrounds.
     static GROUNDS: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
+    /// What is painted instead of them: black that lets most of what is behind through.
+    static GROUND: Cell<(u8, isize)> = const { Cell::new((0, 0)) };
 }
 
 pub fn begin() {
@@ -81,7 +83,25 @@ unsafe fn edit(h: HWND) -> bool {
     n.get(..c).is_some_and(|n| String::from_utf16_lossy(n).eq_ignore_ascii_case("edit"))
 }
 fn black() -> HBRUSH {
-    unsafe { HBRUSH(GetStockObject(BLACK_BRUSH).0) }
+    let (_, b) = GROUND.get();
+    HBRUSH(if b != 0 { b as _ } else { unsafe { GetStockObject(BLACK_BRUSH).0 } })
+}
+/// How dark the glass is below the letters. A plain brush has no transparency, but one made of a picture keeps it.
+pub unsafe fn tint(a: u8) {
+    if GROUND.get().0 == a {
+        return;
+    }
+    let i =
+        BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: 8, biHeight: 8, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+    let mut bits = std::ptr::null_mut();
+    let Ok(m) = CreateDIBSection(None, &i, DIB_RGB_COLORS, &mut bits, None, 0) else { return };
+    std::slice::from_raw_parts_mut(bits as *mut u32, 64).fill((a as u32) << 24);
+    let b = CreatePatternBrush(m);
+    let _ = DeleteObject(m.into());
+    let was = GROUND.replace((a, b.0 as isize)).1;
+    if was != 0 {
+        let _ = DeleteObject(HGDIOBJ(was as _));
+    }
 }
 
 /// Paint with transparency: `f` gets the pixels of `r`, premultiplied, and how many there are in a row.
@@ -437,8 +457,8 @@ unsafe fn themed(t: HTHEME, dc: HDC, part: i32, state: i32, r: *const RECT, clip
         "header" if part == 1 => clear() && (state % 3 == 1 || pill(dc, r, 6.0 * k, grey, if state % 3 == 2 { 70 } else { 45 })),
         "previewpane" if part == 3 || part == 4 => clear(),
         // Under the pointer, chosen, chosen elsewhere, and both.
-        "treeview" if part == 1 && matches!(state, 2 | 3 | 5 | 6) => pill(dc, r, 6.0 * k, COLORREF(0xffffff), if state == 2 { 26 } else { 46 }),
-        "commandmodule" if part == 4 && state == 2 => pill(dc, r, 5.0 * k, COLORREF(0xffffff), 46),
+        "treeview" | "listview" if part == 1 && matches!(state, 2 | 3 | 5 | 6) => pill(dc, r, 6.0 * k, COLORREF(0xffffff), if state == 2 { 26 } else { 46 }),
+        "commandmodule" if part == 4 && matches!(state, 2 | 3) => pill(dc, r, 5.0 * k, COLORREF(0xffffff), 46),
         _ => false,
     };
     if let Some(s) = saved {

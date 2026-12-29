@@ -143,8 +143,10 @@ version = "0.6.0"
 name = "smooth-pane"
 version = "0.6.0"
 dependencies = [
+ "smooth-compose",
  "windows",
  "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]

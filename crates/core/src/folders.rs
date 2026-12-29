@@ -65,7 +65,7 @@ mod tests {
         *tint(&mut l).unwrap() = 5.0;
         assert_eq!(alpha(&l), 230);
         l.folders = Folders::Frosted;
-        assert_eq!(alpha(&l), 140);
+        assert_eq!(alpha(&l), 64);
         l.folders = Folders::Off;
         assert!(tint(&mut l).is_none());
     }

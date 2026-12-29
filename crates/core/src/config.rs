@@ -475,7 +475,7 @@ impl Default for Look {
             smoke: 0.08,
             folders: Folders::Off,
             folders_clear: 0.3,
-            folders_frosted: 0.55,
+            folders_frosted: 0.25,
             cursor: Cursor::Windows,
             accent: String::new(),
             font: String::new(),
@@ -615,7 +615,7 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        for (v, usual) in [(&mut self.look.folders_clear, 0.3), (&mut self.look.folders_frosted, 0.55)] {
+        for (v, usual) in [(&mut self.look.folders_clear, 0.3), (&mut self.look.folders_frosted, 0.25)] {
             *v = if v.is_finite() { v.clamp(0.0, crate::folders::DARKEST) } else { usual };
         }
         self.look.picture_shows = if self.look.picture_shows.is_finite() { self.look.picture_shows.clamp(0.05, 0.9) } else { 0.35 };

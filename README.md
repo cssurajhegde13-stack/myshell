@@ -9,7 +9,7 @@ What is different so far:
 - it does not look for updates, because those would be Smooth's;
 - it remembers which apps are open and where, and offers to bring them back after the next sign-in (*Settings → General*, or `myshell --reopen`);
 - the glass can be clear (*Settings → Appearance → Background*): what is behind it is seen as it is, and only the edge bends the light;
-- the folder windows of File Explorer can be made of glass too (*Settings → Appearance → File Explorer*, with a tint of its own; dark mode only).
+- the folder windows of File Explorer can be made of glass too (*Settings → Appearance → File Explorer*, with a tint of its own; dark mode only): frosted or clear, with light that runs together at the edge.
 - the mouse pointer can have another look in all programs (*Settings → Appearance → Mouse pointer*); quitting MyShell brings back the usual one.
 - the AI limits show the 5-hour and the weekly one side by side, and each account has a choice of what is on the bar (*Settings → AI limits*).
 

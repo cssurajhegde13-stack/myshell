@@ -3,13 +3,14 @@
 use crate::say;
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::{CoTaskMemFree, IClassFactory, IClassFactory_Impl};
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Ole::{IObjectWithSite, IObjectWithSite_Impl};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 
 type Handle = u64;
 #[repr(C)]
@@ -78,6 +79,9 @@ unsafe trait ITree: IUnknown {
 const ID: GUID = GUID::from_u128(0x5d3c1f0a_7b52_4c1e_9a44_2f8e6b1d9c37);
 static ASKED: AtomicBool = AtomicBool::new(false);
 static ON: AtomicBool = AtomicBool::new(false);
+/// How dark the glass is, and the parts that show it because nothing else is painted below them, with their threads.
+static TINT: AtomicU8 = AtomicU8::new(0);
+static PAGES: Mutex<Vec<(Handle, u32)>> = Mutex::new(vec![]);
 
 struct Tree(ITree);
 // The service takes calls from the threads it calls us on.
@@ -94,11 +98,11 @@ fn text(s: *const u16) -> String {
 
 /// Parts whose background goes, by the end of their kind and their name.
 fn clear(kind: &str, name: &str) -> bool {
-    let kind = kind.rsplit('.').next().unwrap_or(kind);
-    matches!(
-        (kind, name),
-        ("Grid", "CommandBarControlRootGrid" | "NavigationBarControlGrid" | "HomeViewRootGrid" | "GalleryRootGrid" | "DetailsViewControlRootGrid") | ("CommandBar", "FileExplorerCommandBar")
-    )
+    matches!((kind.rsplit('.').next().unwrap_or(kind), name), ("Grid", "CommandBarControlRootGrid" | "NavigationBarControlGrid") | ("CommandBar", "FileExplorerCommandBar"))
+}
+/// Parts that take the place of the list of files, or lie next to it.
+fn page(kind: &str, name: &str) -> bool {
+    kind.ends_with(".Grid") && matches!(name, "HomeViewRootGrid" | "GalleryRootGrid" | "DetailsViewControlRootGrid")
 }
 
 #[implement(ICallback2, ICallback)]
@@ -111,16 +115,25 @@ impl ICallback_Impl for Watcher_Impl {
         let Ok(mut kinds) = self.kinds.try_lock() else { return S_OK };
         if mutation != 0 {
             kinds.remove(&e.handle);
+            if let Ok(mut p) = PAGES.try_lock() {
+                p.retain(|p| p.0 != e.handle);
+            }
             return S_OK;
         }
         let parent = kinds.get(&r.parent).cloned().unwrap_or_default();
         say!("+ {kind}#{name} in {parent}");
         // One of the grids has no name, only an owner.
-        let hit = clear(&kind, &name) || kind.ends_with(".Grid") && (parent.contains("CommandBarControl") || parent.contains("GalleryViewControl"));
+        let page = page(&kind, &name);
+        let hit = page || clear(&kind, &name) || kind.ends_with(".Grid") && (parent.contains("CommandBarControl") || parent.contains("GalleryViewControl"));
         kinds.insert(e.handle, format!("{kind}#{name}"));
         drop(kinds);
+        if page {
+            if let Ok(mut p) = PAGES.try_lock() {
+                p.push((e.handle, GetCurrentThreadId()));
+            }
+        }
         if hit && ON.load(Relaxed) {
-            background(e.handle);
+            background(e.handle, if page { TINT.load(Relaxed) } else { 0 });
         }
         S_OK
     }
@@ -131,7 +144,7 @@ impl ICallback2_Impl for Watcher_Impl {
     }
 }
 
-unsafe fn background(of: Handle) {
+unsafe fn background(of: Handle, tint: u8) {
     let Some(tree) = TREE.try_lock().ok().and_then(|t| t.as_ref().map(|t| t.0.clone())) else { return };
     let (mut n, mut from, mut m, mut values) = (0, std::ptr::null_mut(), 0, std::ptr::null_mut());
     if tree.GetPropertyValuesChain(of, &mut n, &mut from, &mut m, &mut values).is_err() || values.is_null() {
@@ -142,7 +155,7 @@ unsafe fn background(of: Handle) {
     CoTaskMemFree(Some(values as _));
     let Some((index, _kind, _was)) = index else { return };
     let mut brush = 0;
-    let (kind, value) = (BSTR::from("Microsoft.UI.Xaml.Media.SolidColorBrush"), BSTR::from("#00000000"));
+    let (kind, value) = (BSTR::from("Microsoft.UI.Xaml.Media.SolidColorBrush"), BSTR::from(format!("#{tint:02X}000000")));
     let made = tree.CreateInstance(kind.as_ptr(), value.as_ptr(), &mut brush);
     let done = if made.is_ok() { tree.SetProperty(of, brush, index) } else { made };
     say!("background of {of:x}: {_kind} {_was} -> {made:?} {done:?}");
@@ -234,4 +247,16 @@ pub unsafe fn begin() {
 }
 pub fn again(on: bool) {
     ON.store(on, Relaxed);
+}
+/// The glass is as dark as this from now on. For the parts of the calling thread; others hear it on theirs.
+pub unsafe fn tint(a: u8) {
+    TINT.store(a, Relaxed);
+    if !ON.load(Relaxed) {
+        return;
+    }
+    let me = GetCurrentThreadId();
+    let mine: Vec<Handle> = PAGES.try_lock().map(|p| p.iter().filter(|p| p.1 == me).map(|p| p.0).collect()).unwrap_or_default();
+    for h in mine {
+        background(h, a);
+    }
 }
