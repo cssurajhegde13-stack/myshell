@@ -1,10 +1,11 @@
 //! One screen: its two windows, the islands and whatever is open above them.
 use crate::clips::Flight;
+use crate::deck::Deck;
 use crate::layout;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
-use crate::views;
+use crate::views::{self, switcher};
 use crate::win;
 use smooth_compose::behind::{Ask, Both};
 use smooth_compose::parts::{Frame, Lens};
@@ -159,6 +160,9 @@ pub struct Overlay {
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
+    /// Alt+Tab without glass. Its sheet is there too, unseen, and knows where one can click.
+    deck: Option<Deck>,
+    folding: Vec<(Deck, Instant)>,
     menu: Option<Surface>,
     tip: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
@@ -228,6 +232,8 @@ impl Overlay {
             carriers: vec![],
             pop: None,
             sheet: None,
+            deck: None,
+            folding: vec![],
             menu: None,
             tip: None,
             cargo: None,
@@ -434,6 +440,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                w if switcher::is_deck(st, w) => layout::middle(cx.ctx, s).offset(0.0, -15.0),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -447,6 +454,14 @@ impl Overlay {
         let away = |scale: f32, y: f32| Away { x: 0.0, y: y * towards, scale };
         let slots = [(&mut self.pop, floating(&panel, false), edge), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.5, 0.5)), (&mut self.tip, tip, edge)];
         for (slot, want, anchor) in slots {
+            // The deck has no glass, and what has glass cannot become it or come from it.
+            if let (Some(s), Some(p)) = (&*slot, &want) {
+                if switcher::is_deck(st, &s.what) != switcher::is_deck(st, &p.what) {
+                    let s = slot.take().unwrap();
+                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    self.leaving.push((s, None));
+                }
+            }
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
@@ -467,6 +482,7 @@ impl Overlay {
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     let at = (at.0 * self.scale, at.1 * self.scale);
                     match &p.what {
+                        w if switcher::is_deck(st, w) => {}
                         What::Menu(_) => s.unfold(&cx, p.from.x, p.from.y)?,
                         What::Tip(_) => s.glass.arrive(at, away(0.72, 14.0), motion.tip(), motion.cue(70.0))?,
                         w if in_the_middle(w) => s.glass.pop_in(at, time)?,
@@ -486,6 +502,25 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        let place = self.sheet.as_ref().filter(|s| switcher::is_deck(st, &s.what)).map(|s| s.rect);
+        match (self.deck.as_mut(), place) {
+            (Some(d), Some(_)) => {
+                if dirty & views::topics(&What::Switcher) != 0 {
+                    d.update(&cx)?;
+                }
+            }
+            (None, Some(r)) => {
+                let d = Deck::new(&cx, self.show, r)?;
+                self.panels.Children()?.InsertAtTop(&d.visual)?;
+                self.deck = Some(d);
+            }
+            (Some(_), None) => {
+                let mut d = self.deck.take().unwrap();
+                let end = d.leave(&cx)?;
+                self.folding.push((d, end));
+            }
+            (None, None) => {}
+        }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -502,7 +537,14 @@ impl Overlay {
         let low = |s: &Surface| matches!(s.what, What::Island(_));
         // The islands come and go and change their widths all the time: one strip for all of them.
         let strip = self.bar.iter().filter(|b| low(&b.1)).map(|b| around(b.1.rect)).reduce(|a, b| (0, a.1.min(b.1), self.m.w, a.3.max(b.3)));
-        let high = self.bar.iter().map(|b| &b.1).filter(|s| !low(s)).chain([&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten()).map(|s| around(s.rect));
+        let sheet = self.sheet.as_ref().filter(|_| self.deck.is_none());
+        let high = self
+            .bar
+            .iter()
+            .map(|b| &b.1)
+            .filter(|s| !low(s))
+            .chain([self.pop.as_ref(), sheet, self.menu.as_ref(), self.tip.as_ref(), self.cargo.as_ref()].into_iter().flatten())
+            .map(|s| around(s.rect));
         b.low.look_at(&strip.into_iter().collect::<Vec<_>>());
         // To gather the windows takes the compositor a while. Nobody sees it while the lenses rest, but everything would wait.
         if !smooth_compose::glass::resting(&self.gfx) {
@@ -945,6 +987,15 @@ impl Overlay {
             }
             keep
         });
+        soon(self.deck.as_mut().and_then(|d| d.tick(now)));
+        let panels = &self.panels;
+        self.folding.retain(|(d, t)| {
+            if now >= *t {
+                let _ = panels.Children().and_then(|c| c.Remove(&d.visual));
+            }
+            now < *t
+        });
+        soon(self.folding.iter().map(|f| f.1).min());
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
             self.thumbs_for.clear();
@@ -979,6 +1030,8 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.deck = None;
+        self.folding.clear();
         self.thumbs.clear();
         self.strip = None;
         crate::uia::forget(self.input);

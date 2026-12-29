@@ -261,7 +261,8 @@ impl App {
         });
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
-            if self.switch_cursor.is_none() {
+            // In the deck the cards would run away from the pointer.
+            if self.switch_cursor.is_none() && self.st.cfg.tools.switcher != Switch::Carousel {
                 if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
                     self.st.selected = i;
                     self.dirty |= topic::VIEW;
@@ -674,6 +675,15 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
         if self.app_wheel(n, slot, place, delta) {
+            return;
+        }
+        if self.panel() == Some(&What::Switcher) && slot == Slot::Sheet {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            self.turned -= steps * 120;
+            if steps != 0 {
+                self.choose(-steps as isize);
+            }
             return;
         }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
@@ -1205,7 +1215,8 @@ impl App {
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);
                     // A quick press switches at once, without showing anything.
-                    self.after(Tick::Switcher, 90);
+                    let deck = self.st.cfg.tools.switcher == Switch::Carousel;
+                    self.after(Tick::Switcher, if deck { 55 } else { 90 });
                 }
                 self.choose(if back { -1 } else { 1 });
             }

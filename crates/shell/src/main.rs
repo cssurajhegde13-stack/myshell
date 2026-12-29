@@ -2,6 +2,7 @@
 mod acts;
 mod app;
 mod clips;
+mod deck;
 mod desk;
 mod drop;
 mod folders;

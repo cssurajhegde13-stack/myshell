@@ -6,7 +6,9 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::*;
-use windows_numerics::Matrix3x2;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, GetWindowRect, IsIconic, WINDOWPLACEMENT};
+use windows::UI::Composition::{Compositor, Visual};
+use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
 pub(crate) type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut isize) -> HRESULT;
 
@@ -289,9 +291,124 @@ impl Drop for Thumbs {
     }
 }
 
+/// A live picture of a window among our own visuals, so that it moves with them.
+pub struct Live {
+    pub visual: Visual,
+    id: isize,
+}
+impl Live {
+    /// It fills `w`×`h` pixels from the top; what is too much at the sides or at the bottom is to be cut off by the
+    /// caller. `None` where Windows cannot do this, or has no picture of the window.
+    pub fn new(c: &Compositor, ours: isize, src: isize, w: f32, h: f32) -> Option<Live> {
+        unsafe {
+            let dev = c.cast::<IDCompositionDesktopDevice>().ok()?;
+            let (win, source) = (HWND(ours as _), HWND(src as _));
+            let plain = DwmRegisterThumbnail(win, source).ok()?;
+            let size = DwmQueryThumbnailSourceSize(plain).unwrap_or_default();
+            let _ = DwmUnregisterThumbnail(plain);
+            if size.cx <= 0 || size.cy <= 0 {
+                return None;
+            }
+            const ENABLE_3D: u32 = 0x400_0000;
+            let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
+            let p = DWM_THUMBNAIL_PROPERTIES {
+                dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | ENABLE_3D,
+                rcDestination: whole,
+                rcSource: whole,
+                opacity: 255,
+                fVisible: true.into(),
+                ..Default::default()
+            };
+            let (mut v, mut id) = (std::ptr::null_mut(), 0isize);
+            shared()?(win, source, 2, &p, dev.as_raw(), &mut v, &mut id).ok().ok()?;
+            if v.is_null() {
+                return None;
+            }
+            let v = IUnknown::from_raw(v);
+            let (k, x, y) = cover((size.cx as f32, size.cy as f32), edges(source, size), (w, h));
+            let made = (|| -> Result<Visual> {
+                let host = dev.CreateVisual()?;
+                host.AddVisual(&v.cast::<IDCompositionVisual>()?, false, None)?;
+                let host: Visual = host.cast()?;
+                host.SetSize(Vector2 { X: size.cx as f32, Y: size.cy as f32 })?;
+                host.SetScale(Vector3 { X: k, Y: k, Z: 1.0 })?;
+                host.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
+                Ok(host)
+            })();
+            match made {
+                Ok(visual) => Some(Live { visual, id }),
+                Err(_) => {
+                    let _ = DwmUnregisterThumbnail(id);
+                    None
+                }
+            }
+        }
+    }
+}
+impl Drop for Live {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DwmUnregisterThumbnail(self.id);
+        }
+    }
+}
+/// The empty edges in the picture of a window: left, top, right, bottom.
+fn edges(win: HWND, size: SIZE) -> [f32; 4] {
+    unsafe {
+        let (mut all, mut seen) = (RECT::default(), RECT::default());
+        let _ = GetWindowRect(win, &mut all);
+        if IsIconic(win).as_bool() {
+            // It is somewhere else now, and small. Its picture is as large as it was.
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            let _ = GetWindowPlacement(win, &mut p);
+            return empty(size, p.rcNormalPosition, None);
+        }
+        let known = DwmGetWindowAttribute(win, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_ok();
+        empty(size, all, known.then_some(seen))
+    }
+}
+/// A window has edges that cannot be seen and are only there to be grabbed. Its picture begins with the left one,
+/// but Windows takes both off its width, and the lower one off its height.
+fn empty(size: SIZE, all: RECT, seen: Option<RECT>) -> [f32; 4] {
+    let less = all.right - all.left - size.cx;
+    let left = match seen {
+        Some(s) if (s.right - s.left - size.cx).abs() <= 2 => s.left - all.left,
+        Some(_) => 0,
+        None if (1..=40).contains(&less) => less / 2,
+        None => 0,
+    };
+    [left.clamp(0, 20) as f32, 0.0, 0.0, 0.0]
+}
+/// How large a picture has to be to fill a place, and where it begins, so that none of its edges is seen.
+fn cover(size: (f32, f32), [l, t, r, b]: [f32; 4], to: (f32, f32)) -> (f32, f32, f32) {
+    let (w, h) = ((size.0 - l - r).max(1.0), (size.1 - t - b).max(1.0));
+    let k = (to.0 / w).max(to.1 / h);
+    (k, (to.0 - w * k) / 2.0 - l * k, -t * k)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_left_edge_of_a_window_is_in_its_picture() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let size = SIZE { cx: 1920, cy: 1022 };
+        assert_eq!(empty(size, r(-7, 0, 1927, 1029), Some(r(0, 0, 1920, 1022))), [7.0, 0.0, 0.0, 0.0]);
+        // Put away, and one that has no such edges.
+        assert_eq!(empty(size, r(93, 0, 2027, 1029), None), [7.0, 0.0, 0.0, 0.0]);
+        assert_eq!(empty(size, r(0, 0, 1920, 1022), Some(r(0, 0, 1920, 1022))), [0.0; 4]);
+        assert_eq!(empty(size, r(0, 0, 200, 106), None), [0.0; 4]);
+    }
+
+    #[test]
+    fn a_picture_fills_its_place_without_the_edges_of_the_window() {
+        // A tall one loses its bottom, a wide one the same on both sides.
+        let (k, x, y) = cover((216.0, 408.0), [8.0, 0.0, 8.0, 8.0], (400.0, 250.0));
+        assert_eq!((k, x, y), (2.0, -16.0, 0.0));
+        let (k, x, y) = cover((1000.0, 250.0), [0.0; 4], (400.0, 250.0));
+        assert_eq!((k, x, y), (1.0, -300.0, 0.0));
+    }
 
     #[test]
     fn commit_failure_rebuilds_once_then_falls_back_to_plain() {

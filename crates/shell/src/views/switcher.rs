@@ -34,38 +34,14 @@ fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
 /// How the windows are laid out in one of the other styles: how large it all is, and for each window that
 /// can be seen its number, its place, and whether it shows its picture.
 fn row(style: Switch, n: usize, on: usize, ctx: Ctx) -> ((f32, f32), Vec<(usize, Rect)>) {
-    let shot = |w: f32| w / 1.6 + HEAD;
     match style {
-        Switch::Carousel => {
-            // The one in the middle is the one that is chosen; the others pass by on both sides.
-            let k = ((ctx.w - 60.0) / 1420.0).min(ctx.h * 0.7 / shot(560.0)).min(1.0);
-            let sizes = [560.0 * k, 280.0 * k, 150.0 * k];
-            let side = (n.saturating_sub(1)).div_ceil(2).min(2);
-            let (w, h) = (sizes[0] + 2.0 * sizes[1..=side].iter().sum::<f32>(), shot(sizes[0]));
-            let mut v = vec![];
-            for d in 0..=side {
-                for right in [false, true] {
-                    if d == 0 && right || d > 0 && right && 2 * d == n {
-                        continue;
-                    }
-                    let i = if right { (on + d) % n } else { (on + n - d % n) % n };
-                    let off = sizes[0] / 2.0 + sizes[1..d.max(1)].iter().sum::<f32>();
-                    let x = match (d, right) {
-                        (0, _) => w / 2.0 - sizes[0] / 2.0,
-                        (_, true) => w / 2.0 + off,
-                        (_, false) => w / 2.0 - off - sizes[d],
-                    };
-                    v.push((i, rect(x, (h - shot(sizes[d])) / 2.0, sizes[d], shot(sizes[d]))));
-                }
-            }
-            ((w, h), v)
-        }
         Switch::Ribbon => {
             let w = 236.0;
             let fit = (((ctx.w * 0.9 - 2.0 * PAD) / w) as usize).clamp(1, n);
             // The chosen one stays in the middle until there is no more at the end.
             let from = on.saturating_sub(fit / 2).min(n - fit);
-            ((fit as f32 * w, shot(w)), (from..from + fit).map(|i| (i, rect((i - from) as f32 * w, 0.0, w, shot(w)))).collect())
+            let h = w / 1.6 + HEAD;
+            ((fit as f32 * w, h), (from..from + fit).map(|i| (i, rect((i - from) as f32 * w, 0.0, w, h))).collect())
         }
         Switch::Icons => {
             let w = 92.0;
@@ -82,6 +58,43 @@ fn row(style: Switch, n: usize, on: usize, ctx: Ctx) -> ((f32, f32), Vec<(usize,
     }
 }
 const LINE: f32 = 40.0;
+
+/// The deck: a card in front and up to three behind it on both sides, each a little smaller and darker, and less
+/// and less of it is seen. Below it are a name and dots. `deck.rs` moves it.
+pub const CARD: (f32, f32) = (368.0, 230.0);
+/// Where a card infinitely far away would be, and how much of the way there is left after each one.
+pub const SPREAD: f32 = 372.0;
+pub const NARROW: f32 = 0.39;
+pub const SIDE: f32 = 0.36;
+pub const DARK: f32 = 0.66;
+/// More windows than this get no dots.
+pub const FEW: usize = 40;
+const DECK: (f32, f32) = (880.0, 300.0);
+/// The first place at the side where a card cannot be seen any more.
+pub fn far() -> f32 {
+    4.0
+}
+/// How far a card is from the middle that is `d` places from the one in front, and how large it is.
+pub fn near(d: f32) -> (f32, f32) {
+    let a = d.abs();
+    let s = 1.0 / (1.0 + SIDE * a);
+    (d.signum() * SPREAD * (1.0 - NARROW.powf(a)), s)
+}
+pub fn is_deck(st: &State, w: &What) -> bool {
+    *w == What::Switcher && st.cfg.tools.switcher == Switch::Carousel
+}
+/// Only where to click: the pictures are not on glass.
+fn deck(ui: &mut Ui) {
+    let (n, on) = (ui.st.switch.len(), ui.st.selected);
+    // What is painted later lies above.
+    for d in (0..far() as usize).rev() {
+        for i in [on.checked_sub(d), (d > 0).then_some(on + d)].into_iter().flatten().filter(|i| *i < n) {
+            let (x, s) = near(i as f32 - on as f32);
+            let (w, h) = (CARD.0 * s, CARD.1 * s);
+            choice(ui, i, rect(DECK.0 / 2.0 + x - w / 2.0, (CARD.1 - h) / 2.0, w, h), 18.0 * s);
+        }
+    }
+}
 const NAMES: f32 = 330.0;
 const BESIDE: f32 = 520.0;
 /// The desktop of the map, and the row below it for windows that are put away.
@@ -103,6 +116,9 @@ fn map_size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if is_deck(st, &What::Switcher) {
+        return DECK;
+    }
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
     if n == 0 {
@@ -119,6 +135,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 
 pub fn draw(ui: &mut Ui) {
+    if is_deck(ui.st, &What::Switcher) {
+        return deck(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     if !st.draft(Field::Filter).is_empty() {
@@ -274,12 +293,15 @@ fn map(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn gfx() -> std::rc::Rc<smooth_compose::Gfx> {
+        use windows::Win32::System::WinRT::*;
+        // The compositor wants one on its thread, as long as the thread lives.
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        std::mem::forget(unsafe { CreateDispatcherQueueController(queue) }.unwrap());
+        smooth_compose::Gfx::new().unwrap()
+    }
     #[test]
     fn minimized_windows_have_a_picture_too() {
-        use windows::Win32::System::WinRT::*;
-        // The compositor wants one on its thread.
-        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         for (hwnd, minimized) in [(1, false), (2, true)] {
@@ -289,16 +311,45 @@ mod tests {
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (w, h) = size(&st, ctx);
         let mut shown = vec![];
-        let gfx = smooth_compose::Gfx::new().unwrap();
-        gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
-            p.inner(rect(0.0, 0.0, w, h), |p| {
+        gfx()
+            .offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+                p.inner(rect(0.0, 0.0, w, h), |p| {
+                    let mut ui = Ui::new(p, &st, ctx);
+                    draw(&mut ui);
+                    shown = ui.out.thumbs.iter().map(|t| t.0).collect();
+                })
+            })
+            .unwrap();
+        assert_eq!(shown, [1, 2]);
+    }
+
+    #[test]
+    fn a_click_meets_the_card_that_is_seen() {
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.tools.switcher = Switch::Carousel;
+        for hwnd in 1..=9 {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 0 });
+            st.switch.push(hwnd);
+        }
+        st.selected = 4;
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let (w, h) = size(&st, ctx);
+        let mut spots = vec![];
+        gfx()
+            .offscreen(w as u32, h as u32, 1.0, |p| {
                 let mut ui = Ui::new(p, &st, ctx);
                 draw(&mut ui);
-                shown = ui.out.thumbs.iter().map(|t| t.0).collect();
+                spots = std::mem::take(&mut ui.out.spots);
             })
-        })
-        .unwrap();
-        assert_eq!(shown, [1, 2]);
+            .unwrap();
+        let at = |x: f32| spots.iter().rev().find(|s| s.r.contains(x, CARD.1 / 2.0)).and_then(|s| if let Act::Window(h) = s.act { Some(h) } else { None });
+        // In front, right beside it, and the narrow edges of those behind.
+        assert_eq!(at(w / 2.0), Some(5));
+        assert_eq!(at(w / 2.0 + 200.0), Some(6));
+        assert_eq!(at(w / 2.0 - 200.0), Some(4));
+        assert_eq!(at(w / 2.0 + 400.0), Some(7));
+        assert_eq!(at(w / 2.0 - 430.0), Some(2));
+        assert!(spots.iter().all(|s| s.r.x >= 0.0 && s.r.right() <= w));
     }
 
     #[test]

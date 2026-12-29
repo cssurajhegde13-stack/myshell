@@ -233,6 +233,18 @@ impl Motion {
     pub fn travel(&self) -> Option<Spring> {
         self.spring(21.0, 0.72)
     }
+    /// From one window to the next in Alt+Tab.
+    pub fn deck(&self) -> Option<Spring> {
+        self.spring(21.0, 0.78)
+    }
+    /// The windows coming out from behind the one in front.
+    pub fn deal(&self) -> Option<Spring> {
+        self.spring(30.0, 0.55)
+    }
+    /// All of them together, growing to their size.
+    pub fn stage(&self) -> Option<Spring> {
+        self.spring(40.0, 0.75)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(160.0)
     }
