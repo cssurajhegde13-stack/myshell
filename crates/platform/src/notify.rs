@@ -6,7 +6,7 @@ use smooth_core::gone::Gone;
 use smooth_core::looks::Looks;
 use smooth_core::store;
 use smooth_core::toast::{face, launch, lines, link, reply, Face, Reply};
-use smooth_core::told::Told;
+use smooth_core::told::{Tale, Told};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::fs::File;
@@ -101,7 +101,8 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, told: &mut Told, gone: &
         if gone.has(*id, moment) {
             continue;
         }
-        if smooth_core::toast::asks(&sender, &xml) {
+        let call = smooth_core::toast::asks(&sender, &xml);
+        if call {
             asks.insert(*id);
         }
         let mut lines = lines(&xml);
@@ -109,9 +110,16 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, told: &mut Told, gone: &
         let (body, reply) = (lines.join("\n"), reply(&xml));
         let words = lines.iter().chain([&title]).map(String::as_str).collect::<Vec<_>>().join("\n");
         let number = smooth_core::chats::count(&body).1;
-        if told.again(&sender, tag.trim_matches('/'), &launch(&xml), &words, number, *id, moment) {
-            again.insert(*id);
-        }
+        let first = match told.again(&sender, tag.trim_matches('/'), &launch(&xml), &words, number, *id, moment) {
+            // WhatsApp brings some messages every few minutes, for hours.
+            Tale::Done if !call => continue,
+            Tale::New => moment,
+            Tale::Again(first) => {
+                again.insert(*id);
+                first
+            }
+            Tale::Done => moment,
+        };
         // Without a tag nothing can be replaced, and two of them would look like one.
         let key = format!("{sender} {tag}");
         let earlier = if tag == "/" || there.contains(&key) {
@@ -135,7 +143,7 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, told: &mut Told, gone: &
             body,
             earlier,
             unread,
-            at: seconds(moment),
+            at: seconds(first),
             face: face(&xml),
             link: link(&xml),
             reply: reply.filter(|_| crate::answer::possible(&sender)),
@@ -199,6 +207,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut chats = Chats::default();
         let notebook = crate::util::data_dir().join("told.json");
         let mut told: Told = store::load(&notebook);
+        told.clear(gone.before());
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
@@ -210,6 +219,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                         keep(&gone);
                     }
                     chats.done(id);
+                    told.done(id);
+                    let _ = store::save(&notebook, &told);
                     looks.again();
                 }
                 Ok(Cmd::Clear) => {
@@ -218,6 +229,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     // Not those that came since the last look: nobody has seen them yet.
                     gone.clear(came.values().copied().max().unwrap_or(0));
                     keep(&gone);
+                    told.clear(gone.before());
+                    let _ = store::save(&notebook, &told);
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),
@@ -361,6 +374,43 @@ mod tests {
         }
         println!("listed {listed}, news {news}");
         assert_eq!((listed, news), (3, 2));
+    }
+
+    /// The user removes one, and its program shows it again and again. Wants a `MYSHELL_HOME` of its own.
+    #[test]
+    #[ignore]
+    fn a_removed_one_stays_away_when_it_is_shown_again() {
+        std::env::var_os("MYSHELL_HOME").expect("a folder for this test");
+        let program: &HSTRING = h!("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let (tx, rx) = channel();
+        let to = start(std::sync::Arc::new(move |e| drop(tx.send(e))));
+        std::thread::sleep(Duration::from_secs(2));
+        let from = ToastNotificationManager::CreateToastNotifierWithId(program).unwrap();
+        let away = || ToastNotificationManager::History().unwrap().RemoveGroupedTagWithId(h!("myshell-stay"), h!("test"), program).unwrap();
+        let mut listed = vec![];
+        for (key, remove) in [(1, false), (2, true), (2, false), (2, false), (3, false)] {
+            let xml = windows::Data::Xml::Dom::XmlDocument::new().unwrap();
+            let words = format!("<text>MyShell stay</text><text>one</text><text>\u{1f4e7} {} unread messages</text>", key + 1);
+            let answer = "<actions><input id='t' type='text'/><action content='Send' arguments='x'/></actions><audio silent='true'/>";
+            xml.LoadXml(&HSTRING::from(format!("<toast launch='key={key}'><visual><binding template='ToastGeneric'>{words}</binding></visual>{answer}</toast>"))).unwrap();
+            let t = ToastNotification::CreateToastNotification(&xml).unwrap();
+            t.SetTag(h!("myshell-stay")).unwrap();
+            t.SetGroup(h!("test")).unwrap();
+            t.SetSuppressPopup(true).unwrap();
+            from.Show(&t).unwrap();
+            std::thread::sleep(Duration::from_millis(2500));
+            let own = rx.try_iter().filter_map(|e| if let Event::All(v, _) = e { v.into_iter().find(|n| n.title == "MyShell stay").map(|n| n.id) } else { None }).last();
+            listed.push(own.is_some());
+            if let Some(id) = own.filter(|_| remove) {
+                to.send(Cmd::Remove(id)).unwrap();
+                std::thread::sleep(Duration::from_millis(1500));
+                rx.try_iter().for_each(drop);
+            }
+            away();
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        println!("listed {listed:?}");
+        assert_eq!(listed, [true, true, false, false, true]);
     }
 
     /// What Windows still lists stays away when the next one comes. Wants a `MYSHELL_HOME` of its own.

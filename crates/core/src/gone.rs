@@ -27,6 +27,10 @@ impl Gone {
             self.single.drain(..over);
         }
     }
+    /// The moment up to which everything was cleared.
+    pub fn before(&self) -> i64 {
+        self.before
+    }
     /// A chat may put its next message under the same number: that one is new.
     pub fn has(&self, id: u32, at: i64) -> bool {
         at <= self.before || self.single.iter().any(|s| s.0 == id && at <= s.1)
