@@ -1,8 +1,10 @@
 //! A folder window as a whole: what lies behind everything that is painted.
 use crate::{links, paint, say, shine, toolbar, under};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -32,7 +34,69 @@ unsafe fn composition() -> Option<Set> {
     let f = GetProcAddress(GetModuleHandleW(w!("user32.dll")).ok()?, s!("SetWindowCompositionAttribute"))?;
     Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(f))
 }
+/// Let Windows blur what is behind the window, or stop it. This goes along with every animation of the window.
+pub fn blur(h: HWND, on: bool) {
+    accent(h, if on { 3 } else { 0 }, 0);
+}
+/// 0 is nothing, 3 only blurs, and 4 also takes a colour, 0xAABBGGRR.
+fn accent(h: HWND, state: u32, colour: u32) {
+    // What to do, how, with which colour, and an animation nobody knows.
+    let mut policy = [state, 0, colour, 0];
+    let mut a = Attribute { which: ACCENT, data: policy.as_mut_ptr() as _, size: size_of_val(&policy) };
+    unsafe {
+        if let Some(f) = composition() {
+            let _ = f(h, &mut a);
+        }
+    }
+}
+
+thread_local! {
+    /// Windows that become glass as soon as something is painted in them: their looks, and since when they wait.
+    static WAIT: RefCell<HashMap<isize, (usize, Instant)>> = RefCell::new(HashMap::new());
+}
+const READY: usize = 0x6d79;
+/// A window without files in it, like Home, does not tell when it is painted.
+const LONGEST: Duration = Duration::from_millis(300);
+
+/// Whether the files are painted. Where nothing is painted yet, glass is a hole.
+unsafe fn painted(h: HWND) -> bool {
+    unsafe extern "system" fn each(c: HWND, l: LPARAM) -> BOOL {
+        let mut n = [0u16; 32];
+        let k = GetClassNameW(c, &mut n) as usize;
+        let files = n.get(..k) == Some(w!("SHELLDLL_DefView").as_wide()) && IsWindowVisible(c).as_bool();
+        if files {
+            let inner = GetWindow(c, GW_CHILD).unwrap_or(c);
+            *(l.0 as *mut bool) = !GetUpdateRect(inner, None, false).as_bool();
+        }
+        BOOL::from(!files)
+    }
+    let mut yes = false;
+    let _ = EnumChildWindows(Some(h), Some(each), LPARAM(&mut yes as *mut _ as isize));
+    yes
+}
+unsafe extern "system" fn ready(h: HWND, _: u32, _: usize, _: u32) {
+    let Some((look, since)) = WAIT.with(|w| w.try_borrow().ok()?.get(&(h.0 as isize)).copied()) else {
+        let _ = KillTimer(Some(h), READY);
+        return;
+    };
+    if painted(h) || since.elapsed() >= LONGEST {
+        let _ = KillTimer(Some(h), READY);
+        WAIT.with(|w| w.try_borrow_mut().map(|mut w| w.remove(&(h.0 as isize))).ok());
+        now(h, look);
+    }
+}
+/// A new window opens the way Windows made it, and turns to glass once there is something to see in it.
 pub unsafe fn set(h: HWND, look: usize) {
+    WAIT.with(|w| w.try_borrow_mut().map(|mut w| w.remove(&(h.0 as isize))).ok());
+    if look == 0 || self::look(h).is_some() || painted(h) {
+        return now(h, look);
+    }
+    WAIT.with(|w| w.try_borrow_mut().map(|mut w| w.insert(h.0 as isize, (look, Instant::now()))).ok());
+    if SetTimer(Some(h), READY, 15, Some(ready)) == 0 {
+        now(h, look);
+    }
+}
+unsafe fn now(h: HWND, look: usize) {
     let (first, last, was) = {
         let Ok(mut g) = GLASS.lock() else { return };
         let g = g.get_or_insert_default();
@@ -57,7 +121,14 @@ pub unsafe fn set(h: HWND, look: usize) {
         }
         link();
         paint::enter(h);
+        // Windows forgets what was painted when the ground is taken away. Without something as dark in its place there
+        // would be a hole until all of it is painted again.
+        let dark = || accent(h, 4, (look as u32 & 0xff00_0000).max(1 << 24));
+        dark();
         glass(h, look);
+        dark();
+        let _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        blur(h, liquid(look) && under::waits(h));
         toolbar::begin();
     } else {
         paint::leave();

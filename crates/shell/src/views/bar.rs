@@ -527,9 +527,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 any = true;
                 // Two rings are hard to tell from two others. Without the name, the icon says whose they are.
                 let face = super::widgets::app_of(st, p).filter(|_| cfg.detail == Detail::Numbers);
-                f.add(20.0, |ui, r| {
-                    if let Some(i) = &face {
-                        return ui.picture(i, r.center(20.0, 20.0));
+                f.add(if face.is_some() { 24.0 } else { 20.0 }, |ui, r| {
+                    if let (Some(i), Some(w)) = (&face, all.first()) {
+                        // Like the memory and the disk next to it: a ring with a small picture in it.
+                        let v = w.used / 100.0;
+                        ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, cfg.shown(v), load_color(&c, v), load_track(&c, v));
+                        return ui.picture(i, r.center(12.0, 12.0));
                     }
                     let two = all.len() > 1;
                     for (i, w) in all.iter().enumerate() {
@@ -537,20 +540,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         ui.p.ring(r.cx(), r.cy(), if two { 9.0 - 4.2 * i as f32 } else { 8.5 }, if two { 2.5 } else { 3.0 }, cfg.shown(v), load_color(&c, v), load_track(&c, v));
                     }
                 });
-                f.gap(7.0);
+                f.gap(8.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
                 for (i, w) in all.iter().enumerate() {
-                    f.gap(if i > 0 { 8.0 } else { 0.0 });
+                    f.gap(if i > 0 { 10.0 } else { 0.0 });
+                    let v = w.used / 100.0;
+                    // They change so rarely that no room has to be kept for longer ones.
+                    f.text(&share(st, p, w), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
                     // Two numbers have to say which is which.
                     if all.len() > 1 {
+                        f.gap(5.0);
                         f.text(&short(w), 12.5, 400, c.dim);
-                        f.gap(4.0);
                     }
-                    let v = w.used / 100.0;
-                    f.sized(&share(st, p, w), "88%", 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
                 }
             }
             if !any {

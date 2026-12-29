@@ -1,7 +1,7 @@
 //! Liquid glass for a folder window. Within one window a lens cannot be below the files: what the older parts of Explorer
 //! paint is cut out of everything that is put there. So it lies in a sheet of its own right under the window, which
 //! lets every click through and goes wherever the window goes.
-use crate::{say, shine};
+use crate::{frame, say, shine};
 use smooth_compose::behind::{Ask, Behind};
 use smooth_compose::{liquid, moves};
 use std::cell::RefCell;
@@ -23,6 +23,8 @@ use windows_numerics::Vector2;
 const CLASS: PCWSTR = w!("MyShellUnder");
 /// The timer of a sheet, and what the watcher tells it.
 const BACK: usize = 1;
+/// The other timer: the sheet is there, so nothing has to stand in for it any more.
+const DONE: usize = 2;
 const LOOK: u32 = WM_APP + 1;
 /// Windows needs about this long for its own animations. The sheet would stick out meanwhile.
 const REST: u32 = 260;
@@ -32,7 +34,6 @@ const SOFT: f32 = 9.0;
 struct Sheet {
     win: HWND,
     behind: Behind,
-    root: ContainerVisual,
     shape: CompositionPropertySet,
     dpi: u32,
     /// Being dragged by hand; and if so, at an edge.
@@ -40,6 +41,8 @@ struct Sheet {
     pulled: bool,
     /// It is to be seen. It may still be on its way.
     out: bool,
+    /// Windows blurs what is behind the window meanwhile. Without that it would be clear at first and then turn dark.
+    blurred: bool,
     at: Option<(i32, i32, i32, i32)>,
     _target: DesktopWindowTarget,
 }
@@ -129,9 +132,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let _ = KillTimer(Some(h), BACK);
             each(h, |over, s| s.show(over));
         }
-        LOOK => each(h, |over, s| if visible(over.0 as isize) { s.aside() } else { s.hide() }),
+        WM_TIMER if w.0 == DONE => {
+            let _ = KillTimer(Some(h), DONE);
+            each(h, |over, s| s.blur(over, false));
+        }
+        LOOK => each(h, |over, s| if visible(over.0 as isize) { s.aside(over) } else { s.hide(over) }),
         WM_DISPLAYCHANGE => each(h, |over, s| {
-            s.hide();
+            s.hide(over);
             // The picture is as large as the screen was.
             let _ = PostMessageW(Some(over), RegisterWindowMessageW(w!("MyShellPaneAgain")), WPARAM(0), LPARAM(0));
         }),
@@ -183,17 +190,23 @@ impl Sheet {
     fn top(&self) -> f32 {
         unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) as f32 }
     }
-    fn hide(&mut self) {
+    fn blur(&mut self, h: HWND, on: bool) {
+        if self.blurred != on {
+            self.blurred = on;
+            frame::blur(h, on);
+        }
+    }
+    fn hide(&mut self, h: HWND) {
         self.out = false;
+        self.blur(h, true);
         unsafe {
+            let _ = KillTimer(Some(self.win), DONE);
             let _ = KillTimer(Some(self.win), BACK);
             let _ = ShowWindow(self.win, SW_HIDE);
         }
-        let _ = self.root.StopAnimation(h!("Opacity"));
-        let _ = self.root.SetOpacity(0.0);
     }
-    fn aside(&mut self) {
-        self.hide();
+    fn aside(&mut self, h: HWND) {
+        self.hide(h);
         self.out = true;
         unsafe {
             SetTimer(Some(self.win), BACK, REST, None);
@@ -201,7 +214,7 @@ impl Sheet {
     }
     fn show(&mut self, h: HWND) {
         if !visible(h.0 as isize) {
-            return self.hide();
+            return self.hide(h);
         }
         let Some(at) = place(h) else { return };
         self.put(h, at);
@@ -210,16 +223,9 @@ impl Sheet {
             let _ = ShowWindow(self.win, SW_SHOWNOACTIVATE);
         }
         self.put(h, at);
-        let fade = || -> Result<()> {
-            let c = self.root.Compositor()?;
-            let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrame(0.0, 0.0)?;
-            a.InsertKeyFrame(1.0, 1.0)?;
-            a.SetDuration(windows::Foundation::TimeSpan { Duration: 1_600_000 })?;
-            self.root.StartAnimation(h!("Opacity"), &a)
-        };
-        if fade().is_err() {
-            let _ = self.root.SetOpacity(1.0);
+        // It is painted a few pictures later.
+        unsafe {
+            SetTimer(Some(self.win), DONE, 70, None);
         }
         self.out = true;
     }
@@ -236,7 +242,7 @@ pub fn put(h: HWND) {
     match make(h, dpi) {
         Ok(mut s) => {
             let seen = Seen { over: h.0 as isize, sheet: s.win.0 as isize, ask: s.behind.ask(), shown: AtomicBool::new(visible(h.0 as isize)) };
-            s.aside();
+            s.aside(h);
             SHEETS.with(|all| {
                 if let Ok(mut all) = all.try_borrow_mut() {
                     all.insert(h.0 as isize, s);
@@ -249,10 +255,17 @@ pub fn put(h: HWND) {
 }
 pub fn take(h: HWND) {
     let was = SHEETS.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.remove(&(h.0 as isize))));
-    if was.is_some() {
+    if let Some(s) = &was {
+        if s.blurred {
+            frame::blur(h, false);
+        }
         list(|a| a.retain(|s| s.over != h.0 as isize));
     }
     drop(was);
+}
+/// Whether Windows blurs what is behind this window because its sheet is not there yet.
+pub fn waits(h: HWND) -> bool {
+    SHEETS.with(|s| s.try_borrow().is_ok_and(|s| s.get(&(h.0 as isize)).is_some_and(|s| s.blurred)))
 }
 /// What the window hears, so that the sheet can follow.
 pub fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) {
@@ -264,7 +277,7 @@ pub fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) {
             let Some(p) = (unsafe { (l.0 as *const WINDOWPOS).as_ref() }) else { return };
             with(h, |s| {
                 if !visible(h.0 as isize) {
-                    return s.hide();
+                    return s.hide(h);
                 }
                 let Some(at) = place(h) else { return };
                 let (moved, sized) = s.at.map_or((true, true), |o| ((o.0, o.1) != (at.0, at.1), (o.2, o.3) != (at.2, at.3)));
@@ -272,7 +285,7 @@ pub fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) {
                     Way::Aside => {
                         // Only another move makes it wait anew, not every click.
                         s.at = Some(at);
-                        s.aside();
+                        s.aside(h);
                     }
                     Way::Along => s.put(h, at),
                     // Perhaps it is above other windows now.
@@ -280,7 +293,7 @@ pub fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) {
                     Way::Stay => {}
                 }
                 if !s.out {
-                    s.aside();
+                    s.aside(h);
                 }
             });
         }
@@ -330,7 +343,6 @@ fn make(h: HWND, dpi: u32) -> Result<Sheet> {
             };
             let root = c.CreateContainerVisual()?;
             root.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
-            root.SetOpacity(0.0)?;
             let (lens, _) = liquid::lens(&c, &expr, &behind, k, Some(SOFT))?;
             lens.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
             root.Children()?.InsertAtTop(&lens)?;
@@ -339,12 +351,12 @@ fn make(h: HWND, dpi: u32) -> Result<Sheet> {
             geo.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(g.r, g.r)"))?)?;
             root.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
             target.SetRoot(&root)?;
-            Ok((behind, root, shape, target))
+            Ok((behind, shape, target))
         })();
         match made {
-            Ok((behind, root, shape, _target)) => {
+            Ok((behind, shape, _target)) => {
                 say!("a sheet under {h:?} at {dpi}");
-                Ok(Sheet { win, behind, root, shape, dpi, held: false, pulled: false, out: false, at: None, _target })
+                Ok(Sheet { win, behind, shape, dpi, held: false, pulled: false, out: false, blurred: false, at: None, _target })
             }
             Err(e) => {
                 let _ = DestroyWindow(win);

@@ -18,6 +18,7 @@ pub mod edit;
 pub mod feeds;
 pub mod focus;
 pub mod folders;
+pub mod gone;
 pub mod i18n;
 pub mod ics;
 pub mod layout;

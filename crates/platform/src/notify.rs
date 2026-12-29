@@ -2,9 +2,11 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::chats::Chats;
+use smooth_core::gone::Gone;
 use smooth_core::looks::Looks;
+use smooth_core::store;
 use smooth_core::toast::{face, lines, link, reply, Face, Reply};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::fs::File;
 use std::path::PathBuf;
@@ -69,13 +71,18 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
-/// from the last time.
-fn read(ids: &[u32], known: &[Note], chats: &mut Chats) -> Option<Vec<Note>> {
+/// from the last time. Also says when each of them came, with those that are `gone`.
+fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<(Vec<Note>, HashMap<u32, i64>)> {
     const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime, ifnull(n.Tag, '') || '/' || ifnull(n.\"Group\", '') FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
     let db = Db::open(&database()?)?;
-    let (mut out, mut there) = (vec![], vec![]);
+    let (mut out, mut there, mut came) = (vec![], vec![], HashMap::new());
     for id in ids {
         let Some([xml, sender, at, tag]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 4]>::try_from(r).ok()) else { continue };
+        let moment = at.parse::<i64>().unwrap_or(0);
+        came.insert(*id, moment);
+        if gone.has(*id, moment) {
+            continue;
+        }
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         let (body, reply) = (lines.join("\n"), reply(&xml));
@@ -84,7 +91,7 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats) -> Option<Vec<Note>> {
         let earlier = if tag == "/" || there.contains(&key) {
             vec![]
         } else {
-            let earlier = chats.look(&key, *id, at.parse().unwrap_or(0), &title, &body, reply.is_some());
+            let earlier = chats.look(&key, *id, moment, &title, &body, reply.is_some());
             there.push(key);
             earlier
         };
@@ -94,7 +101,7 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats) -> Option<Vec<Note>> {
             title,
             body,
             earlier,
-            at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
+            at: seconds(moment),
             face: face(&xml),
             link: link(&xml),
             reply: reply.filter(|_| crate::answer::possible(&sender)),
@@ -102,7 +109,11 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats) -> Option<Vec<Note>> {
         });
     }
     chats.tidy(&there.iter().map(String::as_str).collect::<Vec<_>>(), Instant::now());
-    Some(out)
+    Some((out, came))
+}
+/// Windows counts in ten-millionths of a second since 1601.
+fn seconds(moment: i64) -> i64 {
+    moment / 10_000_000 - 11_644_473_600
 }
 /// The official way, in case the other one stops working.
 fn ask(n: &UserNotification) -> Result<Note> {
@@ -125,23 +136,11 @@ fn ask(n: &UserNotification) -> Result<Note> {
         title,
         body: lines.join("\n"),
         earlier: vec![],
-        at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
+        at: seconds(n.CreationTime()?.UniversalTime),
         face: None,
         link: None,
         reply: None,
     })
-}
-
-/// Removing or clearing a notification through the listener does not always take: Windows keeps handing
-/// the same ones back, so they would reappear. We remember the ids the user got rid of and leave them out
-/// until Windows drops them for good. `present` are the ids it lists now; `cleared` means the user just
-/// cleared everything.
-fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
-    if cleared {
-        gone.extend(present.iter().copied());
-    }
-    // Once Windows forgets one, so do we, so a later notification may reuse its id.
-    gone.retain(|id| present.contains(id));
 }
 
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
@@ -155,10 +154,12 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut last: Vec<Note> = vec![];
         let mut late = 0;
         let mut seen: Option<HashSet<(u32, i64)>> = None;
-        // The ones the user removed or cleared, kept out until Windows stops listing them.
-        let mut gone: HashSet<u32> = HashSet::new();
-        // Still to be done, if the look right after it fails.
-        let mut cleared = false;
+        // The ones the user removed or cleared. Windows may still list them after a restart.
+        let file = crate::util::data_dir().join("cleared.json");
+        let mut gone: Gone = store::load(&file);
+        let keep = |g: &Gone| drop(store::save(&file, g));
+        // When those came that Windows listed the last time.
+        let mut came: HashMap<u32, i64> = HashMap::new();
         let mut looks = Looks::default();
         let mut chats = Chats::default();
         loop {
@@ -167,14 +168,19 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             match rx.recv_timeout(TURN) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
-                    gone.insert(id);
+                    if let Some(at) = came.get(&id) {
+                        gone.remove(id, *at);
+                        keep(&gone);
+                    }
                     chats.done(id);
                     looks.again();
                 }
                 Ok(Cmd::Clear) => {
                     let _ = l.ClearNotifications();
                     chats.clear();
-                    cleared = true;
+                    // Not those that came since the last look: nobody has seen them yet.
+                    gone.clear(came.values().copied().max().unwrap_or(0));
+                    keep(&gone);
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),
@@ -194,25 +200,29 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 continue;
             };
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
-            still_gone(&mut gone, &ids, cleared);
-            cleared = false;
-            let mut now = match read(&ids, &last, &mut chats) {
-                Some(v) => v,
+            let mut now = match read(&ids, &last, &mut chats, &gone) {
+                Some((v, c)) => {
+                    // One that is not written down yet is there the next time. If it never is, that is that.
+                    late = if c.len() < ids.len() && late < LATE { late + 1 } else { 0 };
+                    came = c;
+                    v
+                }
                 None if late < LATE => {
                     late += 1;
                     looks.again();
                     continue;
                 }
-                None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
+                None => {
+                    late = 0;
+                    came = (&list).into_iter().filter_map(|n| Some((n.Id().ok()?, n.CreationTime().ok()?.UniversalTime))).collect();
+                    let old = |n: &UserNotification| n.Id().is_ok_and(|i| came.get(&i).is_some_and(|at| gone.has(i, *at)));
+                    list.into_iter().filter(|n| !old(n)).filter_map(|n| ask(&n).ok()).collect()
+                }
             };
-            // One that is not written down yet is there the next time. If it never is, that is that.
-            late = if now.len() < ids.len() && late < LATE { late + 1 } else { 0 };
             if late > 0 {
                 looks.again();
             }
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
-            // Leave out the ones the user got rid of, so a closed panel stays cleared.
-            now.retain(|n| !gone.contains(&n.id));
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
             // A chat may put its next message under the same number.
             let ids: HashSet<(u32, i64)> = now.iter().map(|n| (n.id, if n.reply.is_some() { n.at } else { 0 })).collect();
@@ -232,34 +242,35 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
 mod tests {
     use super::*;
 
+    /// What Windows still lists stays away when the next one comes. Wants a `MYSHELL_HOME` of its own.
     #[test]
-    fn cleared_notifications_stay_gone_until_windows_drops_them() {
-        let mut gone = HashSet::new();
-        // The user clears while 1, 2 and 3 are listed: all are remembered.
-        still_gone(&mut gone, &[1, 2, 3], true);
-        assert_eq!(gone, HashSet::from([1, 2, 3]));
-        // Windows keeps handing the same ones back: still left out, so the reopened panel is empty.
-        still_gone(&mut gone, &[3, 2, 1], false);
-        assert_eq!(gone, HashSet::from([1, 2, 3]));
-        // Windows finally drops 2: forgotten, the other two stay out.
-        still_gone(&mut gone, &[1, 3], false);
-        assert_eq!(gone, HashSet::from([1, 3]));
-        // A genuinely new notification is not held back.
-        still_gone(&mut gone, &[1, 3, 4], false);
-        assert!(!gone.contains(&4));
-        // Once they all leave, nothing is remembered and an id may be reused.
-        still_gone(&mut gone, &[], false);
-        assert!(gone.is_empty());
-    }
-
-    #[test]
-    fn one_removed_notification_does_not_come_back() {
-        // The user dismissed 7 while 7 and 8 were listed.
-        let mut gone = HashSet::from([7]);
-        still_gone(&mut gone, &[7, 8], false);
-        assert!(gone.contains(&7), "held back while Windows still lists it");
-        still_gone(&mut gone, &[8], false);
-        assert!(gone.is_empty(), "forgotten once Windows drops it");
+    #[ignore]
+    fn cleared_ones_do_not_come_back_with_the_next() {
+        std::env::var_os("MYSHELL_HOME").expect("a folder for this test");
+        let l = UserNotificationListener::Current().unwrap();
+        let listed = || l.GetNotificationsAsync(NotificationKinds::Toast).unwrap().join().unwrap().into_iter().filter_map(|n| n.Id().ok()).collect::<Vec<_>>();
+        let there = listed();
+        let (_, came) = read(&there, &[], &mut Chats::default(), &Gone::default()).unwrap();
+        let mut gone = Gone::default();
+        gone.clear(came.values().copied().max().unwrap_or(0));
+        store::save(&crate::util::data_dir().join("cleared.json"), &gone).unwrap();
+        let (tx, rx) = channel();
+        let _to = start(std::sync::Arc::new(move |e| drop(tx.send(e))));
+        std::thread::sleep(Duration::from_secs(2));
+        let program: &HSTRING = h!("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let xml = windows::Data::Xml::Dom::XmlDocument::new().unwrap();
+        xml.LoadXml(h!("<toast><visual><binding template='ToastGeneric'><text>MyShell test</text><text>next</text></binding></visual><audio silent='true'/></toast>")).unwrap();
+        let t = ToastNotification::CreateToastNotification(&xml).unwrap();
+        t.SetTag(h!("myshell-next")).unwrap();
+        t.SetGroup(h!("test")).unwrap();
+        t.SetSuppressPopup(true).unwrap();
+        ToastNotificationManager::CreateToastNotifierWithId(program).unwrap().Show(&t).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        let still = listed().iter().filter(|i| there.contains(i)).count();
+        let shown: Vec<(usize, usize)> = rx.try_iter().map(|e| if let Event::All(v, _) = e { (v.iter().filter(|n| n.title == "MyShell test").count(), v.len()) } else { (0, 0) }).collect();
+        ToastNotificationManager::History().unwrap().RemoveGroupedTagWithId(h!("myshell-next"), h!("test"), program).unwrap();
+        println!("{} were there, {still} still are, shown (own, all): {shown:?}", there.len());
+        assert_eq!(shown.last(), Some(&(1, 1)));
     }
 
     /// Really tells Windows something, silently, and takes it back.

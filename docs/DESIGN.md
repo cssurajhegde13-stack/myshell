@@ -83,6 +83,8 @@ shows them again (`glass::wake`), a little later after something closed, because
 A lens draws the windows behind it once for each of its pieces, seen or not. So the picture behind (`behind.rs`) only has the windows
 that can be seen through the glass, and the bar has a picture of its own (`Both`).
 
+The blur of frosted and deep glass does not rest: without it the shade of all glass would change with every click.
+
 If Windows is set to show no animations, values jump and only short fades remain.
 
 ## Painting

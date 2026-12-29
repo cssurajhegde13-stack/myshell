@@ -190,7 +190,7 @@ pub struct Glass {
     tall: Cell<f32>,
 }
 
-/// How long clear and frosted glass take to turn soft again once they have arrived.
+/// How long clear and liquid glass take to turn soft again once they have arrived.
 const LOOK: Duration = Duration::from_millis(220);
 /// After something closed, the next thing is often opened at once. It would have to wait for the lenses if they were
 /// just coming back.
@@ -334,18 +334,8 @@ impl Glass {
         self.backdrop.SetOpacity(1.0)?;
         self.backdrop.SetIsVisible(true)?;
         if s.frost.is_some() || deep {
-            // The blur rests while a panel moves, like the edge of clear glass. Until it is back, what is behind is seen
-            // through the tint, in the same colours, and panels get something darker to be read on.
+            // The blur stays while a panel moves. Without it the shade of all glass would change with every click.
             self.tall.set(60.0 * scale);
-            self.backdrop.StartAnimation(h!("Opacity"), &self.expr(h!("s.look"))?)?;
-            self.backdrop.StartAnimation(h!("IsVisible"), &self.expr(h!("s.look > 0"))?)?;
-            let v = c.CreateSpriteVisual()?;
-            v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-            v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
-            v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Clamp((g.h - {}) / {}, 0, 1) * {} * (1 - s.look)", 60.0 * scale, 60.0 * scale, if deep { 0.5 } else { 0.3 })))?)?;
-            v.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid.alpha(1.0)))?)?;
-            self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
-            self.edge.borrow_mut().push(v.cast()?);
         }
         if let Some((_, glow)) = &s.frost {
             let v = c.CreateSpriteVisual()?;
@@ -775,7 +765,7 @@ impl Glass {
     }
 }
 
-/// Something moves for a while. The parts of clear and frosted glass that look at what is behind the window cost
+/// Something moves for a while. The parts of clear and liquid glass that look at what is behind the window cost
 /// half the pictures per second meanwhile, all of them, wherever they are: they rest until it is over.
 pub fn still(gfx: &Gfx, time: Duration) -> Result<()> {
     let end = Instant::now() + time;
