@@ -179,7 +179,8 @@ pub struct Marquee {
     _mask: Layer,
 }
 impl Marquee {
-    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle) -> Result<Marquee> {
+    /// Over and over; with `once` a single time in so many seconds, and then it stays at its end.
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle, once: Option<f32>) -> Result<Marquee> {
         let c = &gfx.compositor;
         // The edge on the left lies before the text, so its first letter is whole at rest.
         const SOFT: f32 = 8.0;
@@ -189,7 +190,9 @@ impl Marquee {
         let line = gfx.layer()?;
         line.paint(one + w, h, scale, |p| {
             p.text(text, rect(SOFT, 0.0, one, h), style);
-            p.text(text, rect(SOFT + one, 0.0, one, h), style);
+            if once.is_none() {
+                p.text(text, rect(SOFT + one, 0.0, one, h), style);
+            }
         })?;
         let mask = gfx.layer()?;
         mask.paint(w, h, scale, |p| {
@@ -206,12 +209,18 @@ impl Marquee {
         // Rest, pass by, rest again.
         let a = c.CreateScalarKeyFrameAnimation()?;
         let linear = c.CreateLinearEasingFunction()?;
-        let (rest, go) = (3.0, one / 32.0);
+        let (rest, go, far) = match once {
+            // The last letter comes to a stop before the soft edge.
+            Some(s) => ((s * 0.2).min(0.9), (s * 0.6).max(0.4), (one - 36.0 + SOFT - w * 0.9).max(0.0)),
+            None => (3.0, one / 32.0, one),
+        };
         a.InsertKeyFrame(0.0, 0.0)?;
         a.InsertKeyFrame(rest / (rest + go), 0.0)?;
-        a.InsertKeyFrameWithEasingFunction(1.0, -(one * scale).round(), &linear)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, -(far * scale).round(), &linear)?;
         a.SetDuration(span(Duration::from_secs_f32(rest + go)))?;
-        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        if once.is_none() {
+            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        }
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
         Ok(Marquee { visual, _text: line, _mask: mask })
     }

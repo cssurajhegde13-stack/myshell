@@ -145,7 +145,9 @@ impl App {
 
     /// Ask for the words of what plays, if they are to be shown and are not known yet.
     pub fn lyrics_wanted(&mut self) {
-        let Some(t) = self.st.track.as_ref().filter(|_| self.st.cfg.tools.lyrics && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Tool(Tool::Music))) else { return };
+        let open = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Tool(Tool::Music));
+        let cfg = &self.st.cfg.tools;
+        let Some(t) = self.st.track.as_ref().filter(|t| cfg.lyrics && (open || cfg.lyrics_pill && t.playing)) else { return };
         let (song, long) = ((t.title.clone(), t.artist.clone()), t.duration);
         if song.0.is_empty() {
             return;
@@ -211,13 +213,13 @@ impl App {
         }
         self.dirty |= topic::TOOLS | topic::MEDIA;
     }
+    /// Milliseconds until the next line.
+    pub fn verse_step(&self) -> Option<u64> {
+        self.st.verse_left().map(|s| (s * 1000.0) as u64 + 5)
+    }
     /// How long until the panel looks different: the next line, or the next second.
     pub fn music_step(&self) -> u64 {
-        let next = match (&self.st.lyrics.now, &self.st.track) {
-            (Lyrics::Timed(l), Some(t)) => lyrics::until_next(l, t.now()),
-            _ => None,
-        };
-        next.map_or(1000, |s| ((s * 1000.0) as u64 + 5).min(1000))
+        self.verse_step().map_or(1000, |ms| ms.min(1000))
     }
     pub fn downloads_came(&mut self, e: smooth_platform::downloads::Event) {
         self.st.downloads = e.now;

@@ -131,11 +131,15 @@ pub fn topics(w: &What) -> u32 {
 pub struct Key {
     shell: String,
     content: String,
+    /// One of the two sides of the same thing: what changes fades, the rest stands still.
+    side: bool,
 }
 
 /// How much of a surface a change replaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
+    /// The other side: fade over.
+    Side,
     /// The same list: paint in place.
     InPlace,
     /// The same panel, another list in it: the chrome stays, only the list cross-fades.
@@ -149,6 +153,8 @@ pub fn change(old: &Key, new: &Key) -> Change {
         Change::Page
     } else if old.content != new.content {
         Change::Content
+    } else if old.side != new.side {
+        Change::Side
     } else {
         Change::InPlace
     }
@@ -178,7 +184,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Tool(smooth_core::config::Tool::Tasks) => (format!("tasks{:?}", st.more.page), format!("{:?}", st.more.by)),
         w => (format!("{w:?}"), String::new()),
     };
-    Key { shell, content }
+    let side = matches!(w, What::Island(I::Pill)) && matches!(st.pill(), Pill::Media) && st.verse().is_some() && !st.near;
+    Key { shell, content, side }
 }
 
 /// Size in units of the interface, before scaling.

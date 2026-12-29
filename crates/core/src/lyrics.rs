@@ -60,6 +60,10 @@ pub fn line_at(all: &[Line], t: f64) -> Option<usize> {
     // A little early, so that it can be read before it is heard.
     all.iter().rposition(|l| l.at <= t + 0.15)
 }
+/// What the pill shows at `t`. A note stands for a break, and for the time before anybody sings.
+pub fn verse(all: &[Line], t: f64) -> &str {
+    line_at(all, t).map(|i| all[i].text.trim()).filter(|x| !x.is_empty()).unwrap_or("♪")
+}
 /// Seconds until the next line.
 pub fn until_next(all: &[Line], t: f64) -> Option<f64> {
     all.iter().map(|l| l.at - 0.15 - t).find(|d| *d > 0.0)
@@ -449,6 +453,14 @@ mod tests {
         assert_eq!((s.len(), s[0], s[1].1, s[4].0), (5, (5.0, 5.4, 0, 4), 5.6, 7.0));
         assert!(s[4].1 > 7.0 && s[4].1 <= 8.0);
         assert!(sweep(&l[1], None).is_empty());
+    }
+    #[test]
+    fn the_pill_shows_one_line_or_a_note() {
+        let l = breaks(file(FILE));
+        assert_eq!([verse(&l, 1.0), verse(&l, 10.0), verse(&[], 3.0)], ["♪"; 3]);
+        assert_eq!(verse(&l, 5.0), l[1].text);
+        // A little early, like in the panel.
+        assert_eq!(verse(&l, 19.9), l[3].text);
     }
     #[test]
     fn a_long_break_is_a_line_of_its_own() {

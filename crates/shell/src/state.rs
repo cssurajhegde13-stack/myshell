@@ -648,6 +648,8 @@ pub struct State {
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    /// The pointer is on the pill.
+    pub near: bool,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
@@ -785,6 +787,7 @@ impl State {
             track: None,
             players: vec![],
             cover: None,
+            near: false,
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
@@ -968,6 +971,21 @@ impl State {
             all
         } else {
             own
+        }
+    }
+    /// Seconds until the next line.
+    pub fn verse_left(&self) -> Option<f32> {
+        match (&self.lyrics.now, &self.track) {
+            (smooth_core::lyrics::Lyrics::Timed(l), Some(t)) => smooth_core::lyrics::until_next(l, t.now()).map(|s| s as f32),
+            _ => None,
+        }
+    }
+    /// The line that is being sung, if the pill is to show it.
+    pub fn verse(&self) -> Option<&str> {
+        let t = self.track.as_ref().filter(|t| t.playing && self.cfg.tools.lyrics && self.cfg.tools.lyrics_pill)?;
+        match &self.lyrics.now {
+            smooth_core::lyrics::Lyrics::Timed(all) if self.lyrics.song.0 == t.title && self.lyrics.song.1 == t.artist => Some(smooth_core::lyrics::verse(all, t.now())),
+            _ => None,
         }
     }
     pub fn pill(&self) -> Pill {

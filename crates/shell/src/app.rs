@@ -103,6 +103,8 @@ pub enum Tick {
     /// An alarm has rung long enough.
     Hush,
     Lyrics,
+    /// The next line in the pill.
+    Verse,
     /// How full are the batteries of wireless devices?
     Devices,
 }
@@ -496,6 +498,10 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        let near = matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _)));
+        if std::mem::replace(&mut self.st.near, near) != near && self.st.verse().is_some() {
+            self.dirty |= topic::MEDIA;
+        }
         if self.dirty != 0 {
             let on: Vec<_> = self.st.doing().map(|d| d.0).collect();
             self.st.since.look(on, Instant::now());
@@ -591,6 +597,11 @@ impl App {
             self.after(Tick::Second, 1002 - self.st.desk.watch.time().subsec_millis() as u64);
         } else if home && playing {
             self.after(Tick::Second, 1000);
+        }
+        let sings = self.visible && !self.game && !self.st.near && matches!(self.st.pill(), Pill::Media) && self.st.verse().is_some();
+        match self.verse_step().filter(|_| sings) {
+            Some(ms) => self.later(Tick::Verse, ms),
+            None => self.cancel(Tick::Verse),
         }
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -700,6 +711,7 @@ impl App {
             Tick::Cover => taskbar::cover_again(),
             Tick::Hush => self.hush(false),
             Tick::Lyrics => self.lyrics_ask(),
+            Tick::Verse => self.dirty |= topic::MEDIA,
             Tick::Devices => self.devices_look(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {

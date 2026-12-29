@@ -322,7 +322,13 @@ impl App {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
         } else if self.shown.panel.is_none() && !self.seen_enough && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.to_peek(&s.0) || self.to_list(&s.0)) {
-            self.after(Tick::Tip, if calling { rest } else { 350 });
+            // Under the line of a song are the buttons: time to get to them.
+            let rest = match self.st.verse() {
+                _ if calling => rest,
+                Some(_) => 1000,
+                None => 350,
+            };
+            self.after(Tick::Tip, rest);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }

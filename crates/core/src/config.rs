@@ -428,6 +428,8 @@ pub struct Tools {
     pub remind: bool,
     /// Ask lrclib.net for the words of what plays.
     pub lyrics: bool,
+    /// The line that is being sung stands in the pill.
+    pub lyrics_pill: bool,
     /// Show a call in the pill.
     pub calls: bool,
     /// The address of the mailbox to read; empty for none. Its password is in the Windows vault.
@@ -459,6 +461,7 @@ impl Default for Tools {
             wheel: true,
             remind: true,
             lyrics: false,
+            lyrics_pill: true,
             calls: true,
             mail: String::new(),
             mail_tell: true,

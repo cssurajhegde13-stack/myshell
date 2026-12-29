@@ -701,20 +701,21 @@ pub fn choose_picture(link: &Link) {
         }
     });
 }
-/// First the one recording of this length, which comes at once. Then all of them, which takes lrclib.net many seconds:
-/// somebody may have written down when each word is sung.
+/// The one recording of this length, and all of them, since somebody may have written down when each word is sung.
+/// lrclib.net takes one second for an answer or twenty, so both are asked for at once and shown as they come.
 pub fn lyrics(link: &Link, song: (String, String), long: f64) {
     use smooth_core::lyrics::{exact, searches, versions};
     /// How far the length may be off when only the title says that it is this song.
     const SURE: f64 = 3.0;
     let link = link.clone();
     thread("lyrics", move || {
-        let quick = exact(&song.0, &song.1, long).and_then(|u| os::web::get(&u).ok()).map_or(vec![], |j| versions(&j));
-        let enough = quick.iter().any(|v| v.by_word());
-        link.send(Msg::Lyrics(song.clone(), quick, enough.then_some(true)));
-        if enough {
-            return;
-        }
+        let one = exact(&song.0, &song.1, long).map(|u| {
+            let (link, song) = (link.clone(), song.clone());
+            std::thread::spawn(move || {
+                let found = os::web::get_slow(&u).map_or(vec![], |j| versions(&j));
+                link.send(Msg::Lyrics(song, found, None));
+            })
+        });
         let mut answered = true;
         for (url, sure) in searches(&song.0, &song.1) {
             let ask = || os::web::get_slow(&url).map(|j| versions(&j));
@@ -728,9 +729,12 @@ pub fn lyrics(link: &Link, song: (String, String), long: f64) {
             };
             found.retain(|v| sure || long > 0.0 && (v.long - long).abs() <= SURE);
             if !found.is_empty() {
-                return link.send(Msg::Lyrics(song, found, Some(true)));
+                link.send(Msg::Lyrics(song.clone(), found, None));
+                break;
             }
         }
+        // Only when both are back is it certain that there is nothing.
+        let _ = one.map(|t| t.join());
         link.send(Msg::Lyrics(song, vec![], Some(answered)));
     });
 }

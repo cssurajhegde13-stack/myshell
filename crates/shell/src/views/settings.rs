@@ -482,7 +482,10 @@ fn rows(l: &mut List, p: Page) {
             l.section("Calls");
             l.toggle("Calls in the pill", "Discord, Teams, Zoom, WhatsApp and others: microphone, sound, hang up", cfg.tools.calls, |c| c.tools.calls ^= true);
             l.section("Music");
-            l.toggle("Lyrics", "While the music panel is open, lrclib.net is asked for the title, artist and length", cfg.tools.lyrics, |c| c.tools.lyrics ^= true);
+            l.toggle("Lyrics", "lrclib.net is told the title, artist and length of what plays, and knows the words", cfg.tools.lyrics, |c| c.tools.lyrics ^= true);
+            if cfg.tools.lyrics {
+                l.toggle("Lyrics in the pill", "The line that is being sung. Point at it for the buttons", cfg.tools.lyrics_pill, |c| c.tools.lyrics_pill ^= true);
+            }
             l.section("Bar");
             l.toggle("Mouse wheel over an app", "Changes the volume of that app only", cfg.tools.wheel, |c| c.tools.wheel ^= true);
         }

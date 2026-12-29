@@ -5,7 +5,7 @@ use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::entry::{fill, Coming, Part, Rise, Soft, Strip};
 use smooth_compose::glass::{fade, go, scale, still, zoom};
-use smooth_compose::painter::Log;
+use smooth_compose::painter::{Log, TextStyle};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Sung, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -20,6 +20,20 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
+
+/// A line of a song: in its place, or passing by.
+enum Verse {
+    Still(Layer),
+    Passing(Marquee),
+}
+impl Verse {
+    fn visual(&self) -> &SpriteVisual {
+        match self {
+            Verse::Still(l) => &l.visual,
+            Verse::Passing(m) => &m.visual,
+        }
+    }
+}
 
 /// What painting needs to know.
 pub struct Cx<'a> {
@@ -431,6 +445,7 @@ pub struct Page {
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
+    verse: Option<(Rect, String, TextStyle, Verse)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -462,6 +477,7 @@ impl Page {
             caret: None,
             wave: None,
             marquee: None,
+            verse: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -476,6 +492,74 @@ impl Page {
         if let Ok(v) = v.cast::<Visual>() {
             let _ = self.root.Children().and_then(|c| c.Remove(&v));
         }
+    }
+
+    /// The line that was sung leaves upwards, and the next one follows it.
+    fn verse(&mut self, cx: &Cx) -> Result<()> {
+        let k = cx.scale;
+        let new = self.out.verse.clone();
+        let words = |v: Option<(Rect, &String)>| v.map(|(r, t)| (r, t.clone()));
+        let was = self.verse.take();
+        let same = words(new.as_ref().map(|n| (n.0, &n.1))) == words(was.as_ref().map(|w| (w.0, &w.1)));
+        let mut delay = Duration::ZERO;
+        let mut kept = None;
+        if let Some(w) = was {
+            if same {
+                kept = Some(w);
+            } else {
+                let out = cx.motion.content_out();
+                let y = px(w.0, k).y;
+                go(w.3.visual(), h!("Offset.Y"), None, y - 3.0 * k, cx.motion.follow(), Duration::ZERO)?;
+                fade(w.3.visual(), None, 0.0, out, Duration::ZERO)?;
+                self.gone.push((self.root.clone(), w.3.visual().cast()?, Instant::now() + out));
+                delay = out;
+            }
+        }
+        let Some((r, text, style, pass)) = new else { return Ok(()) };
+        let at = px(r, k);
+        let fresh = kept.is_none();
+        let verse = match (kept, pass) {
+            // One that passes by is not begun again; its colour is as old as the line.
+            (Some(v), _) if matches!(v.3, Verse::Passing(_)) || v.2 == style => {
+                self.verse = Some(v);
+                return Ok(());
+            }
+            (None, Some(time)) => Verse::Passing(Marquee::new(cx.gfx, at, k, &text, style, Some(time))?),
+            (kept, _) => {
+                let layer = match kept {
+                    Some((.., Verse::Still(l))) => l,
+                    _ => cx.gfx.layer()?,
+                };
+                layer.paint(r.w, r.h, k, |p| p.text(&text, rect(0.0, 0.0, r.w, r.h), style))?;
+                if fresh {
+                    layer.visual.SetOffset(Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
+                }
+                Verse::Still(layer)
+            }
+        };
+        if fresh {
+            let v = verse.visual();
+            self.root.Children()?.InsertAtTop(v)?;
+            go(v, h!("Offset.Y"), Some(at.y + 6.0 * k), at.y, cx.motion.follow(), delay)?;
+            fade(v, Some(0.0), 1.0, cx.motion.reveal(), delay)?;
+        }
+        self.verse = Some((r, text, style, verse));
+        Ok(())
+    }
+
+    /// What is painted next fades in over what is there now. Where both are alike nothing seems to happen.
+    fn turn_over(&mut self, cx: &Cx) -> Result<()> {
+        if let Some(c) = self.coming.take() {
+            c.finish()?;
+        }
+        let new = cx.gfx.layer()?;
+        self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
+        let old = std::mem::replace(&mut self.chrome, new);
+        let time = cx.motion.reveal();
+        fade(&self.chrome.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
+        fade(&old.visual, None, 0.0, time, time.mul_f32(0.4))?;
+        self.gone.push((self.root.clone(), old.visual.cast()?, Instant::now() + time.mul_f32(1.4)));
+        Ok(())
     }
 
     /// The list that was there fades out under the new one, then goes.
@@ -539,7 +623,12 @@ impl Page {
                     c.hide(&caret.visual.cast()?)?;
                 }
                 // What moves by itself is not painted, but belongs to the page.
-                let own = [self.ring.as_ref().map(|f| f.visual.cast::<Visual>()), self.wave.as_ref().map(|w| w.2.visual.cast()), self.marquee.as_ref().map(|m| m.2.visual.cast())];
+                let own = [
+                    self.ring.as_ref().map(|f| f.visual.cast::<Visual>()),
+                    self.wave.as_ref().map(|w| w.2.visual.cast()),
+                    self.marquee.as_ref().map(|m| m.2.visual.cast()),
+                    self.verse.as_ref().map(|v| v.3.visual().cast()),
+                ];
                 for v in own.into_iter().flatten() {
                     fade(&v?, Some(0.0), 1.0, cx.motion.reveal(), cx.motion.cue(e.lead + e.pace * 90.0))?;
                 }
@@ -637,7 +726,7 @@ impl Page {
                     if let Some(m) = self.marquee.take() {
                         self.drop_part(&m.2.visual);
                     }
-                    let m = Marquee::new(cx.gfx, r, k, &t, s)?;
+                    let m = Marquee::new(cx.gfx, r, k, &t, s, None)?;
                     kids.InsertAtTop(&m.visual)?;
                     self.marquee = Some((r, t, m));
                 }
@@ -648,6 +737,7 @@ impl Page {
                 }
             }
         }
+        self.verse(cx)?;
         match self.out.caret {
             Some(r) => {
                 if self.caret.is_none() {
@@ -1123,7 +1213,11 @@ impl Surface {
             let was = std::mem::replace(&mut self.page, next);
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));
-        } else if sized || other || dirty & views::topics(what) != 0 {
+        } else if sized || other || change == views::Change::Side || dirty & views::topics(what) != 0 {
+            if change == views::Change::Side {
+                self.key = key;
+                self.page.turn_over(cx)?;
+            }
             self.page.paint(cx, &self.glass, what, r, false, None)?;
         }
         self.rect = r;

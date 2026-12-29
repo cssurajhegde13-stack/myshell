@@ -469,7 +469,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
-                if mode != "music" {
+                if mode.starts_with("sung") {
+                    use smooth_core::lyrics::{Line, Lyrics};
+                    let text = match mode.strip_prefix("sung").unwrap_or("") {
+                        "-long" => "A longer line of a made-up song that has to be written smaller",
+                        "-longer" => "A line of a made-up song that is so long that it cannot be written small enough by any means",
+                        "-break" => "",
+                        _ => "A line of a made-up song",
+                    };
+                    st.near = mode == "sung-near";
+                    (st.cfg.tools.lyrics, st.cfg.tools.lyrics_pill) = (true, true);
+                    if let Some(t) = &st.track {
+                        st.lyrics.song = (t.title.clone(), t.artist.clone());
+                    }
+                    st.lyrics.now = Lyrics::Timed(vec![Line { at: 0.0, text: text.into(), ..Default::default() }]);
+                } else if mode != "music" {
                     st.track = None;
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
@@ -716,6 +730,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             }
         }
         if let Some((r, t, s)) = &out.marquee {
+            p.text(t, *r, *s);
+        }
+        if let Some((r, t, s, _)) = &out.verse {
             p.text(t, *r, *s);
         }
         if let Some(r) = out.caret {

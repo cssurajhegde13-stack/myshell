@@ -766,6 +766,26 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+/// How much room a line of a song has in the pill.
+const VERSE: f32 = 236.0;
+
+/// What plays, small, over the line that is being sung.
+fn verse(ui: &mut Ui, r: Rect, line: &str) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(t) = &st.track else { return };
+    let w = ui.p.measure(&t.title, 11.0, 600).ceil() + 1.0;
+    let w = if t.artist.is_empty() { r.w } else { w.min(r.w * 0.66) };
+    ui.text(&t.title, rect(r.x, 6.0, w, 16.0), 11.0, 600, c.text.alpha(0.78));
+    ui.text(&t.artist, rect(r.x + w + 7.0, 6.0, (r.w - w - 7.0).max(0.0), 16.0), 11.0, 500, c.dim);
+    // A long line is written a little smaller, and a very long one passes by while it is sung.
+    let fits = 13.5 * r.w / (ui.p.measure(line, 13.5, 700) + 2.0);
+    let size = if fits < 12.0 { 13.0 } else { fits.min(13.5) };
+    let pass = (fits < 12.0 && st.look.animations).then(|| st.verse_left().unwrap_or(4.0));
+    let col = music_color(st);
+    let col = if c.dark { smooth_core::color::readable(col).mix(Color::WHITE, 0.2) } else { col.mix(c.text, 0.45) };
+    ui.out.verse = Some((rect(r.x, 21.0, r.w, 19.0), line.into(), Ui::style(size, 700, col, Align::Left), pass));
+}
+
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
@@ -813,8 +833,17 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(10.0);
+            if let Some(line) = st.verse().filter(|_| !st.near) {
+                f.add(VERSE, |ui, r| verse(ui, r, line));
+                f.gap(8.0);
+                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+                f.gap(16.0);
+                return;
+            }
+            let sung = st.verse().is_some();
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            // As wide as with the line, so that nothing moves away from the pointer.
+            let shown = if sung { VERSE + 34.0 - 128.0 } else { w.clamp(60.0, 210.0) };
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
                 let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
@@ -840,11 +869,15 @@ fn pill(f: &mut Flow, st: &State) {
                         ui.icon_button(r, glyph, label, Act::Media(cmd)).tip = Some(label.into());
                     } else {
                         ui.p.icon(glyph, r, 15.0, c.dim.alpha(0.35));
+                        // Nothing to press, but not a part of the pill that opens something either.
+                        ui.spot(r, label, 0.0, Act::None).glow = None;
                     }
                 });
             }
-            f.gap(8.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            if !sung {
+                f.gap(8.0);
+                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            }
             f.gap(16.0);
         }
         Pill::Timer => {

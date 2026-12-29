@@ -186,6 +186,8 @@ pub struct Out {
     pub centre: Option<Rect>,
     /// The line of the scrolled part that is being sung.
     pub sung: Option<smooth_compose::parts::Line>,
+    /// A line that makes way for the next one. One that is too long passes by once, in so many seconds.
+    pub verse: Option<(Rect, String, TextStyle, Option<f32>)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
