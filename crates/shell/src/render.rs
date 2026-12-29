@@ -265,6 +265,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "quick-awake" => {
+            st.awake = Some(smooth_core::awake::Awake::new(4, os::util::now()));
+            What::Quick(Quick::Main)
+        }
+        "power-awake" => {
+            st.awake = Some(smooth_core::awake::Awake::new(1, os::util::now()));
+            What::Quick(Quick::Power)
+        }
+        "sketch" | "sketch-hide" => {
+            sketch(st, name == "sketch-hide");
+            What::Sketch
+        }
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
@@ -413,6 +425,42 @@ fn copy(st: &mut State) {
     if let Some(i) = st.stash.items.iter().find(|i| i.shot()) {
         st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false });
     }
+}
+
+/// A picture with one of everything on it.
+fn sketch(st: &mut State, hide: bool) {
+    use smooth_core::sketch::Tool;
+    let path = r"C:\Windows\Web\Screen\img104.jpg".to_string();
+    let Ok(p) = os::image::load(&path, 1920) else { return };
+    let mut d = Drawing::new(path, &p);
+    let s = &mut d.sketch;
+    let (w, h) = (s.w, s.h);
+    for (tool, color, a, b) in
+        [(Tool::Box, 0, (0.08, 0.12), (0.34, 0.4)), (Tool::Arrow, 0, (0.55, 0.55), (0.36, 0.42)), (Tool::Marker, 2, (0.1, 0.8), (0.4, 0.82)), (Tool::Hide, 0, (0.62, 0.1), (0.9, 0.38))]
+    {
+        (s.tool, s.color) = (tool, color);
+        s.press((a.0 * w, a.1 * h));
+        s.drag((b.0 * w, b.1 * h));
+        s.lift();
+    }
+    (s.tool, s.color) = (Tool::Pen, 4);
+    s.press((w * 0.62, h * 0.8));
+    for i in 1..60 {
+        let t = i as f32 / 60.0;
+        s.drag((w * (0.62 + 0.28 * t), h * (0.8 + 0.06 * (t * 18.0).sin())));
+    }
+    s.lift();
+    if hide {
+        s.tool = Tool::Hide;
+    } else {
+        (s.tool, s.color) = (Tool::Text, 0);
+        s.press((w * 0.56, h * 0.57));
+        s.write("Look here");
+        st.drafts.insert(Field::Sketch, TextBox::new("Look here"));
+        st.field = Some(Field::Sketch);
+    }
+    d.picture = Some(Bitmap::new(p.w, p.h, p.bgra));
+    st.drawing = Some(d);
 }
 
 /// The parts of views, each in a file of its own and without the glass, for putting them together elsewhere.

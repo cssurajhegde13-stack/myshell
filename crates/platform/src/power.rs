@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Power::*;
+use windows::Win32::System::Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0};
 use windows::Win32::System::IO::DeviceIoControl;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,6 +136,33 @@ pub fn schemes(post: Post<(Option<Mode>, Vec<Plan>)>) -> Sender<Pick> {
         }
     });
     tx
+}
+
+/// As long as this lives, the computer does not fall asleep by itself. The screen may still go dark.
+/// Closing the lid and the power button do what they always do.
+pub struct Awake(HANDLE);
+impl Awake {
+    pub fn new(why: &str) -> Option<Awake> {
+        let mut why: Vec<u16> = why.encode_utf16().chain([0]).collect();
+        unsafe {
+            let c = REASON_CONTEXT { Version: 0, Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING, Reason: REASON_CONTEXT_0 { SimpleReasonString: PWSTR(why.as_mut_ptr()) } };
+            let a = Awake(PowerCreateRequest(&c).ok()?);
+            // Computers that sleep like a phone want the second one too.
+            let ok = PowerSetRequest(a.0, PowerRequestSystemRequired).is_ok();
+            let _ = PowerSetRequest(a.0, PowerRequestExecutionRequired);
+            ok.then_some(a)
+        }
+    }
+}
+impl Drop for Awake {
+    fn drop(&mut self) {
+        unsafe {
+            for r in [PowerRequestExecutionRequired, PowerRequestSystemRequired] {
+                let _ = PowerClearRequest(self.0, r);
+            }
+            let _ = CloseHandle(self.0);
+        }
+    }
 }
 
 /// One screen whose brightness can be changed, 0–1.

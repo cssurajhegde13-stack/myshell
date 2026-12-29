@@ -1,6 +1,7 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
 pub mod agents;
 pub mod alarm;
+pub mod awake;
 pub mod bubble;
 pub mod calc;
 pub mod calls;
@@ -26,6 +27,7 @@ pub mod removal;
 pub mod search;
 pub mod sets;
 pub mod since;
+pub mod sketch;
 pub mod stash;
 pub mod store;
 pub mod tasks;

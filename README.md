@@ -44,6 +44,11 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 - Windows that share the screen, six styles of Alt+Tab, the mouse wheel over an app for its own volume
 - Calls in the pill: microphone, sound, devices, hang up
 - Ready-made looks and a picture behind the panels
+- Drawing on a screenshot in the open pill: pen, highlighter, arrow, box, text, and squares over what nobody should see
+- Copying the words out of a picture or a part of the screen, with the text recognition of Windows; nothing leaves the computer
+- Stay awake: the computer does not fall asleep for one hour, four hours, or until it is switched off
+
+The last three were inspired by [Pilune](https://github.com/JunnDung/pilune) (GPL-3.0).
 
 ## What it does
 

@@ -175,7 +175,12 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
-            Act::Edit(p) => self.draw_on(p),
+            Act::Edit(p) => self.draw_on(p, at.monitor),
+            Act::EditOutside(p) => self.draw_outside(p),
+            Act::Draw(d) => self.sketch_do(d),
+            Act::Words(p) => self.read_words(p),
+            Act::ScreenWords => self.read_screen(at),
+            Act::Awake(hours) => self.stay_awake(hours.map(|h| smooth_core::awake::Awake::new(h, util::now()))),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
                     i.pinned ^= true;
@@ -563,7 +568,7 @@ impl App {
             Field::Mail => self.set_field(Some(Field::MailKey)),
             Field::MailKey => self.mail_join(),
             Field::Reply => self.reply_send(text),
-            Field::Note | Field::NoteFind => {}
+            Field::Note | Field::NoteFind | Field::Sketch => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

@@ -11,6 +11,8 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+/// The part about staying awake in the power panel.
+const AWAKE: f32 = 28.0 + 40.0 + 22.0 + 10.0;
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -57,12 +59,14 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 3.0 * 62.0 + 2.0 * 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + atmos_height(st) + 44.0 + session_height(st)).min(620.0),
-        Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
+        Quick::Power => {
+            PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + AWAKE + 28.0 + st.plans.len() as f32 * 42.0 + 44.0
+        }
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -190,6 +194,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
+    a.cut_top(8.0);
+    let row = a.cut_top(62.0).columns(2, 8.0);
+    let on = st.awake.is_some();
+    wide(ui, row[0], g::CUP, "Stay awake", &awake(st), on, Act::Awake((!on).then_some(0)), Some(Act::Open(What::Quick(Quick::Power))));
+    wide(ui, row[1], g::TEXT, "Copy text", "From the screen", false, Act::ScreenWords, None);
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
@@ -242,6 +251,15 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
         foot.cut_left(6.0);
         ui.text(&tr("{} is listening").replace("{}", &st.app_name(m)), foot, 12.5, 400, c.dim);
+    }
+}
+
+/// Until when the computer stays awake.
+fn awake(st: &State) -> String {
+    match st.awake {
+        None => tr("Off").into(),
+        Some(a) if a.hours == 0 => tr("On").into(),
+        Some(a) => format!("Until {}", st.clock(smooth_core::date::minutes(smooth_platform::util::to_local(a.until)))),
     }
 }
 
@@ -345,6 +363,24 @@ fn power(ui: &mut Ui, mut a: Rect) {
         ui.segments(a.cut_top(40.0), &items);
         a.cut_top(12.0);
     }
+    ui.text("Stay awake", a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+    let now = st.awake.map(|a| a.hours);
+    let mut items = vec![(tr("Off").to_string(), now.is_none(), Act::Awake(None))];
+    items.extend(smooth_core::awake::HOURS.map(|h| {
+        let label = match h {
+            0 => "No limit".into(),
+            1 => "1 hour".into(),
+            h => format!("{h} hours"),
+        };
+        (label, now == Some(h), Act::Awake(Some(h)))
+    }));
+    ui.segments(a.cut_top(40.0), &items);
+    let note = match st.awake {
+        Some(a) if a.hours > 0 => format!("{}. The screen may still turn off", awake(st)),
+        _ => "The screen may still turn off. Closing the lid still counts".into(),
+    };
+    ui.text(&note, a.cut_top(22.0).inset(4.0, 0.0), 11.5, 400, c.faint);
+    a.cut_top(10.0);
     ui.text(tr("Plan"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
     for p in &st.plans {
         let r = a.cut_top(42.0).inset(0.0, 2.0);

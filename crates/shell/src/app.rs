@@ -12,6 +12,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::behind::Ask;
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::awake::Awake;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Tool};
 use smooth_core::edit::TextBox;
@@ -242,6 +243,11 @@ pub struct App {
     bubble: (isize, smooth_core::bubble::Bubble),
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
+    /// Since when a screenshot is waited for whose words are wanted, and when the last one came.
+    pub reading: Option<Instant>,
+    pub read: Option<Instant>,
+    /// Keeps the computer awake.
+    awake: Option<power::Awake>,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
@@ -354,6 +360,9 @@ impl App {
             shots: Default::default(),
             bubble: Default::default(),
             sketch: None,
+            reading: None,
+            read: None,
+            awake: None,
             taking: None,
             reveal: false,
             apps_at: None,
@@ -386,6 +395,7 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        a.awake_again();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
@@ -592,6 +602,7 @@ impl App {
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
+                self.awake_over();
                 self.screen_time();
                 self.desk_look();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
@@ -1096,6 +1107,10 @@ impl App {
                 self.dirty |= topic::STATS;
             }
             Msg::Copied(c) => self.copied(c),
+            Msg::PictureOpen(path, monitor, p) => self.picture_came(path, monitor, p),
+            Msg::Drawn(c) => self.drawn(c),
+            Msg::PictureSaved(r) => self.picture_saved(r),
+            Msg::Words(w) => self.words_came(w),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
@@ -1693,6 +1708,38 @@ impl App {
         }
         power_source_changed(before, b)
     }
+    /// Keep the computer from falling asleep, or let it sleep again.
+    pub fn stay_awake(&mut self, to: Option<Awake>) {
+        self.awake = to.and_then(|_| power::Awake::new("Stay awake is on in MyShell"));
+        if to.is_some() && self.awake.is_none() {
+            self.say("Stay awake", tr("Windows did not allow it"));
+        }
+        self.st.awake = to.filter(|_| self.awake.is_some());
+        let kept = file("awake.json");
+        match &self.st.awake {
+            Some(a) => {
+                let _ = store::save(&kept, a);
+            }
+            None => {
+                let _ = std::fs::remove_file(kept);
+            }
+        }
+        self.dirty |= topic::POWER;
+    }
+    /// It was on when this program ended.
+    fn awake_again(&mut self) {
+        let kept = file("awake.json");
+        if kept.exists() {
+            let a: Awake = store::load(&kept);
+            self.stay_awake(Some(a).filter(|a| !a.over(util::now())));
+        }
+    }
+    fn awake_over(&mut self) {
+        if self.st.awake.is_some_and(|a| a.over(util::now())) {
+            self.stay_awake(None);
+            self.say("Stay awake has ended", "The computer may fall asleep again");
+        }
+    }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);
         let _ = self.to.light.send(power::Cmd::Refresh);
@@ -1768,6 +1815,9 @@ impl App {
         // From one tool to the next the dock stays open, so nothing is closed that would do this.
         if fresh && self.panel() == Some(&What::Tool(Tool::Notes)) {
             self.note_leave();
+        }
+        if fresh && self.panel() == Some(&What::Sketch) {
+            self.sketch_leave();
         }
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
@@ -1882,6 +1932,9 @@ impl App {
         }
         if p.what == What::Tool(Tool::Notes) {
             self.note_leave();
+        }
+        if p.what == What::Sketch {
+            self.sketch_leave();
         }
         self.commit_field();
         self.set_field(None);

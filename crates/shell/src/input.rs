@@ -41,6 +41,8 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// Drawing on the picture that is there.
+    Draw(Rect),
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -177,6 +179,10 @@ impl App {
                 self.drag_island(n, i, x);
             }
             Grab::Window => {}
+            Grab::Draw(r) => {
+                let r = *r;
+                self.sketch_drag(r, x, y);
+            }
         }
     }
 
@@ -256,7 +262,11 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        win::cursor(match &spot {
+            Some(s) if s.role == Role::Field => win::Shape::Text,
+            Some(s) => crate::sketch::shape(&s.act),
+            None => win::Shape::Arrow,
+        });
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
             if self.switch_cursor.is_none() {
@@ -425,6 +435,10 @@ impl App {
                 self.place_caret(n, slot, *f, (x, y), win::held(VK_SHIFT));
                 Grab::Text(*f, slot)
             }
+            (a, Button::Left) if crate::sketch::is_canvas(slot, a) => {
+                self.sketch_press(r, x, y);
+                Grab::Draw(r)
+            }
             _ => {
                 if button == Button::Left && matches!(slot, Slot::Bar(_)) {
                     self.squeeze(n, slot, true);
@@ -517,6 +531,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Draw(_) => self.sketch_lift(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -549,6 +564,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Text(..) => {}
+            Grab::Draw(_) => self.sketch_lift(),
         }
     }
 
@@ -842,6 +858,7 @@ impl App {
             Field::Clips => self.first_clip(),
             Field::Note => self.note_edited(),
             Field::Calc => self.calc_edited(),
+            Field::Sketch => self.sketch_written(),
             _ => {}
         }
     }
@@ -863,7 +880,7 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        if !menu && self.desk_key(k, ctrl, shift) {
+        if !menu && (self.sketch_key(k, ctrl, shift) || self.desk_key(k, ctrl, shift)) {
             self.key_used = true;
             return;
         }

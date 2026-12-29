@@ -125,6 +125,16 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
         copy_out(&f, &d.GetFrame(0)?.cast()?, max)
     }
 }
+/// In another size, also a larger one.
+pub fn stretch(p: &Pixels, w: u32, h: u32) -> Result<Pixels> {
+    unsafe {
+        let f = wic()?;
+        let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
+        let s = f.CreateBitmapScaler()?;
+        s.Initialize(&bmp, w, h, WICBitmapInterpolationModeHighQualityCubic)?;
+        copy_out(&f, &s.cast()?, 0)
+    }
+}
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
     unsafe {
         let f = wic()?;

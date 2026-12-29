@@ -32,6 +32,8 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// Drawing on a picture.
+    Sketch,
     /// Answering a notification.
     Reply,
     /// The whole message, while the pointer is on it.
@@ -141,6 +143,8 @@ pub enum Field {
     MailKey,
     /// The answer to a notification.
     Reply,
+    /// Words on a picture.
+    Sketch,
 }
 impl Field {
     pub fn secret(self) -> bool {
@@ -232,6 +236,21 @@ pub enum Do {
     MailLeave,
 }
 
+/// Drawing on a picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Draw {
+    /// The picture itself.
+    Here,
+    With(smooth_core::sketch::Tool),
+    Color(usize),
+    Thick(usize),
+    Undo,
+    Redo,
+    Copy,
+    Save,
+    Words,
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -272,6 +291,15 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
+    /// The same in the program Windows has for it.
+    EditOutside(String),
+    Draw(Draw),
+    /// Copy the words in a picture.
+    Words(String),
+    /// The same for a part of the screen.
+    ScreenWords,
+    /// Keep the computer awake for so many hours, 0 for no end; `None`: no longer.
+    Awake(Option<i64>),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
@@ -485,6 +513,23 @@ pub struct Code {
     pub until: Instant,
 }
 
+/// A picture that is drawn on.
+pub struct Drawing {
+    pub path: String,
+    /// In its full size, while the panel is open.
+    pub picture: Option<Rc<Bitmap>>,
+    /// One pixel for each of the squares that hide something.
+    pub squares: Pixels,
+    pub sketch: smooth_core::sketch::Sketch,
+}
+impl Drawing {
+    pub fn new(path: String, p: &Pixels) -> Self {
+        let sketch = smooth_core::sketch::Sketch::new(p.w, p.h);
+        let (x, y) = sketch.squares();
+        Self { path, picture: None, squares: p.shrink(x, y), sketch }
+    }
+}
+
 /// A screenshot the pill has on offer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
@@ -592,6 +637,9 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    /// The computer is kept from falling asleep.
+    pub awake: Option<smooth_core::awake::Awake>,
+    pub drawing: Option<Drawing>,
 
     // The interface itself.
     pub tab: Tab,
@@ -707,6 +755,8 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            awake: None,
+            drawing: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,

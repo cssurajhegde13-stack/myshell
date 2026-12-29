@@ -17,7 +17,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, wins};
+use smooth_platform::{clipboard, keys, util, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -69,10 +69,13 @@ impl App {
                 return;
             }
         }
+        let shot = c.picture.is_some_and(|p| p.shot);
+        if let (true, StashKind::Image(p)) = (shot && self.for_words(), &c.kind) {
+            return crate::jobs::read_words(&self.link, crate::jobs::Source::File(p.clone()), Some(c));
+        }
         if !self.st.cfg.feeds.clipboard {
             return;
         }
-        let shot = c.picture.is_some_and(|p| p.shot);
         // Its editor copies after every stroke. Only the last version is worth keeping.
         let front = wins::foreground();
         let editing = shot && self.st.wins.iter().any(|w| w.hwnd == front && is_shot(&w.exe, None));
@@ -93,7 +96,7 @@ impl App {
     pub fn keep(&mut self, k: StashKind) {
         self.keep_as(k, None);
     }
-    fn keep_as(&mut self, k: StashKind, p: Option<Picture>) {
+    pub fn keep_as(&mut self, k: StashKind, p: Option<Picture>) {
         let gone = self.st.stash.push(k, util::now(), p);
         self.forget_pictures(gone);
     }
@@ -226,7 +229,7 @@ impl App {
     // Using it.
 
     /// Put it on the clipboard, if it is still there.
-    fn put(&mut self, k: &StashKind) -> bool {
+    pub fn put(&mut self, k: &StashKind) -> bool {
         // Automatic checks leave the user's clipboard alone.
         if self.run.hands_off {
             return true;
@@ -294,7 +297,7 @@ impl App {
 
     // A screenshot on offer.
 
-    fn offer(&mut self, id: u64, p: Pixels) {
+    pub fn offer(&mut self, id: u64, p: Pixels) {
         if !self.st.cfg.alerts.shots || self.game {
             return;
         }
@@ -370,15 +373,7 @@ impl App {
     }
     /// Is this the Snipping Tool telling what the pill already shows?
     pub fn told_by_shot(&self, aumid: &str) -> bool {
-        aumid.starts_with(SNIPPING) && self.shots.recent(Instant::now())
-    }
-    pub fn draw_on(&mut self, path: String) {
-        self.expect();
-        self.close(false);
-        self.drop_shot();
-        util::thread("edit", move || {
-            apps::draw_on(&path);
-        });
+        aumid.starts_with(SNIPPING) && (self.shots.recent(Instant::now()) || self.reading.is_some() || self.read.is_some_and(|t| t.elapsed() < Duration::from_secs(10)))
     }
 
     // Dragging it into another program.

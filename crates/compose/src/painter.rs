@@ -367,6 +367,27 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// A line through `points` with round ends; a single point is a dot. With `soft` the corners are rounded off.
+    pub fn line(&self, points: &[(f32, f32)], width: f32, col: Color, soft: bool) {
+        let [first, rest @ ..] = points else { return };
+        if rest.iter().all(|p| p == first) {
+            return self.circle(first.0, first.1, width / 2.0, col);
+        }
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(v2(first.0, first.1), D2D1_FIGURE_BEGIN_HOLLOW);
+            for (i, p) in rest.iter().enumerate() {
+                match rest.get(i + 1).filter(|_| soft) {
+                    // From the middle of one piece to the middle of the next, around the point between them.
+                    Some(n) => s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: v2(p.0, p.1), point2: v2((p.0 + n.0) / 2.0, (p.1 + n.1) / 2.0) }),
+                    None => s.AddLine(v2(p.0, p.1)),
+                }
+            }
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
         if let Some(cut) = self.gfx.shared.cut.borrow_mut().as_mut() {
@@ -465,6 +486,16 @@ impl<'a> Painter<'a> {
         let mut p = Painter::new(self.dc, self.gfx, base, self.scale, (r.w, r.h));
         // Things may stick out of `r`, so only the outer limits count.
         p.seen = self.seen.offset(-r.x, -r.y);
+        draw(&mut p);
+        drop(p);
+        unsafe { self.dc.SetTransform(&self.base) }
+    }
+    /// Draw inside `r` in other units, `size` of which fill it.
+    pub fn zoomed(&mut self, r: Rect, size: (f32, f32), draw: impl FnOnce(&mut Painter)) {
+        let k = r.w / size.0.max(1.0);
+        let base = Matrix3x2 { M11: self.base.M11 * k, M22: self.base.M22 * k, M31: self.base.M31 + r.x * self.scale, M32: self.base.M32 + r.y * self.scale, ..self.base };
+        let mut p = Painter::new(self.dc, self.gfx, base, self.scale * k, size);
+        p.seen = rect((self.seen.x - r.x) / k, (self.seen.y - r.y) / k, self.seen.w / k, self.seen.h / k);
         draw(&mut p);
         drop(p);
         unsafe { self.dc.SetTransform(&self.base) }

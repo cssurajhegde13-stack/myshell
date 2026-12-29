@@ -12,6 +12,13 @@ pub fn recycle(path: &std::path::Path) -> bool {
     unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
 }
 
+/// Where Windows keeps screenshots. Without such a folder, one among the pictures.
+pub fn screenshots() -> Option<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::*;
+    let of = |id| unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(crate::util::take).filter(|p| !p.is_empty()).map(std::path::PathBuf::from) };
+    of(&FOLDERID_Screenshots).or_else(|| Some(of(&FOLDERID_Pictures)?.join("Screenshots")))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub name: String,

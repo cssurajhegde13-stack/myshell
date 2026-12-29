@@ -18,6 +18,7 @@ mod post;
 mod render;
 mod reply;
 mod search;
+mod sketch;
 mod spaces;
 mod state;
 mod surface;

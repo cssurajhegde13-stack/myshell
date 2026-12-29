@@ -91,6 +91,12 @@ pub mod g {
     pub const NOTE: char = '\u{EC4F}';
     pub const ERASE: char = '\u{E94F}';
     pub const EDIT: char = '\u{E70F}';
+    pub const PEN: char = '\u{E76D}';
+    pub const MARKER: char = '\u{E7E6}';
+    pub const UNDO: char = '\u{E7A7}';
+    pub const REDO: char = '\u{E7A6}';
+    pub const SAVE: char = '\u{E74E}';
+    pub const CUP: char = '\u{EC32}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
     pub const SEND: char = '\u{E724}';

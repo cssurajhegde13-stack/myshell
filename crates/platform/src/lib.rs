@@ -17,6 +17,7 @@ pub mod mail;
 pub mod media;
 pub mod net;
 pub mod notify;
+pub mod ocr;
 pub mod pane;
 pub mod power;
 pub mod privacy;

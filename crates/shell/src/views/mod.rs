@@ -10,6 +10,7 @@ pub mod notes;
 pub mod quick;
 pub mod reply;
 pub mod settings;
+pub mod sketch;
 pub mod start;
 pub mod switcher;
 pub mod times;
@@ -63,6 +64,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clips => tr("Clipboard").into(),
         What::Tool(t) => tools::name(*t).into(),
         What::Shot => tr("Screenshot").into(),
+        What::Sketch => "Draw on it".into(),
         What::Reply => "Reply".into(),
         What::Peek | What::Glance => "Message".into(),
         What::Update => tr("New version").into(),
@@ -99,6 +101,7 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW | NOTES,
+        What::Sketch => VIEW | EDIT,
         What::Reply => VIEW | EDIT | ICONS | CLOCK,
         What::Peek | What::Glance => VIEW | ICONS | CLOCK,
         What::Code => PILL | VIEW,
@@ -179,6 +182,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
+        What::Sketch => sketch::size(st, ctx),
         What::Reply => reply::size(st, sh),
         What::Peek => reply::peek_size(st, sh, ctx),
         What::Glance => reply::glance_size(st, sh, ctx),
@@ -226,7 +230,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     let look = &ui.st.cfg.look;
-    if !look.picture.is_empty() && !matches!(w, What::Island(_) | What::Tip(_) | What::Menu(_) | What::Carried(_) | What::Code | What::Shot) {
+    if !look.picture.is_empty() && !matches!(w, What::Island(_) | What::Tip(_) | What::Menu(_) | What::Carried(_) | What::Code | What::Shot | What::Sketch) {
         if let Some(b) = ui.st.icon(&format!("{}{}", crate::icons::BACK, look.picture)) {
             let a = ui.p.area();
             ui.p.image(&b, a, radius(w, a.h), look.picture_shows);
@@ -239,6 +243,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
+        What::Sketch => sketch::draw(ui),
         What::Reply => reply::draw(ui),
         What::Peek => reply::peek(ui),
         What::Glance => reply::glance(ui),

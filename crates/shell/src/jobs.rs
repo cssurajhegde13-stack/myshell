@@ -39,6 +39,12 @@ pub enum Msg {
     Folders(os::pane::Event),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
+    /// A picture to draw on, and for which screen; `None` if it cannot be opened.
+    PictureOpen(String, isize, Option<Pixels>),
+    /// One that was drawn on, in a file of its own.
+    Drawn(Option<Copied>),
+    PictureSaved(Result<String, String>),
+    Words(crate::sketch::Words),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -158,12 +164,13 @@ pub fn clips(link: &Link) -> Sender<()> {
             }
             // Asked first: the program may be gone once its picture has been read.
             let from = os::clipboard::owner_program().unwrap_or_default();
+            let shot = || is_shot(&from, os::keys::since_snip());
             let plain = |kind| Some(Copied { kind, picture: None, small: None });
             let c = os::clipboard::read_changed(0, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
-                os::clipboard::Clip::Image(p) => keep_picture(&p, None, &from),
-                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), &from),
+                os::clipboard::Clip::Image(p) => keep_picture(&p, None, shot()),
+                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), shot()),
             });
             if let Some(c) = c {
                 link.send(Msg::Copied(c));
@@ -176,8 +183,7 @@ pub fn clips(link: &Link) -> Sender<()> {
 pub const BIG: u32 = 720;
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
 /// folder of its own.
-fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
-    let shot = is_shot(from, os::keys::since_snip());
+fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
     let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
     let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
@@ -204,6 +210,51 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
         small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
         kind: StashKind::Image(path.to_string_lossy().into_owned()),
     })
+}
+
+/// Read a picture in its full size, to draw on it.
+pub fn open_picture(link: &Link, path: String, monitor: isize) {
+    let link = link.clone();
+    thread("picture", move || {
+        let p = os::image::load(&path, 0).ok();
+        link.send(Msg::PictureOpen(path, monitor, p));
+    });
+}
+pub fn drawn(link: &Link, p: Pixels) {
+    let link = link.clone();
+    thread("picture", move || link.send(Msg::Drawn(keep_picture(&p, None, true))));
+}
+/// Put it where Windows keeps screenshots; automatic checks stay in their own folder.
+pub fn save_picture(link: &Link, p: Pixels, check: bool) {
+    let link = link.clone();
+    thread("picture", move || {
+        let save = || -> Result<String, String> {
+            let dir = if check { data_dir().join("saved") } else { os::files::screenshots().ok_or("There is no folder for pictures")? };
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let name = format!("{} {}", tr("Screenshot"), date::stamp(os::util::local_now()));
+            // Never over another one.
+            let path = (1..100).map(|i| dir.join(if i == 1 { format!("{name}.png") } else { format!("{name} ({i}).png") })).find(|p| !p.exists()).ok_or("Too many of the same name")?;
+            os::image::save_png(&path, &p).map_err(|e| e.message())?;
+            Ok(path.to_string_lossy().into_owned())
+        };
+        link.send(Msg::PictureSaved(save()));
+    });
+}
+pub enum Source {
+    File(String),
+    Pixels(Pixels),
+}
+/// Find the words in a picture.
+pub fn read_words(link: &Link, s: Source, from: Option<Copied>) {
+    let link = link.clone();
+    thread("words", move || {
+        let p = match s {
+            Source::File(p) => os::image::load(&p, 0),
+            Source::Pixels(p) => Ok(p),
+        };
+        let found = p.and_then(|p| os::ocr::read(&p)).map_err(|e| e.message());
+        link.send(Msg::Words(crate::sketch::Words { found, from }));
+    });
 }
 
 #[derive(Clone, Copy)]
