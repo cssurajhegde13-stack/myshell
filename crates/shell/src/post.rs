@@ -51,6 +51,7 @@ impl Post {
             title: l.from.clone(),
             body: subject.into(),
             earlier: vec![],
+            unread: 0,
             at: l.at,
             face: None,
             link: None,

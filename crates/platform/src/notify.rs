@@ -25,6 +25,8 @@ pub struct Note {
     pub body: String,
     /// What the same chat said before and nobody has read yet, oldest first.
     pub earlier: Vec<String>,
+    /// How many its app says are unread there, 0 when it does not say. It can be more than we have seen.
+    pub unread: u32,
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
@@ -32,6 +34,12 @@ pub struct Note {
     pub link: Option<String>,
     /// How to answer it without opening its app, if that is possible.
     pub reply: Option<Reply>,
+}
+impl Note {
+    /// How many messages this one stands for.
+    pub fn count(&self) -> usize {
+        (1 + self.earlier.len()).max(self.unread as usize)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -68,14 +76,21 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
     Some((of(db.clone())?, of(db.with_extension("db-wal"))))
 }
 
+struct Read {
+    notes: Vec<Note>,
+    /// When each of them came, with those that are gone.
+    came: HashMap<u32, i64>,
+    /// Those that are only told again.
+    again: HashSet<u32>,
+}
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
-/// from the last time. Also says when each of them came, with those that are `gone`.
-fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<(Vec<Note>, HashMap<u32, i64>)> {
+/// from the last time, and those that are `gone` are left out.
+fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<Read> {
     const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime, ifnull(n.Tag, '') || '/' || ifnull(n.\"Group\", '') FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
     let db = Db::open(&database()?)?;
-    let (mut out, mut there, mut came) = (vec![], vec![], HashMap::new());
+    let (mut out, mut there, mut came, mut again) = (vec![], vec![], HashMap::new(), HashSet::new());
     for id in ids {
         let Some([xml, sender, at, tag]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 4]>::try_from(r).ok()) else { continue };
         let moment = at.parse::<i64>().unwrap_or(0);
@@ -91,9 +106,16 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<(
         let earlier = if tag == "/" || there.contains(&key) {
             vec![]
         } else {
-            let earlier = chats.look(&key, *id, moment, &title, &body, reply.is_some());
+            let heard = chats.look(&key, *id, moment, &title, &body, reply.is_some());
             there.push(key);
-            earlier
+            if heard.again {
+                again.insert(*id);
+            }
+            heard.earlier
+        };
+        let (body, unread) = match smooth_core::chats::count(&body) {
+            (words, Some(n)) if reply.is_some() => (words.to_string(), n),
+            _ => (body, 0),
         };
         out.push(Note {
             id: *id,
@@ -101,6 +123,7 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<(
             title,
             body,
             earlier,
+            unread,
             at: seconds(moment),
             face: face(&xml),
             link: link(&xml),
@@ -109,7 +132,7 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<(
         });
     }
     chats.tidy(&there.iter().map(String::as_str).collect::<Vec<_>>(), Instant::now());
-    Some((out, came))
+    Some(Read { notes: out, came, again })
 }
 /// Windows counts in ten-millionths of a second since 1601.
 fn seconds(moment: i64) -> i64 {
@@ -136,6 +159,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         title,
         body: lines.join("\n"),
         earlier: vec![],
+        unread: 0,
         at: seconds(n.CreationTime()?.UniversalTime),
         face: None,
         link: None,
@@ -200,12 +224,14 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 continue;
             };
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
+            let mut again = HashSet::new();
             let mut now = match read(&ids, &last, &mut chats, &gone) {
-                Some((v, c)) => {
+                Some(r) => {
+                    again = r.again;
                     // One that is not written down yet is there the next time. If it never is, that is that.
-                    late = if c.len() < ids.len() && late < LATE { late + 1 } else { 0 };
-                    came = c;
-                    v
+                    late = if r.came.len() < ids.len() && late < LATE { late + 1 } else { 0 };
+                    came = r.came;
+                    r.notes
                 }
                 None if late < LATE => {
                     late += 1;
@@ -227,7 +253,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // A chat may put its next message under the same number.
             let ids: HashSet<(u32, i64)> = now.iter().map(|n| (n.id, if n.reply.is_some() { n.at } else { 0 })).collect();
             // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).map(|i| i.0).collect());
+            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).map(|i| i.0).filter(|i| !again.contains(i)).collect());
             seen = Some(ids);
             if now != last {
                 last = now.clone();
@@ -242,6 +268,41 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
 mod tests {
     use super::*;
 
+    /// Some programs tell the same message again and again, with the number of unread ones below it.
+    #[test]
+    #[ignore]
+    fn a_message_told_again_is_no_new_one() {
+        let program: &HSTRING = h!("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let (tx, rx) = channel();
+        let _to = start(std::sync::Arc::new(move |e| drop(tx.send(e))));
+        std::thread::sleep(Duration::from_secs(2));
+        let from = ToastNotificationManager::CreateToastNotifierWithId(program).unwrap();
+        for (text, n) in [("one", 10), ("one", 10), ("one", 10), ("two", 11)] {
+            let xml = windows::Data::Xml::Dom::XmlDocument::new().unwrap();
+            let words = format!("<text>MyShell test</text><text>{text}</text><text>\u{1f4e7} {n} unread messages</text>");
+            let answer = "<actions><input id='t' type='text'/><action content='Send' arguments='x'/></actions><audio silent='true'/>";
+            xml.LoadXml(&HSTRING::from(format!("<toast><visual><binding template='ToastGeneric'>{words}</binding></visual>{answer}</toast>"))).unwrap();
+            let t = ToastNotification::CreateToastNotification(&xml).unwrap();
+            t.SetTag(h!("myshell-again")).unwrap();
+            t.SetGroup(h!("test")).unwrap();
+            t.SetSuppressPopup(true).unwrap();
+            from.Show(&t).unwrap();
+            std::thread::sleep(Duration::from_millis(1100));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        let (mut news, mut last) = (0, None);
+        for e in rx.try_iter() {
+            let Event::All(v, new) = e else { continue };
+            if let Some(n) = v.into_iter().find(|n| n.title == "MyShell test") {
+                news += new.contains(&n.id) as usize;
+                last = Some((n.body, n.unread, n.earlier));
+            }
+        }
+        ToastNotificationManager::History().unwrap().RemoveGroupedTagWithId(h!("myshell-again"), h!("test"), program).unwrap();
+        println!("news {news}, last {last:?}");
+        assert_eq!((news, last), (2, Some(("two".into(), 11, vec!["one".into()]))));
+    }
+
     /// What Windows still lists stays away when the next one comes. Wants a `MYSHELL_HOME` of its own.
     #[test]
     #[ignore]
@@ -250,7 +311,7 @@ mod tests {
         let l = UserNotificationListener::Current().unwrap();
         let listed = || l.GetNotificationsAsync(NotificationKinds::Toast).unwrap().join().unwrap().into_iter().filter_map(|n| n.Id().ok()).collect::<Vec<_>>();
         let there = listed();
-        let (_, came) = read(&there, &[], &mut Chats::default(), &Gone::default()).unwrap();
+        let came = read(&there, &[], &mut Chats::default(), &Gone::default()).unwrap().came;
         let mut gone = Gone::default();
         gone.clear(came.values().copied().max().unwrap_or(0));
         store::save(&crate::util::data_dir().join("cleared.json"), &gone).unwrap();

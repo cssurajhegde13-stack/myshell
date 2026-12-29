@@ -916,7 +916,7 @@ impl State {
     pub fn hand(&mut self, to: &os::notify::Note, text: String, now: i64) -> Toast {
         let app = if to.app.is_empty() { "the app" } else { &to.app };
         let title = if to.title.is_empty() { format!("Handed to {app}") } else { format!("Your reply to {}", to.title) };
-        let note = os::notify::Note { id: 0, title, body: text, earlier: vec![], at: now, link: None, reply: None, ..to.clone() };
+        let note = os::notify::Note { id: 0, title, body: text, earlier: vec![], unread: 0, at: now, link: None, reply: None, ..to.clone() };
         let t = Toast { note, until: Instant::now() + HANDED, to: To::Handed, full: String::new() };
         self.handed.insert(0, t.clone());
         self.handed.truncate(3);
@@ -1068,7 +1068,7 @@ mod tests {
         look(&mut st);
         assert_eq!(st.pill(), Pill::Timer);
         std::thread::sleep(Duration::from_millis(2));
-        let note = os::notify::Note { id: 5, app: "Chat".into(), aumid: "chat".into(), title: "A".into(), body: "B".into(), earlier: vec![], at: 0, face: None, link: None, reply: None };
+        let note = os::notify::Note { id: 5, app: "Chat".into(), aumid: "chat".into(), title: "A".into(), body: "B".into(), earlier: vec![], unread: 0, at: 0, face: None, link: None, reply: None };
         let toast = Toast { note, until: Instant::now(), to: To::Sender, full: String::new() };
         st.kept = Some(Kept { toast: toast.clone(), at: Instant::now() });
         look(&mut st);
@@ -1087,7 +1087,8 @@ mod tests {
     #[test]
     fn unread_messages_go_to_the_app_they_are_from() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note = |id, from: &str| os::notify::Note { id, app: from.into(), aumid: from.into(), title: "A".into(), body: "B".into(), earlier: vec![], at: 0, face: None, link: None, reply: None };
+        let note =
+            |id, from: &str| os::notify::Note { id, app: from.into(), aumid: from.into(), title: "A".into(), body: "B".into(), earlier: vec![], unread: 0, at: 0, face: None, link: None, reply: None };
         let toast = |n: &os::notify::Note, to| Toast { note: n.clone(), until: Instant::now(), to, full: String::new() };
         st.notes = vec![note(1, "chat"), note(2, "post"), note(3, "chat")];
         let ids = |st: &State, app| st.unread_of(app).iter().map(|t| t.note.id).collect::<Vec<_>>();
@@ -1104,7 +1105,8 @@ mod tests {
     #[test]
     fn an_answer_can_be_looked_up_again() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note = os::notify::Note { id: 4, app: "Chat".into(), aumid: "chat".into(), title: "Olek".into(), body: "Hi".into(), earlier: vec![], at: 0, face: None, link: None, reply: None };
+        let note =
+            os::notify::Note { id: 4, app: "Chat".into(), aumid: "chat".into(), title: "Olek".into(), body: "Hi".into(), earlier: vec![], unread: 0, at: 0, face: None, link: None, reply: None };
         for n in 0..5 {
             st.hand(&note, format!("answer {n}"), n);
         }

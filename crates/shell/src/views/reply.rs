@@ -62,7 +62,7 @@ fn head(ui: &mut Ui, mut h: Rect, n: &smooth_platform::notify::Note, letter: boo
 
 const FOOT: f32 = 34.0;
 /// All that is unread in a chat, the latest last. If it is a lot, the oldest are left out.
-fn chat(n: &smooth_platform::notify::Note) -> String {
+fn said_in(n: &smooth_platform::notify::Note) -> Vec<&str> {
     let mut room = LONG.saturating_sub(n.body.chars().count());
     let fits = n.earlier.iter().rev().take_while(|t| {
         let len = t.chars().count() + 2;
@@ -73,12 +73,19 @@ fn chat(n: &smooth_platform::notify::Note) -> String {
     let mut all: Vec<&str> = fits.map(String::as_str).collect();
     all.reverse();
     all.push(&n.body);
-    all.join("\n\n")
+    all
+}
+fn chat(n: &smooth_platform::notify::Note) -> String {
+    said_in(n).join("\n\n")
+}
+/// An app only ever hands over its latest message. Those that came while nobody listened can be read there.
+fn rest(n: &smooth_platform::notify::Note) -> Option<String> {
+    (n.unread as usize > 1 + n.earlier.len()).then(|| format!("{} are unread. Open {} to read the rest.", n.unread, if n.app.is_empty() { "the app" } else { &n.app }))
 }
 /// As much as there is of it.
 pub fn whole(t: &Toast) -> String {
     match (t.note.body.is_empty() || t.to == To::Mail(0), t.full.is_empty()) {
-        (_, true) => chat(&t.note),
+        (_, true) => rest(&t.note).map_or_else(|| chat(&t.note), |r| format!("{}\n\n{r}", chat(&t.note))),
         (true, _) => t.full.clone(),
         _ => format!("{}\n\n{}", t.note.body, t.full),
     }
@@ -131,13 +138,20 @@ const STRIP: f32 = 40.0;
 const LIST: usize = 30;
 const LONG: usize = 4000;
 
-fn text_of(t: &Toast) -> String {
-    whole(t).chars().take(LONG).collect()
+/// Each message by itself, so that the pointer can be on one of them.
+fn texts(t: &Toast) -> Vec<String> {
+    let cut = |s: &str| s.chars().take(LONG).collect::<String>();
+    let all = if t.full.is_empty() && t.to != To::Mail(0) { said_in(&t.note).into_iter().map(cut).collect() } else { vec![cut(&whole(t))] };
+    all.into_iter().filter(|s| !s.is_empty()).collect()
+}
+const LINE: f32 = 12.0;
+fn line(sh: &Shared, text: &str, size: f32) -> f32 {
+    sh.measure(text, size, 400, Some(W - 24.0 - 24.0)).1.ceil() + LINE
 }
 fn row(sh: &Shared, t: &Toast) -> f32 {
-    let text = text_of(t);
-    let h = if text.is_empty() { 0.0 } else { 8.0 + sh.measure(&text, SIZE, 400, Some(W - 24.0 - 24.0)).1.ceil() + 2.0 };
-    12.0 + WHO + h + 12.0
+    let said: f32 = texts(t).iter().map(|s| line(sh, s, SIZE)).sum();
+    let more = rest(&t.note).map_or(0.0, |r| line(sh, &r, 12.0));
+    12.0 + WHO + if said + more > 0.0 { 2.0 + said + more } else { 0.0 } + 8.0
 }
 fn long(sh: &Shared, all: &[Toast]) -> f32 {
     all.iter().take(LIST).map(|t| row(sh, t) + GAP).sum::<f32>() - GAP
@@ -156,7 +170,7 @@ pub fn unread(ui: &mut Ui) {
     // At the side: the pill was in the middle, and a click meant for it must not hit this.
     ui.button(q.cut_right(84.0).center(84.0, 28.0), None, "Clear all", Kind::Normal, Act::NotesClear);
     q.cut_right(12.0);
-    let label = match all.iter().filter(|t| t.to != To::Handed).map(|t| 1 + t.note.earlier.len()).sum::<usize>() {
+    let label = match all.iter().filter(|t| t.to != To::Handed).map(|t| t.note.count()).sum::<usize>() {
         0 => "Your latest replies".into(),
         1 => "1 unread message".into(),
         n => format!("{n} unread messages"),
@@ -211,16 +225,20 @@ pub fn messages(ui: &mut Ui, app: Option<&str>) {
         h.cut_right(8.0);
         let n = &t.note;
         ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(h.x, h.y, h.w, 19.0), 13.5, 600, c.text);
-        let about = match n.earlier.len() {
+        let about = match n.count() {
             _ if t.to == To::Handed => format!("Not confirmed by {}", n.app),
-            0 => n.app.clone(),
-            more => format!("{} · {} messages", n.app, more + 1),
+            1 => n.app.clone(),
+            more => format!("{} · {more} messages", n.app),
         };
         ui.text(&format!("{about} · {}", super::home::ago(st, n.at)), rect(h.x, h.y + 19.0, h.w, 16.0), 11.5, 400, c.dim);
-        let text = text_of(t);
-        if !text.is_empty() {
-            q.cut_top(8.0);
-            ui.para(&text, q, SIZE, c.text);
+        // Each line brings some room of its own.
+        q.h += 4.0;
+        q.cut_top(2.0);
+        let more = rest(n);
+        for (text, size, col) in texts(t).iter().map(|s| (s, SIZE, c.text)).chain(more.iter().map(|s| (s, 12.0, c.dim))) {
+            let l = q.cut_top(line(ui.p.shared(), text, size));
+            ui.spot(l.inset(-6.0, 0.0), text, 9.0, super::bar::leads(t));
+            ui.para(text, l.inset(0.0, LINE / 2.0), size, col);
         }
     }
 }

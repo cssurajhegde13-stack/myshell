@@ -341,8 +341,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             (st.code, st.shot) = (None, None);
             st.notes[0].reply = Some(smooth_core::toast::Reply { input: "box".into(), hint: "Type a reply".into(), arguments: String::new() });
             st.notes[0].earlier = vec!["Hello!".into(), "I have the prints from last week, all twelve of them, and the big one turned out really well".into()];
+            st.notes[0].unread = 5;
             let mut more = st.notes[0].clone();
             more.earlier.clear();
+            more.unread = 0;
             (more.id, more.title, more.reply) = (3, "Somebody with a rather long name".into(), None);
             more.body = "A longer message, to see that all of it is there and that nothing is cut off. ".repeat(5).trim().into();
             st.notes.push(more);
@@ -920,6 +922,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         title: title.into(),
         body: body.into(),
         earlier: vec![],
+        unread: 0,
         at: utc - ago,
         face: None,
         link: None,

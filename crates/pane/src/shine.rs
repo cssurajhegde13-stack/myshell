@@ -132,6 +132,8 @@ fn make(h: HWND, dpi: u32, liquid: bool) -> Result<Piece> {
     };
     for root in [&ground, &edge] {
         root.StartAnimation(h!("Size"), &expr(all)?)?;
+        // Or the clicks meant for the search field and the address would end up here, and nobody could type there.
+        root.SetIsHitTestVisible(false)?;
     }
     let sheet = |root: &ContainerVisual, size: &HSTRING, brush: &CompositionBrush| -> Result<()> {
         let v = c.CreateSpriteVisual()?;

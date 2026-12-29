@@ -2147,8 +2147,19 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n =
-            notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), earlier: vec![], at: util::now(), face: None, link: None, reply: None };
+        let n = notify::Note {
+            id: 0,
+            app: smooth_core::APP.into(),
+            aumid: String::new(),
+            title: title.into(),
+            body: body.into(),
+            earlier: vec![],
+            unread: 0,
+            at: util::now(),
+            face: None,
+            link: None,
+            reply: None,
+        };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender, full: String::new() });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2234,7 +2245,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, earlier: vec![], at: util::now(), face: None, link: None, reply: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, earlier: vec![], unread: 0, at: util::now(), face: None, link: None, reply: None });
                 }
             }
         }

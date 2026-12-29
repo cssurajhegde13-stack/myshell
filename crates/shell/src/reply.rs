@@ -100,7 +100,7 @@ impl App {
             return all.pop();
         }
         let text: Vec<String> = all.iter().map(|t| format!("{}\n{}", t.note.title, if t.full.is_empty() { crate::views::reply::whole(t) } else { t.full.clone() }).trim().to_string()).collect();
-        let n: usize = all.iter().map(|t| 1 + t.note.earlier.len()).sum();
+        let n: usize = all.iter().map(|t| t.note.count()).sum();
         let mut t = all.swap_remove(0);
         (t.note.title, t.note.app) = (self.st.app_name(app), format!("{n} messages"));
         (t.note.body, t.note.face, t.full) = (text.join("\n\n"), None, String::new());
