@@ -26,7 +26,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::stats::Sort;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, media, net, notify, popups, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -102,6 +102,7 @@ pub enum Tick {
     Tile,
     /// An alarm has rung long enough.
     Hush,
+    Lyrics,
     /// How full are the batteries of wireless devices?
     Devices,
 }
@@ -235,7 +236,7 @@ pub struct App {
     listening: Option<String>,
     used: (String, i64),
     /// The last notification shown, and when.
-    pub said: (String, Instant),
+    pub said: Vec<(String, Instant)>,
     /// It came while a panel was in the way.
     pub untold: Option<(notify::Note, To)>,
     /// What to say about an answer that a program has just taken.
@@ -252,6 +253,8 @@ pub struct App {
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
+    /// The same for the brightness.
+    light_bubble: smooth_core::bubble::Bubble,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// Since when a screenshot is waited for whose words are wanted, and when the last one came.
@@ -362,7 +365,7 @@ impl App {
             visible: true,
             listening: None,
             used: (String::new(), util::now()),
-            said: (String::new(), Instant::now()),
+            said: vec![],
             untold: None,
             passed: None,
             failed: 0,
@@ -373,6 +376,7 @@ impl App {
             flight: None,
             shots: Default::default(),
             bubble: Default::default(),
+            light_bubble: Default::default(),
             sketch: None,
             reading: None,
             read: None,
@@ -416,6 +420,7 @@ impl App {
         }
         a.arrived();
         a.spaces_begin();
+        a.tiles_begin();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -589,7 +594,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.light_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -694,6 +699,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Hush => self.hush(false),
+            Tick::Lyrics => self.lyrics_ask(),
             Tick::Devices => self.devices_look(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
@@ -890,6 +896,24 @@ impl App {
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
             }
+            Ev::Dim(on) => {
+                self.st.light.dims(on, Instant::now());
+                if on && self.st.light_until.take().is_some() {
+                    self.dirty |= topic::PILL;
+                }
+            }
+            Ev::Light(v) => {
+                let turned = self.st.light.is(v.min(100) as f32 / 100.0, Instant::now());
+                if turned {
+                    let _ = self.to.light.send(power::Cmd::Refresh);
+                    if self.light_ours() {
+                        if self.light_bubble.changed(Instant::now()) {
+                            wins::hide_bubble(self.bubble.0);
+                        }
+                        self.light_shown();
+                    }
+                }
+            }
             Ev::Power => {
                 if self.power() {
                     self.refresh_power();
@@ -1042,6 +1066,10 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                // What was on its way when the button was pressed may still say that it plays.
+                if t.as_ref().is_none_or(|t| t.playing) && st.stopped.is_some_and(|s| s.elapsed() > Duration::from_millis(1500)) {
+                    st.stopped = None;
+                }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
                 self.reveal |= self.panel() == Some(&What::Tool(Tool::Music));
@@ -1067,7 +1095,7 @@ impl App {
                     if of_app {
                         self.app_volume_shown();
                     }
-                    if turned && self.bubble.1.volume(Instant::now()) {
+                    if turned && self.bubble.1.changed(Instant::now()) {
                         self.instead_of_bubble();
                     }
                 }
@@ -1115,8 +1143,11 @@ impl App {
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
+                let light = self.light_bubble.window(Instant::now());
                 if self.bubble.1.window(Instant::now()) {
                     self.instead_of_bubble();
+                } else if light && self.light_ours() {
+                    wins::hide_bubble(h);
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
@@ -1336,7 +1367,7 @@ impl App {
             }
             Msg::Mail(who, e) => self.mail_event(who, e),
             Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
-            Msg::Lyrics(song, found) => self.lyrics_came(song, found),
+            Msg::Lyrics(song, found, end) => self.lyrics_came(song, found, end),
             Msg::Downloads(e) => self.downloads_came(e),
             Msg::Heard(turn, h) => self.heard(turn, h),
             Msg::Terminal(round, n) => self.term_news(round, n),
@@ -1497,6 +1528,10 @@ impl App {
         self.look_around();
     }
 
+    /// In a game nothing of ours is in the way.
+    fn light_ours(&self) -> bool {
+        !self.run.trial && !self.game && self.st.cfg.general.light_keys
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
@@ -1527,9 +1562,15 @@ impl App {
             keys::stop();
         }
     }
+    /// Out of sight only where the pill tells the same.
+    fn hide_popups(&self) {
+        let a = &self.st.cfg.alerts;
+        popups::hide(!self.run.trial && !self.run.hands_off && !self.game && a.only_here && a.in_pill && self.to.notes.is_some() && !self.st.notes_denied);
+    }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
         self.take_keys();
+        self.hide_popups();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         if on && g.replace_taskbar {
@@ -1682,6 +1723,7 @@ impl App {
             if game {
                 self.close(false);
                 self.take_keys();
+                self.hide_popups();
             } else {
                 self.take_over();
             }
@@ -1745,14 +1787,14 @@ impl App {
             }
         }
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
+    /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        [st.volume_until, st.light_until].into_iter().flatten().any(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2093,9 +2135,14 @@ impl App {
             return;
         }
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Denied => {
+                self.st.notes_denied = true;
+                self.hide_popups();
+            }
             notify::Event::All(v, new) => {
-                self.st.notes_denied = false;
+                if std::mem::take(&mut self.st.notes_denied) {
+                    self.hide_popups();
+                }
                 self.st.notes = v;
                 self.glance_again();
                 // Read elsewhere, or taken back.
@@ -2123,8 +2170,9 @@ impl App {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
         let text = format!("{}\n{}", n.title, n.body);
-        let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
-        self.said = (text, Instant::now());
+        self.said.retain(|s| s.1.elapsed() < Duration::from_secs(4));
+        let again = self.said.iter().any(|s| s.0 == text);
+        self.said.push((text, Instant::now()));
         if again || self.told_by_shot(&n.aumid) {
             return;
         }
@@ -2458,6 +2506,7 @@ impl App {
             self.st.notes.clear();
             self.st.notes_denied = false;
         }
+        self.hide_popups();
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
@@ -2466,6 +2515,9 @@ impl App {
         }
         if now.general.remember_apps != was.general.remember_apps {
             self.spaces_switched(now.general.remember_apps);
+        }
+        if !now.tools.tiling && self.tiles.on {
+            self.tile_toggle();
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
@@ -2519,7 +2571,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
-        self.tiles_return();
+        self.tiles_leave();
         self.screen_time();
         self.save();
         self.folders_leave();
@@ -2529,6 +2581,7 @@ impl App {
         tray::stop();
         self.screens.clear();
         if !self.run.trial {
+            popups::restore();
             taskbar::give_back(Duration::from_secs(2));
         }
     }

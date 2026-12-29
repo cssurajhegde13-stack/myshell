@@ -588,6 +588,7 @@ impl App {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
                 }
+                self.st.light.set(v, Instant::now());
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
@@ -676,7 +677,11 @@ impl App {
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
-                self.volume(steps);
+                if smooth_platform::util::down(VK_CONTROL) {
+                    self.brighter(self.screens[n].m.id, steps);
+                } else {
+                    self.volume(steps);
+                }
             }
             return;
         }
@@ -698,7 +703,18 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
-        self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+        (self.st.volume_until, self.st.light_until) = (Some(Instant::now() + Duration::from_millis(1500)), None);
+        self.dirty |= topic::SOUND | topic::PILL;
+    }
+    /// Make a screen brighter or darker, and show how much.
+    fn brighter(&mut self, monitor: isize, steps: i32) {
+        let Some(level) = self.st.screens.iter().find(|s| s.monitor == monitor).map(|s| s.level) else { return };
+        // Never quite dark: nobody could find the way back.
+        self.slide_to(&Slide::Brightness(monitor), (level + steps as f32 / 50.0).clamp(0.02, 1.0));
+        self.light_shown();
+    }
+    pub fn light_shown(&mut self) {
+        (self.st.light_until, self.st.volume_until) = (Some(Instant::now() + Duration::from_millis(1500)), None);
         self.dirty |= topic::SOUND | topic::PILL;
     }
 

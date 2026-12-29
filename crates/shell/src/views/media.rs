@@ -1,6 +1,8 @@
 //! What plays, with the words to it, and what is being downloaded.
+use crate::desk::Search;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::parts::{clock, Line, Step};
 use smooth_compose::{Align, TextStyle};
 use smooth_core::config::Tool;
 use smooth_core::downloads::Item;
@@ -11,7 +13,12 @@ use smooth_platform::util::file_stem;
 
 // Music.
 
-const LINE: f32 = 19.0;
+/// The letters of the lyrics, and how high a line of them is at least.
+const LETTERS: (f32, u16) = (19.0, 700);
+const LINE: f32 = 25.0;
+/// Around the text of a line.
+const SIDE: f32 = 14.0;
+const ABOVE: f32 = 7.0;
 
 pub fn music_height(st: &State) -> f32 {
     match (&st.track, st.cfg.tools.lyrics) {
@@ -52,57 +59,77 @@ pub fn music(ui: &mut Ui, a: &mut Rect) {
         let mut r = a.inset(14.0, 0.0);
         ui.button(r.cut_right(108.0).inset(0.0, 14.0), None, "Show lyrics", Kind::Normal, Act::Set(std::rc::Rc::new(|c| c.tools.lyrics = true)));
         r.cut_right(10.0);
-        ui.para("Asks lrclib.net for the title and artist of what plays while this panel is open.", rect(r.x, r.y + 14.0, r.w, 40.0), 12.0, c.dim);
+        ui.para("Asks lrclib.net for the title, artist and length of what plays while this panel is open.", rect(r.x, r.y + 14.0, r.w, 40.0), 12.0, c.dim);
         return;
     }
-    match &st.lyrics.1 {
-        _ if st.lyrics_ask => ui.center("Looking for the lyrics…", *a, 13.0, 400, c.dim),
-        Lyrics::Unknown => ui.empty(*a, g::NOTE, "No lyrics found", "They come from lrclib.net, where people add them"),
-        _ => ui.out.body = Some((*a, lines(ui, a.w).last().map_or(0.0, |l| l.1.bottom()) + 60.0)),
+    match (&st.lyrics.now, st.lyrics.search) {
+        (Lyrics::Unknown, Search::Waiting | Search::Asking) => ui.center("Looking for the lyrics…", *a, 13.0, 400, c.dim),
+        (Lyrics::Unknown, Search::Failed) => {
+            let r = a.center(a.w, 130.0);
+            ui.empty(rect(r.x, r.y, r.w, 78.0), g::NOTE, "lrclib.net does not answer", "The lyrics come from there");
+            ui.button(rect(r.cx() - 50.0, r.y + 92.0, 100.0, 30.0), None, "Try again", Kind::Normal, Act::Do(Do::Words));
+        }
+        (Lyrics::Unknown, Search::Done) => ui.empty(*a, g::NOTE, "No lyrics found", "They come from lrclib.net, where people add them"),
+        // Room below, so that the last line gets to the middle too.
+        _ => ui.out.body = Some((*a, lines(ui, a.w).last().map_or(0.0, |l| l.1.bottom()) + if matches!(st.lyrics.now, Lyrics::Timed(_)) { a.h * 0.5 } else { 40.0 })),
     }
 }
-/// Every line with its place, and the seconds it begins at.
-fn lines(ui: &Ui, w: f32) -> Vec<(String, Rect, Option<f64>)> {
-    let all: Vec<(String, Option<f64>)> = match &ui.st.lyrics.1 {
-        Lyrics::Timed(l) => l.iter().map(|l| (l.text.clone(), Some(l.at))).collect(),
-        Lyrics::Plain(l) => l.iter().map(|l| (l.clone(), None)).collect(),
+/// Every line with its place.
+fn lines(ui: &Ui, w: f32) -> Vec<(String, Rect)> {
+    let all: Vec<&str> = match &ui.st.lyrics.now {
+        Lyrics::Timed(l) => l.iter().map(|l| l.text.as_str()).collect(),
+        Lyrics::Plain(l) => l.iter().map(String::as_str).collect(),
         Lyrics::Unknown => vec![],
     };
     let mut y = 30.0;
-    let place = |(t, at): (String, Option<f64>)| {
-        // As high as it is while it is sung, so that nothing moves.
-        let h = if t.is_empty() { LINE } else { ui.p.height(&t, 16.0, 600, w - 28.0).max(LINE) } + 10.0;
+    let place = |t: &str| {
+        let h = if t.is_empty() { LINE } else { ui.p.height(t, LETTERS.0, LETTERS.1, w - 2.0 * SIDE).max(LINE).ceil() } + 2.0 * ABOVE;
         let r = rect(0.0, y, w, h);
         y += h;
-        (t, r, at)
+        (t.to_string(), r)
     };
     all.into_iter().map(place).collect()
 }
 pub fn words(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let a = ui.p.area();
-    let now = match (&st.lyrics.1, &st.track) {
-        (Lyrics::Timed(l), Some(t)) => lyrics::line_at(l, t.now()),
-        _ => None,
+    let style = |color| TextStyle { size: LETTERS.0, weight: LETTERS.1, align: Align::Left, color, wrap: true };
+    let (Lyrics::Timed(timed), Some(track)) = (&st.lyrics.now, &st.track) else {
+        for (t, r) in lines(ui, a.w).into_iter().filter(|l| !l.0.is_empty()) {
+            ui.p.text(&t, r.inset(SIDE, ABOVE), style(c.text));
+        }
+        return;
     };
-    let seek = st.track.as_ref().is_some_and(|t| t.can_seek);
-    for (i, (t, r, at)) in lines(ui, a.w).into_iter().enumerate() {
+    let t = track.now();
+    let now = lyrics::line_at(timed, t);
+    let shade = c.text.alpha(0.34);
+    for (i, (text, r)) in lines(ui, a.w).into_iter().enumerate() {
+        let (line, next) = (&timed[i], timed.get(i + 1).map(|n| n.at));
         let on = now == Some(i);
+        let q = r.inset(SIDE, ABOVE);
         if on {
             ui.out.centre = Some(r);
+            // Without anything to sing there are three dots, which only stand there as long as it lasts.
+            let (text, times) = match lyrics::pause(line, next).filter(|_| text.is_empty()) {
+                Some((dots, times)) => (dots, times),
+                None => (text.as_str(), lyrics::sweep(line, next)),
+            };
+            if !text.is_empty() {
+                let places = ui.p.shared().places(text, LETTERS.0, LETTERS.1, q.w, &times.iter().map(|x| (x.2, x.3)).collect::<Vec<_>>());
+                let mut steps: Vec<Step> = times.iter().zip(places).map(|(x, r)| Step { from: x.0, to: x.1, r }).collect();
+                // Where one writes from right to left the light would go the wrong way. Then the line lights up as a whole.
+                if !st.look.animations || steps.windows(2).any(|s| s[1].r.y < s[0].r.y + 1.0 && s[1].r.x < s[0].r.x) {
+                    steps.clear();
+                }
+                ui.p.text(text, q, style(shade));
+                let since = if track.playing { Ok(clock() - t) } else { Err(t) };
+                ui.out.sung = Some(Line { r: q, text: text.into(), style: style(c.text), steps, since });
+            }
+        } else if !text.is_empty() {
+            ui.p.text(&text, q, style(shade));
         }
-        if t.is_empty() {
-            continue;
-        }
-        let (size, weight, color) = match (at, on) {
-            (None, _) => (14.0, 400, c.text),
-            (_, true) => (16.0, 600, c.text),
-            _ if now.is_some_and(|n| i < n) => (14.5, 400, c.faint),
-            _ => (14.5, 400, c.dim),
-        };
-        ui.p.text(&t, r.inset(14.0, 3.0), TextStyle { size, weight, align: Align::Left, color, wrap: true });
-        if let Some(at) = at.filter(|_| seek) {
-            ui.spot(r.inset(4.0, 1.0), &t, 10.0, Act::Media(smooth_platform::media::Cmd::Seek(at)));
+        if track.can_seek && !text.is_empty() {
+            ui.spot(r.inset(4.0, 1.0), &text, 12.0, Act::Media(smooth_platform::media::Cmd::Seek(line.at)));
         }
     }
 }

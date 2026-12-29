@@ -54,6 +54,10 @@ pub enum Ev {
     Resumed,
     /// The screen went on or off, or the session was locked or unlocked.
     Visible(bool),
+    /// Windows makes the screen darker, soon to turn it off, or does not any more.
+    Dim(bool),
+    /// How bright the panel of a laptop is now, in percent.
+    Light(u32),
     Power,
     Explorer,
     /// Explorer reported that appbar positions changed (`ABN_POSCHANGED`).
@@ -265,7 +269,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 PBT_POWERSETTINGCHANGE => {
                     let s = &*(l.0 as *const POWERBROADCAST_SETTING);
                     if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
+                        push(Ev::Dim(s.Data[0] == 2));
                         push(Ev::Visible(s.Data[0] != 0));
+                    } else if s.PowerSetting == windows::Win32::System::SystemServices::GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS {
+                        // A whole number, whose first byte is enough for a hundred.
+                        push(Ev::Light(s.Data[0] as u32));
                     }
                 }
                 _ => push(Ev::Power),
@@ -326,7 +334,9 @@ pub fn host() -> Result<isize> {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         let _ = RegisterShellHookWindow(h);
-        let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        for what in [windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, windows::Win32::System::SystemServices::GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS] {
+            let _ = RegisterPowerSettingNotification(h.into(), &what, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);

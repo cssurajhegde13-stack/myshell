@@ -63,6 +63,8 @@ pub enum Cmd {
     Toggle,
     Next,
     Prev,
+    /// No more of it, and next time from the start.
+    Stop,
     Seek(f64),
     /// Follow the next app that has something to play.
     Other,
@@ -223,6 +225,26 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
+/// Few players know how to stop. The others pause, and go back to the start if they can.
+fn stop(s: &Session) -> Result<()> {
+    let info = s.GetPlaybackInfo()?;
+    let c = info.Controls()?;
+    if c.IsStopEnabled()? && s.TryStopAsync()?.join()? {
+        return Ok(());
+    }
+    if info.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing {
+        if c.IsPauseEnabled()? {
+            s.TryPauseAsync()?;
+        } else {
+            s.TryTogglePlayPauseAsync()?;
+        }
+    }
+    if c.IsPlaybackPositionEnabled()? {
+        s.TryChangePlaybackPositionAsync(0)?;
+    }
+    Ok(())
+}
+
 pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
@@ -290,6 +312,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
+                    Cmd::Stop => stop(s),
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
                     _ => Ok(()),
                 };

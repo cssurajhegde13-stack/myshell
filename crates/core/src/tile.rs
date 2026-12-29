@@ -111,6 +111,17 @@ pub fn keep_order(order: &mut Vec<isize>, now: &[isize]) {
     order.extend(new);
 }
 
+/// Who gets a part of the screen now, in turn. `now` are the windows on it, front to back, and whether each fills all
+/// of it because the user wants it so. While such a one is in front nobody is moved, whatever else comes or goes, and it
+/// has its turn again when it is small.
+pub fn turn(order: &mut Vec<isize>, now: &[(isize, bool)]) -> Option<Vec<isize>> {
+    keep_order(order, &now.iter().map(|w| w.0).collect::<Vec<_>>());
+    if now.first().is_none_or(|w| w.1) {
+        return None;
+    }
+    Some(order.iter().copied().filter(|h| now.contains(&(*h, false))).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +169,30 @@ mod tests {
         let mut o = vec![1, 2, 3];
         keep_order(&mut o, &[4, 3, 1]);
         assert_eq!(o, [1, 3, 4]);
+    }
+    #[test]
+    fn one_that_fills_the_screen_is_left_alone() {
+        let mut o = vec![];
+        assert_eq!(turn(&mut o, &[(1, false), (2, false), (3, false)]), Some(vec![1, 2, 3]));
+        // The user makes the second one large. Whatever happens then, again and again, nothing moves.
+        for _ in 0..3 {
+            assert_eq!(turn(&mut o, &[(2, true), (1, false), (3, false)]), None);
+            assert_eq!(turn(&mut o, &[(2, true), (9, false), (1, false), (3, false)]), None);
+        }
+        // Another one comes to the front: those that are not large share the screen.
+        assert_eq!(turn(&mut o, &[(3, false), (2, true), (1, false)]), Some(vec![1, 3]));
+        // Small again, it is where it was before.
+        assert_eq!(turn(&mut o, &[(2, false), (3, false), (1, false)]), Some(vec![1, 2, 3]));
+        assert_eq!(turn(&mut o, &[]), None);
+    }
+    #[test]
+    fn without_a_gap_they_touch() {
+        for kind in Layout::ALL {
+            for n in 1..=9 {
+                let v = places(*kind, n, SCREEN, 0, 0.55);
+                let filled: i64 = v.iter().map(|p| (p[2] - p[0]) as i64 * (p[3] - p[1]) as i64).sum();
+                assert_eq!(filled, 1920 * 1000, "{kind:?} {n}: nothing of the screen is left over");
+            }
+        }
     }
 }

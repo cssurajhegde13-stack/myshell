@@ -184,6 +184,8 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     /// What belongs in the middle of the scrolled part.
     pub centre: Option<Rect>,
+    /// The line of the scrolled part that is being sung.
+    pub sung: Option<smooth_compose::parts::Line>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,

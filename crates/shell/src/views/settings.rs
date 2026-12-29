@@ -363,6 +363,9 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            if cfg.alerts.in_pill {
+                l.toggle("Hide the pop-ups of Windows", "While MyShell runs. Calls, alarms and reminders still show theirs", cfg.alerts.only_here, |c| c.alerts.only_here ^= true);
+            }
             l.toggle("Keep the latest one there", "Until you open, answer or close it, or something newer begins", cfg.alerts.stay, |c| c.alerts.stay ^= true);
             l.pick(
                 tr("For how long"),
@@ -385,13 +388,16 @@ fn rows(l: &mut List, p: Page) {
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            if !(cfg.alerts.in_pill && cfg.alerts.only_here) {
+                l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            }
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
+            l.toggle("Brightness keys", "The pill shows the brightness instead of the Windows bubble", cfg.general.light_keys, |c| c.general.light_keys ^= true);
             l.toggle(
                 "Win+V",
                 if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") },
@@ -476,7 +482,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Calls");
             l.toggle("Calls in the pill", "Discord, Teams, Zoom, WhatsApp and others: microphone, sound, hang up", cfg.tools.calls, |c| c.tools.calls ^= true);
             l.section("Music");
-            l.toggle("Lyrics", "While the music panel is open, lrclib.net is asked for the title and artist", cfg.tools.lyrics, |c| c.tools.lyrics ^= true);
+            l.toggle("Lyrics", "While the music panel is open, lrclib.net is asked for the title, artist and length", cfg.tools.lyrics, |c| c.tools.lyrics ^= true);
             l.section("Bar");
             l.toggle("Mouse wheel over an app", "Changes the volume of that app only", cfg.tools.wheel, |c| c.tools.wheel ^= true);
         }

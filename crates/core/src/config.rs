@@ -182,6 +182,8 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    /// The pill shows the brightness, instead of Windows.
+    pub light_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
@@ -315,6 +317,8 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    /// The pop-ups of Windows say the same, and stay out of sight.
+    pub only_here: bool,
     pub codes: bool,
     pub seconds: u32,
     /// The latest message stays in the pill until it has been dealt with, or something newer begins.
@@ -414,6 +418,8 @@ pub struct Tools {
     pub letters: BTreeMap<String, String>,
     /// Ctrl+Alt+G makes windows share the screen.
     pub tiling: bool,
+    /// They do so now. It stays that way until the user ends it, also when the program or the computer starts again.
+    pub sharing: bool,
     pub layout: Layout,
     pub switcher: Switch,
     /// The mouse wheel over an app on the bar changes its volume.
@@ -447,6 +453,7 @@ impl Default for Tools {
             off: vec![],
             letters: BTreeMap::new(),
             tiling: true,
+            sharing: false,
             layout: Layout::Main,
             switcher: Switch::Grid,
             wheel: true,
@@ -495,6 +502,7 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            light_keys: true,
             clips_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
@@ -586,7 +594,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, stay: true, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, only_here: true, codes: true, seconds: 6, stay: true, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

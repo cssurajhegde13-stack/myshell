@@ -479,6 +479,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
+                    "light" => {
+                        st.light.is(0.7, Instant::now());
+                        st.light_until = Some(soon);
+                    }
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
@@ -728,6 +732,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);
+                }
+                if let Some(l) = o.sung {
+                    l.still(p);
                 }
                 if let Some(c) = o.caret {
                     p.fill(c, 0.8, st.pal.accent);

@@ -150,6 +150,11 @@ impl App {
                         self.dirty |= topic::MEDIA;
                     }
                 }
+                self.st.stopped = (c == media::Cmd::Stop).then(Instant::now);
+                if let Some(t) = self.st.track.as_mut().filter(|_| c == media::Cmd::Stop) {
+                    (t.position, t.at, t.playing) = (0.0, Instant::now(), false);
+                    self.dirty |= topic::MEDIA;
+                }
                 let _ = self.to.media.send(c);
             }
             Act::Timer(s) => self.timer(s, false),
@@ -217,7 +222,8 @@ impl App {
                 }
             }
             // It has only just taken the place of what the click was meant for.
-            Act::NoteOpen(_) | Act::NoteReply(_) | Act::MailReply(_) if self.panel().is_some_and(crate::views::tells) && self.said.1.elapsed() < std::time::Duration::from_millis(500) => {}
+            Act::NoteOpen(_) | Act::NoteReply(_) | Act::MailReply(_)
+                if self.panel().is_some_and(crate::views::tells) && self.said.last().is_some_and(|s| s.1.elapsed() < std::time::Duration::from_millis(500)) => {}
             Act::NoteOpen(id) => {
                 let answering = self.st.answering.as_ref().map(|a| &a.note).filter(|n| n.id == id);
                 let note = self.st.notes.iter().find(|n| n.id == id).or(answering).or(self.st.peek.as_ref().or(self.st.told()).map(|t| &t.note)).cloned();

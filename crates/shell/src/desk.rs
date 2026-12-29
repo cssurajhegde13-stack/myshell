@@ -7,6 +7,7 @@ use smooth_core::alarm::{self, Alarm};
 use smooth_core::config::Tool;
 use smooth_core::date::{clock, minutes, stamp, Date};
 use smooth_core::edit::TextBox;
+use smooth_core::lyrics::{self, Lyrics, Version};
 use smooth_core::notes::{self, Note};
 use smooth_core::{calc, store};
 use smooth_platform::{audio, files, util};
@@ -16,6 +17,29 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// How many results the calculator remembers.
 const TAPE: usize = 100;
+/// So many songs keep their words, for whoever goes back and forth.
+const HEARD: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Search {
+    #[default]
+    Done,
+    /// Nobody has been asked yet.
+    Waiting,
+    Asking,
+    /// The other side does not answer.
+    Failed,
+}
+/// The words of a song.
+#[derive(Default)]
+pub struct Words {
+    /// The title and artist they belong to.
+    pub song: (String, String),
+    pub long: f64,
+    versions: Vec<Version>,
+    pub now: Lyrics,
+    pub search: Search,
+}
 
 #[derive(Default)]
 pub struct Desk {
@@ -101,6 +125,10 @@ impl App {
             Tool::Music => {
                 // The volume of single apps is only watched while somebody looks.
                 let _ = self.to.audio.send(audio::Cmd::Watch(true));
+                // It may answer by now.
+                if self.st.lyrics.search == Search::Failed {
+                    self.st.lyrics = Words::default();
+                }
                 self.lyrics_wanted();
             }
             Tool::Downloads => crate::jobs::finished(&self.link),
@@ -118,29 +146,75 @@ impl App {
     /// Ask for the words of what plays, if they are to be shown and are not known yet.
     pub fn lyrics_wanted(&mut self) {
         let Some(t) = self.st.track.as_ref().filter(|_| self.st.cfg.tools.lyrics && self.shown.panel.as_ref().is_some_and(|p| p.what == What::Tool(Tool::Music))) else { return };
-        let song = (t.title.clone(), t.artist.clone());
-        if song == self.st.lyrics.0 || song.0.is_empty() {
+        let (song, long) = ((t.title.clone(), t.artist.clone()), t.duration);
+        if song.0.is_empty() {
             return;
         }
-        let long = t.duration;
-        self.st.lyrics = (song.clone(), Default::default());
-        self.st.lyrics_ask = true;
-        crate::jobs::lyrics(&self.link, song, long);
-        self.dirty |= topic::TOOLS;
-    }
-    pub fn lyrics_came(&mut self, song: (String, String), found: smooth_core::lyrics::Lyrics) {
-        // By now it may be another song.
-        if song == self.st.lyrics.0 {
-            self.st.lyrics.1 = found;
-            self.st.lyrics_ask = false;
+        let w = &mut self.st.lyrics;
+        if song != w.song {
+            let was = std::mem::take(w);
+            let heard = &mut self.st.heard;
+            if was.search == Search::Done && !was.versions.is_empty() {
+                heard.retain(|x| x.song != was.song);
+                heard.insert(0, was);
+                heard.truncate(HEARD);
+            }
+            *w = match heard.iter().position(|x| x.song == song) {
+                Some(i) => heard.remove(i),
+                None => Words { song, long, search: Search::Waiting, ..Default::default() },
+            };
             self.reveal = true;
-            self.dirty |= topic::TOOLS | topic::MEDIA;
+            self.dirty |= topic::TOOLS;
         }
+        // A player says how long it is a moment after it has said what it is, or corrects itself.
+        if long > 0.0 && (long - w.long).abs() > 1.0 {
+            w.long = long;
+            w.now = lyrics::choose(&w.versions, long);
+            if w.search == Search::Done && w.now == Lyrics::Unknown {
+                w.search = Search::Waiting;
+            }
+            self.reveal = true;
+            self.dirty |= topic::TOOLS;
+        }
+        if w.search == Search::Waiting {
+            if w.long > 0.0 {
+                self.lyrics_ask();
+            } else {
+                self.after(Tick::Lyrics, 1500);
+            }
+        }
+    }
+    /// Whether or not anybody knows how long it is.
+    pub fn lyrics_ask(&mut self) {
+        let w = &mut self.st.lyrics;
+        if w.search == Search::Waiting && !w.song.0.is_empty() {
+            w.search = Search::Asking;
+            crate::jobs::lyrics(&self.link, w.song.clone(), w.long);
+        }
+    }
+    pub fn lyrics_came(&mut self, song: (String, String), found: Vec<Version>, end: Option<bool>) {
+        let w = &mut self.st.lyrics;
+        // By now it may be another song.
+        if song != w.song {
+            return;
+        }
+        w.versions.extend(found);
+        let now = lyrics::choose(&w.versions, w.long);
+        if now != w.now {
+            w.now = now;
+            self.reveal = true;
+        }
+        match end {
+            Some(false) if w.now == Lyrics::Unknown => w.search = Search::Failed,
+            Some(_) => w.search = Search::Done,
+            None => {}
+        }
+        self.dirty |= topic::TOOLS | topic::MEDIA;
     }
     /// How long until the panel looks different: the next line, or the next second.
     pub fn music_step(&self) -> u64 {
-        let next = match (&self.st.lyrics.1, &self.st.track) {
-            (smooth_core::lyrics::Lyrics::Timed(l), Some(t)) => smooth_core::lyrics::until_next(l, t.now()),
+        let next = match (&self.st.lyrics.now, &self.st.track) {
+            (Lyrics::Timed(l), Some(t)) => lyrics::until_next(l, t.now()),
             _ => None,
         };
         next.map_or(1000, |s| ((s * 1000.0) as u64 + 5).min(1000))
@@ -598,6 +672,10 @@ impl App {
             Do::AlarmStop(again) => self.hush(again),
             Do::CallMic | Do::CallSound | Do::CallGo | Do::CallEnd => self.call_do(d),
             Do::MailJoin | Do::MailLook | Do::MailRead(_) | Do::MailBack | Do::MailSeen(..) | Do::MailLeave => self.mail_do(d),
+            Do::Words => {
+                self.st.lyrics = Words::default();
+                self.lyrics_wanted();
+            }
             Do::Picture => crate::jobs::choose_picture(&self.link),
             Do::Watch => {
                 let w = &mut self.st.desk.watch;

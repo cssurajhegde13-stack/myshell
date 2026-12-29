@@ -256,6 +256,8 @@ pub enum Do {
     CallEnd,
     MailJoin,
     MailLook,
+    /// Ask for the lyrics once more.
+    Words,
     MailRead(u32),
     MailBack,
     MailSeen(u32, bool),
@@ -601,6 +603,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Light,
     Toast,
     Shot,
     Code,
@@ -683,6 +686,10 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub light: smooth_core::light::Light,
+    pub light_until: Option<Instant>,
+    /// When the music was stopped. The pill does not go on about it, unless it plays again.
+    pub stopped: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -741,9 +748,9 @@ pub struct State {
     /// The settings wait for a letter.
     pub letter: Option<Tool>,
     pub desk: crate::desk::Desk,
-    /// The title and artist they belong to, and the words.
-    pub lyrics: ((String, String), smooth_core::lyrics::Lyrics),
-    pub lyrics_ask: bool,
+    pub lyrics: crate::desk::Words,
+    /// Those of the songs before, the latest first.
+    pub heard: Vec<crate::desk::Words>,
     pub downloads: Vec<smooth_core::downloads::Item>,
     pub finished: Vec<os::downloads::Done>,
     pub post: crate::post::Post,
@@ -807,6 +814,9 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            light: Default::default(),
+            light_until: None,
+            stopped: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -851,7 +861,7 @@ impl State {
             letter: None,
             desk: Default::default(),
             lyrics: Default::default(),
-            lyrics_ask: false,
+            heard: vec![],
             downloads: vec![],
             finished: vec![],
             post: Default::default(),
@@ -966,6 +976,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.light_until.is_some_and(|t| t > now) {
+            Pill::Light
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -978,7 +990,7 @@ impl State {
             self.doing().find(|d| self.since.after(&d.0, k.at)).map_or(Pill::Toast, |d| d.1)
         } else if let Some((_, p)) = self.doing().next() {
             p
-        } else if self.track.is_some() {
+        } else if self.track.is_some() && self.stopped.is_none() {
             Pill::Media
         } else {
             Pill::Idle

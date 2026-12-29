@@ -294,7 +294,7 @@ pub fn demo(st: &mut State, name: &str) {
         st.field = Some(Field::Note);
     }
     if name.starts_with("music-") {
-        use smooth_core::lyrics::{Line, Lyrics};
+        use smooth_core::lyrics::{Line, Lyrics, Word};
         st.cfg.tools.lyrics = true;
         let words = [
             "First line of a made-up song",
@@ -308,7 +308,31 @@ pub fn demo(st: &mut State, name: &str) {
             "Eighth line",
         ];
         let t = st.track.as_ref().map_or(0.0, |t| t.now());
-        st.lyrics.1 = Lyrics::Timed(words.iter().enumerate().map(|(i, w)| Line { at: t - 9.0 + i as f64 * 3.0, text: w.to_string() }).collect());
+        // Sung evenly, and right now in the middle of a line, or of a break.
+        let since = t - if name.contains("break") {
+            7.6
+        } else if name.contains("long") {
+            5.2
+        } else {
+            10.4
+        };
+        let line = |(i, w): (usize, &&str)| {
+            let at = since + i as f64 * 3.0;
+            let mut words = vec![];
+            for (n, x) in w.split(' ').enumerate().filter(|x| !x.1.is_empty() && !name.contains("lines")) {
+                let from = x.as_ptr() as usize - w.as_ptr() as usize;
+                words.push(Word { at: at + 2.8 * n as f64 / w.split(' ').count() as f64, from, to: from + x.len() });
+            }
+            Line { at, end: Some(at + 2.8), text: w.to_string(), words }
+        };
+        st.lyrics.now = Lyrics::Timed(words.iter().enumerate().map(line).collect());
+        match name.rsplit('-').next() {
+            Some("waiting") => (st.lyrics.now, st.lyrics.search) = (Lyrics::Unknown, crate::desk::Search::Asking),
+            Some("failed") => (st.lyrics.now, st.lyrics.search) = (Lyrics::Unknown, crate::desk::Search::Failed),
+            Some("none") => st.lyrics.now = Lyrics::Unknown,
+            Some("plain") => st.lyrics.now = Lyrics::Plain(words.iter().map(|w| w.to_string()).collect()),
+            _ => {}
+        }
     }
     if name.starts_with("mail-") {
         use smooth_core::mail::Letter;

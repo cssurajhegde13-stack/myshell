@@ -249,6 +249,140 @@ pub fn soft_edges(gfx: &Gfx, on: &SpriteVisual, brush: &CompositionSurfaceBrush,
     on.SetBrush(&b)
 }
 
+/// Seconds since the program started, for whatever has to go on while nobody looks.
+pub fn clock() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+/// A part of a line that is being sung: from when to when, in seconds of the song, and where it stands in the text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    pub from: f64,
+    pub to: f64,
+    pub r: Rect,
+}
+/// The line that is being sung. Without steps all of it is lit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub r: Rect,
+    pub text: String,
+    pub style: TextStyle,
+    pub steps: Vec<Step>,
+    /// What the clock said when the song began, or where the song stands still.
+    pub since: std::result::Result<f64, f64>,
+}
+impl Line {
+    fn now(&self) -> f64 {
+        self.since.map_or_else(|t| t, |zero| clock() - zero)
+    }
+    pub fn same_words(&self, o: &Line) -> bool {
+        (self.r, &self.text, self.style, &self.steps) == (o.r, &o.text, o.style, &o.steps)
+    }
+    /// The same at the same time. Players are never quite sure where they are.
+    pub fn same(&self, o: &Line) -> bool {
+        let near = match (self.since, o.since) {
+            (Ok(a), Ok(b)) | (Err(a), Err(b)) => (a - b).abs() < 0.08,
+            _ => false,
+        };
+        near && self.same_words(o)
+    }
+    /// The rows with their steps.
+    fn rows(&self) -> Vec<&[Step]> {
+        self.steps.chunk_by(|a, b| (a.r.y - b.r.y).abs() < 1.0).collect()
+    }
+    /// Paint it as it is right now.
+    pub fn still(&self, p: &mut crate::Painter) {
+        let r = self.r;
+        if self.steps.is_empty() {
+            return p.text(&self.text, r, self.style);
+        }
+        let now = self.now();
+        for row in self.rows() {
+            let x = path(row).iter().rev().find(|k| k.0 <= now).map_or(0.0, |k| k.1);
+            p.clip(rect(r.x, r.y + row[0].r.y, x, row[0].r.h));
+            p.text(&self.text, r, self.style);
+            p.unclip();
+        }
+    }
+}
+/// When the light is where in a row.
+fn path(row: &[Step]) -> Vec<(f64, f32)> {
+    let mut out = vec![];
+    for (i, s) in row.iter().enumerate() {
+        out.push((s.from, s.r.x));
+        // Up to the next word, or there would be a jump over the space.
+        out.push((s.to, row.get(i + 1).map_or(s.r.right(), |n| n.r.x)));
+    }
+    out
+}
+/// Lights up a line word by word on top of the dim one. The compositor moves the light.
+pub struct Sung {
+    pub visual: ContainerVisual,
+    text: Layer,
+}
+impl Sung {
+    pub fn new(gfx: &Rc<Gfx>, scale: f32, line: &Line) -> Result<Sung> {
+        /// How wide the edge of the light is, for the size of the letters.
+        const SOFT: f32 = 0.9;
+        let (c, k) = (&gfx.compositor, scale);
+        let visual = c.CreateContainerVisual()?;
+        visual.SetOffset(v3((line.r.x * k).round(), (line.r.y * k).round()))?;
+        let text = gfx.layer()?;
+        text.paint(line.r.w, line.r.h, k, |p| p.text(&line.text, p.area(), line.style))?;
+        let rows = line.rows();
+        if rows.is_empty() {
+            visual.Children()?.InsertAtTop(&text.visual)?;
+            return Ok(Sung { visual, text });
+        }
+        let (now, soft) = (line.now(), (line.style.size * SOFT * k).round());
+        for row in rows {
+            let (x0, x1) = (row[0].r.x * k, row[row.len() - 1].r.right() * k);
+            // The soft edge lies before the first letter when it begins and behind the last one when it ends.
+            let keys: Vec<(f64, f32)> = path(row).into_iter().map(|(t, x)| (t - now, x * k + soft * ((x * k - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0))).collect();
+            let r = rect(0.0, (row[0].r.y * k).floor(), (line.r.w * k).ceil(), (row[0].r.h * k).ceil());
+            let (v, words) = text.part(r)?;
+            v.SetOffset(v3(r.x, r.y))?;
+            let g = c.CreateLinearGradientBrush()?;
+            g.SetMappingMode(CompositionMappingMode::Absolute)?;
+            g.SetStartPoint(v2(-soft, 0.0))?;
+            g.SetEndPoint(v2(0.0, 0.0))?;
+            for (at, a) in [(0.0, 1.0), (1.0, 0.0)] {
+                g.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(Color::WHITE.alpha(a)))?)?;
+            }
+            let past = keys.iter().rposition(|k| k.0 <= 0.0);
+            let here = match past {
+                None => keys[0].1,
+                Some(i) => keys.get(i + 1).map_or(keys[i].1, |n| keys[i].1 + (n.1 - keys[i].1) * (-keys[i].0 / (n.0 - keys[i].0).max(1e-6)) as f32),
+            };
+            // Before the first word nothing is lit, not even the edge.
+            g.SetOffset(v2(here, 0.0))?;
+            let to_come: Vec<_> = keys.iter().filter(|k| k.0 > 0.0).collect();
+            if let Some(end) = to_come.last().filter(|_| line.since.is_ok()).map(|k| k.0) {
+                let a = c.CreateScalarKeyFrameAnimation()?;
+                let linear = c.CreateLinearEasingFunction()?;
+                a.InsertKeyFrame(0.0, here)?;
+                let mut last = 0.0;
+                for key in to_come {
+                    // Two at the same time would be an error.
+                    last = ((key.0 / end) as f32).max(last + 1e-4).min(1.0);
+                    a.InsertKeyFrameWithEasingFunction(last, key.1, &linear)?;
+                }
+                a.SetDuration(span(Duration::from_secs_f64(end.max(0.01))))?;
+                g.StartAnimation(h!("Offset.X"), &a)?;
+            }
+            let b = c.CreateMaskBrush()?;
+            b.SetSource(&words)?;
+            b.SetMask(&g)?;
+            v.SetBrush(&b)?;
+            visual.Children()?.InsertAtTop(&v)?;
+        }
+        Ok(Sung { visual, text })
+    }
+    pub fn stale(&self) -> bool {
+        self.text.stale()
+    }
+}
+
 /// The blinking line in a text field.
 pub struct Caret {
     pub visual: SpriteVisual,

@@ -828,7 +828,22 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
-            f.gap(14.0);
+            f.gap(8.0);
+            use smooth_platform::media::Cmd;
+            let toggle = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+            for (can, (glyph, label), cmd) in
+                [(t.can_prev, (g::PREV, tr("Previous")), Cmd::Prev), (true, toggle, Cmd::Toggle), (t.can_next, (g::NEXT, tr("Next")), Cmd::Next), (true, (g::STOP, "Stop"), Cmd::Stop)]
+            {
+                f.add(30.0, |ui, r| {
+                    let r = r.center(30.0, 30.0);
+                    if can {
+                        ui.icon_button(r, glyph, label, Act::Media(cmd)).tip = Some(label.into());
+                    } else {
+                        ui.p.icon(glyph, r, 15.0, c.dim.alpha(0.35));
+                    }
+                });
+            }
+            f.gap(8.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);
         }
@@ -937,10 +952,13 @@ fn pill(f: &mut Flow, st: &State) {
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
         }
-        Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+        p @ (Pill::Volume | Pill::Light) => {
+            let (glyph, v) = match p {
+                Pill::Light => (g::SUN, st.light.level().unwrap_or(0.0)),
+                _ => (volume_glyph(st), if st.sound.muted { 0.0 } else { st.sound.volume }),
+            };
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            f.icon(glyph, 16.0, c.text);
             f.gap(12.0);
             f.add(130.0, |ui, r| {
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);

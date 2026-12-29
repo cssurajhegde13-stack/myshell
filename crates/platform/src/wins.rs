@@ -60,6 +60,9 @@ fn cloaked(h: HWND) -> bool {
     }
     v != 0
 }
+pub(crate) fn is_cloaked(h: isize) -> bool {
+    cloaked(hwnd(h))
+}
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
     let n = unsafe { GetWindowTextW(hwnd(h), &mut b) };
@@ -406,6 +409,11 @@ pub fn tile(h: isize, p: Place) -> bool {
         SetWindowPos(w, None, l, t, rr - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok()
     }
 }
+/// Round corners would leave holes between windows that touch.
+pub fn corners(h: isize, square: bool) {
+    let v = if square { DWMWCP_DONOTROUND } else { DWMWCP_DEFAULT };
+    unsafe { drop(DwmSetWindowAttribute(hwnd(h), DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as _, size_of_val(&v) as u32)) }
+}
 pub fn minimize(h: isize) {
     unsafe {
         // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
@@ -681,6 +689,7 @@ pub fn watch(post: Post<Change>) {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                    crate::popups::CLASS => return crate::popups::changed(false, h),
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
@@ -691,7 +700,12 @@ pub fn watch(post: Post<Change>) {
                 SHOWN.set(Some(now));
                 Change::Taskbar
             }
-            _ => Change::List,
+            _ => {
+                if matches!(ev, EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED) && class(h) == crate::popups::CLASS {
+                    crate::popups::changed(ev == EVENT_OBJECT_CLOAKED, h);
+                }
+                Change::List
+            }
         };
         tell(what);
     }

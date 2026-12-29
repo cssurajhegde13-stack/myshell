@@ -22,6 +22,7 @@ pub mod net;
 pub mod notify;
 pub mod ocr;
 pub mod pane;
+pub mod popups;
 pub mod power;
 pub mod privacy;
 pub mod sqlite;

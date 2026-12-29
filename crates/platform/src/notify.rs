@@ -5,7 +5,8 @@ use smooth_core::chats::Chats;
 use smooth_core::gone::Gone;
 use smooth_core::looks::Looks;
 use smooth_core::store;
-use smooth_core::toast::{face, lines, link, reply, Face, Reply};
+use smooth_core::toast::{face, launch, lines, link, reply, Face, Reply};
+use smooth_core::told::Told;
 use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::fs::File;
@@ -82,15 +83,17 @@ struct Read {
     came: HashMap<u32, i64>,
     /// Those that are only told again.
     again: HashSet<u32>,
+    /// Those that only the pop-up of Windows can answer.
+    asks: HashSet<u32>,
 }
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
 /// from the last time, and those that are `gone` are left out.
-fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<Read> {
+fn read(ids: &[u32], known: &[Note], chats: &mut Chats, told: &mut Told, gone: &Gone) -> Option<Read> {
     const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime, ifnull(n.Tag, '') || '/' || ifnull(n.\"Group\", '') FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
     let db = Db::open(&database()?)?;
-    let (mut out, mut there, mut came, mut again) = (vec![], vec![], HashMap::new(), HashSet::new());
+    let (mut out, mut there, mut came, mut again, mut asks) = (vec![], vec![], HashMap::new(), HashSet::new(), HashSet::new());
     for id in ids {
         let Some([xml, sender, at, tag]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 4]>::try_from(r).ok()) else { continue };
         let moment = at.parse::<i64>().unwrap_or(0);
@@ -98,9 +101,17 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<R
         if gone.has(*id, moment) {
             continue;
         }
+        if smooth_core::toast::asks(&sender, &xml) {
+            asks.insert(*id);
+        }
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         let (body, reply) = (lines.join("\n"), reply(&xml));
+        let words = lines.iter().chain([&title]).map(String::as_str).collect::<Vec<_>>().join("\n");
+        let number = smooth_core::chats::count(&body).1;
+        if told.again(&sender, tag.trim_matches('/'), &launch(&xml), &words, number, *id, moment) {
+            again.insert(*id);
+        }
         // Without a tag nothing can be replaced, and two of them would look like one.
         let key = format!("{sender} {tag}");
         let earlier = if tag == "/" || there.contains(&key) {
@@ -132,7 +143,7 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, gone: &Gone) -> Option<R
         });
     }
     chats.tidy(&there.iter().map(String::as_str).collect::<Vec<_>>(), Instant::now());
-    Some(Read { notes: out, came, again })
+    Some(Read { notes: out, came, again, asks })
 }
 /// Windows counts in ten-millionths of a second since 1601.
 fn seconds(moment: i64) -> i64 {
@@ -186,6 +197,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut came: HashMap<u32, i64> = HashMap::new();
         let mut looks = Looks::default();
         let mut chats = Chats::default();
+        let notebook = crate::util::data_dir().join("told.json");
+        let mut told: Told = store::load(&notebook);
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
@@ -224,10 +237,12 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 continue;
             };
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
-            let mut again = HashSet::new();
-            let mut now = match read(&ids, &last, &mut chats, &gone) {
+            let (mut again, mut asks) = (HashSet::new(), None);
+            let before = told.clone();
+            let mut now = match read(&ids, &last, &mut chats, &mut told, &gone) {
                 Some(r) => {
                     again = r.again;
+                    asks = Some(r.asks);
                     // One that is not written down yet is there the next time. If it never is, that is that.
                     late = if r.came.len() < ids.len() && late < LATE { late + 1 } else { 0 };
                     came = r.came;
@@ -248,13 +263,20 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             if late > 0 {
                 looks.again();
             }
+            if told != before {
+                let _ = store::save(&notebook, &told);
+            }
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
             // A chat may put its next message under the same number.
             let ids: HashSet<(u32, i64)> = now.iter().map(|n| (n.id, if n.reply.is_some() { n.at } else { 0 })).collect();
             // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).map(|i| i.0).filter(|i| !again.contains(i)).collect());
+            let new: Vec<u32> = seen.as_ref().map_or(vec![], |s| ids.difference(s).map(|i| i.0).filter(|i| !again.contains(i)).collect());
             seen = Some(ids);
+            // When nobody could look, it might be a call.
+            if new.iter().any(|i| asks.as_ref().is_none_or(|a| a.contains(i))) {
+                crate::popups::needed();
+            }
             if now != last {
                 last = now.clone();
                 post(Event::All(now, new));
@@ -303,6 +325,44 @@ mod tests {
         assert_eq!((news, last), (2, Some(("two".into(), 11, vec!["one".into()]))));
     }
 
+    /// Taken away and shown again a while later, as WhatsApp does. Wants a `MYSHELL_HOME` of its own.
+    #[test]
+    #[ignore]
+    fn one_that_comes_back_is_no_news() {
+        std::env::var_os("MYSHELL_HOME").expect("a folder for this test");
+        let program: &HSTRING = h!("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe");
+        let (tx, rx) = channel();
+        let _to = start(std::sync::Arc::new(move |e| drop(tx.send(e))));
+        std::thread::sleep(Duration::from_secs(2));
+        let from = ToastNotificationManager::CreateToastNotifierWithId(program).unwrap();
+        let away = || ToastNotificationManager::History().unwrap().RemoveGroupedTagWithId(h!("myshell-back"), h!("test"), program).unwrap();
+        for (key, n) in [(1, 11), (1, 11), (2, 12)] {
+            let xml = windows::Data::Xml::Dom::XmlDocument::new().unwrap();
+            let words = format!("<text>MyShell test</text><text>one</text><text>\u{1f4e7} {n} unread messages</text>");
+            let answer = "<actions><input id='t' type='text'/><action content='Send' arguments='x'/></actions><audio silent='true'/>";
+            xml.LoadXml(&HSTRING::from(format!("<toast launch='key={key}'><visual><binding template='ToastGeneric'>{words}</binding></visual>{answer}</toast>"))).unwrap();
+            let t = ToastNotification::CreateToastNotification(&xml).unwrap();
+            t.SetTag(h!("myshell-back")).unwrap();
+            t.SetGroup(h!("test")).unwrap();
+            t.SetSuppressPopup(true).unwrap();
+            from.Show(&t).unwrap();
+            std::thread::sleep(Duration::from_millis(1500));
+            away();
+            // Longer than a chat is remembered without a notification.
+            std::thread::sleep(Duration::from_millis(7500));
+        }
+        let (mut news, mut listed) = (0, 0);
+        for e in rx.try_iter() {
+            let Event::All(v, new) = e else { continue };
+            for n in v.iter().filter(|n| n.title == "MyShell test") {
+                listed += 1;
+                news += new.contains(&n.id) as usize;
+            }
+        }
+        println!("listed {listed}, news {news}");
+        assert_eq!((listed, news), (3, 2));
+    }
+
     /// What Windows still lists stays away when the next one comes. Wants a `MYSHELL_HOME` of its own.
     #[test]
     #[ignore]
@@ -311,7 +371,7 @@ mod tests {
         let l = UserNotificationListener::Current().unwrap();
         let listed = || l.GetNotificationsAsync(NotificationKinds::Toast).unwrap().join().unwrap().into_iter().filter_map(|n| n.Id().ok()).collect::<Vec<_>>();
         let there = listed();
-        let came = read(&there, &[], &mut Chats::default(), &Gone::default()).unwrap().came;
+        let came = read(&there, &[], &mut Chats::default(), &mut Told::default(), &Gone::default()).unwrap().came;
         let mut gone = Gone::default();
         gone.clear(came.values().copied().max().unwrap_or(0));
         store::save(&crate::util::data_dir().join("cleared.json"), &gone).unwrap();

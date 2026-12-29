@@ -4,6 +4,7 @@ use crate::app::{file, App, Tick};
 use crate::overlay::{Panel, Slot};
 use crate::state::*;
 use crate::views::topic;
+use serde::{Deserialize, Serialize};
 use smooth_core::config::{Island, Layout, Tool};
 use smooth_core::edit::TextBox;
 use smooth_core::sets::{self, Set};
@@ -12,21 +13,33 @@ use smooth_core::tile::{self, Way};
 use smooth_core::workspace::{Place, Shape, Spot};
 use smooth_platform::{audio, keys, util, wins};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
-/// Between the windows that share a screen, in pixels at 100 %.
-const GAP: f32 = 8.0;
+/// How much of the screen the first one has until the user says otherwise.
+const MAIN: f32 = 0.55;
+/// A program may make its window large right after showing it. That is not the user's doing.
+const SETTLED: Duration = Duration::from_millis(1500);
 
 /// Windows that share the screen.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Tiles {
+    #[serde(skip)]
     pub on: bool,
+    /// Which sign-in the windows belong to.
+    id: i64,
     /// By screen: whose turn it is.
     order: HashMap<isize, Vec<isize>>,
     /// Where each was before.
     back: Vec<(isize, Place, Shape)>,
     /// Where each was put.
     put: HashMap<isize, Place>,
+    /// By screen: those that have a part of it, in turn.
+    shown: HashMap<isize, Vec<isize>>,
+    /// Since when each has been here.
+    #[serde(skip)]
+    since: HashMap<isize, Instant>,
     main: f32,
 }
 
@@ -197,10 +210,6 @@ impl App {
         if self.run.hands_off {
             return;
         }
-        // The two would pull the windows in different directions.
-        if self.tiles.on {
-            self.tile_toggle();
-        }
         let browser = self.browser();
         let open: Vec<(isize, &str)> = self.st.wins.iter().filter_map(|w| Some((w.hwnd, self.st.owner.get(&w.hwnd)?.as_str()))).collect();
         let plan = sets::plan(&set, &open, browser.as_ref().map(|b| b.0.as_str()));
@@ -211,6 +220,11 @@ impl App {
         }
         // The first is to be in front in the end.
         for (h, s) in plan.go.iter().rev() {
+            // Where windows share the screen, that decides who stands where.
+            if self.tiles.on && s.shape != Shape::Minimized {
+                wins::activate(*h);
+                continue;
+            }
             wins::put(*h, s.place, s.shape);
             if s.shape != Shape::Minimized {
                 wins::activate(*h);
@@ -255,13 +269,48 @@ impl App {
             _ => return,
         };
         let h = wins::foreground();
-        let Some((m, i)) = self.tiles.order.iter().find_map(|(m, v)| Some((*m, v.iter().position(|x| *x == h)?))) else { return };
-        let all = self.tile_places(m);
-        if let Some(k) = tile::beside(&all, i, way) {
-            if let Some(v) = self.tiles.order.get_mut(&m) {
+        let Some((m, i)) = self.tiles.shown.iter().find_map(|(m, v)| Some((*m, v.iter().position(|x| *x == h)?))) else { return };
+        let v = self.tiles.shown[&m].clone();
+        if let Some(k) = tile::beside(&self.tile_places(m, v.len()), i, way) {
+            self.tile_swap(m, v[i], v[k]);
+            self.tile_all();
+        }
+    }
+    fn tile_swap(&mut self, monitor: isize, a: isize, b: isize) {
+        for v in [&mut self.tiles.order, &mut self.tiles.shown].into_iter().filter_map(|x| x.get_mut(&monitor)) {
+            if let (Some(i), Some(k)) = (v.iter().position(|h| *h == a), v.iter().position(|h| *h == b)) {
                 v.swap(i, k);
             }
-            self.tile_all();
+        }
+    }
+    /// They did when the program ended, so they still do.
+    pub fn tiles_begin(&mut self) {
+        let kept = file("tiles.json");
+        let was: Tiles = store::load(&kept);
+        let _ = std::fs::remove_file(kept);
+        let t = &self.st.cfg.tools;
+        if !t.tiling || !t.sharing || self.run.hands_off {
+            return;
+        }
+        // The numbers of windows mean something else after the next sign-in.
+        self.tiles = if was.id == util::signed_in() { was } else { Tiles::default() };
+        // They are not new: one that is large is so because the user wants it.
+        let long = Instant::now().checked_sub(SETTLED * 2).unwrap_or_else(Instant::now);
+        self.tiles.since = self.tiles.order.values().flatten().map(|h| (*h, long)).collect();
+        self.tiles.on = true;
+        self.st.tiling = true;
+        if self.tiles.main == 0.0 {
+            self.tiles.main = MAIN;
+        }
+        self.take_keys();
+        self.later(Tick::Tile, 1500);
+    }
+    /// The program ends. Whoever stands somewhere stays there, for the next time.
+    pub fn tiles_leave(&mut self) {
+        if self.tiles.on {
+            self.tiles.put.keys().for_each(|h| wins::corners(*h, false));
+            self.tiles.id = util::signed_in();
+            let _ = store::save(&file("tiles.json"), &self.tiles);
         }
     }
     pub fn tile_toggle(&mut self) {
@@ -272,30 +321,35 @@ impl App {
         self.tiles.on ^= true;
         self.st.tiling = self.tiles.on;
         self.dirty |= topic::TOOLS;
+        let on = self.tiles.on;
+        self.set(|c| c.tools.sharing = on);
         if self.tiles.on {
             if self.tiles.main == 0.0 {
-                self.tiles.main = 0.55;
+                self.tiles.main = MAIN;
             }
             self.tile_all();
             self.say("Windows share the screen", "Drag one onto another to swap. Ctrl+Alt+G ends it");
         } else {
             self.tiles_return();
-            self.tiles.order.clear();
-            self.tiles.put.clear();
+            self.tiles = Tiles { main: self.tiles.main, ..Default::default() };
             self.say("Windows are free again", "Each is back where it was");
         }
         self.take_keys();
     }
     /// Every window goes back to where it was before they shared the screen.
-    pub fn tiles_return(&mut self) {
+    fn tiles_return(&mut self) {
+        self.tiles.put.keys().for_each(|h| wins::corners(*h, false));
         for (h, place, shape) in std::mem::take(&mut self.tiles.back) {
-            if wins::exists(h) {
-                wins::put(h, place, shape);
+            // One that has been put away since stays there.
+            match self.st.wins.iter().find(|w| w.hwnd == h) {
+                Some(w) if w.minimized => drop(wins::put(h, place, Shape::Minimized)),
+                Some(_) => drop(wins::put(h, place, shape)),
+                None => {}
             }
         }
     }
-    fn tile_places(&self, monitor: isize) -> Vec<Place> {
-        let n = self.tiles.order.get(&monitor).map_or(0, Vec::len);
+    /// The parts of a screen for so many windows. They touch each other and the edges.
+    fn tile_places(&self, monitor: isize, n: usize) -> Vec<Place> {
         let Some(mut area) = wins::work(monitor) else { return vec![] };
         let scale = self.screens.iter().find(|s| s.m.id == monitor).map_or(1.0, |s| s.m.scale);
         let bar = &self.st.cfg.bar;
@@ -307,27 +361,35 @@ impl App {
                 area[1] += strip;
             }
         }
-        tile::places(self.st.cfg.tools.layout, n, area, (GAP * scale) as i32, self.tiles.main)
+        tile::places(self.st.cfg.tools.layout, n, area, 0, self.tiles.main)
+    }
+    /// The windows that share a screen, front to back, and whether each fills all of it because the user wants it so.
+    fn tile_seen(&mut self) -> HashMap<isize, Vec<(isize, bool)>> {
+        let mut now: HashMap<isize, Vec<(isize, bool)>> = HashMap::new();
+        self.tiles.since.retain(|h, _| self.st.wins.iter().any(|w| w.hwnd == *h));
+        for w in self.st.wins.iter().filter(|w| !w.minimized) {
+            let full = wins::fullscreen(w.hwnd).is_some();
+            if !full && !wins::sizable(w.hwnd) || wins::elevated(w.pid) {
+                continue;
+            }
+            let known = self.tiles.order.values().any(|v| v.contains(&w.hwnd));
+            let settled = self.tiles.since.entry(w.hwnd).or_insert_with(Instant::now).elapsed() > SETTLED;
+            let large = known && wins::maximized(w.hwnd) && (settled || !self.tiles.put.contains_key(&w.hwnd));
+            now.entry(w.monitor).or_default().push((w.hwnd, full || large));
+        }
+        now
     }
     /// Give every window its part.
     pub fn tile_all(&mut self) {
-        let old = std::mem::take(&mut self.tiles.put);
-        let mut now: HashMap<isize, Vec<isize>> = HashMap::new();
-        for w in &self.st.wins {
-            // One that the user has made large since is left alone until it is small again.
-            let large = old.contains_key(&w.hwnd) && wins::maximized(w.hwnd);
-            if !w.minimized && !large && wins::sizable(w.hwnd) && wins::fullscreen(w.hwnd).is_none() && !wins::elevated(w.pid) {
-                now.entry(w.monitor).or_default().push(w.hwnd);
-            }
-        }
+        let now = self.tile_seen();
+        self.tile_give(&now);
+    }
+    fn tile_give(&mut self, now: &HashMap<isize, Vec<(isize, bool)>>) {
         self.tiles.order.retain(|m, _| now.contains_key(m));
-        for (m, v) in &now {
-            tile::keep_order(self.tiles.order.entry(*m).or_default(), v);
-        }
-        let screens: Vec<isize> = self.tiles.order.keys().copied().collect();
-        for m in screens {
-            let all = self.tile_places(m);
-            for (h, p) in self.tiles.order[&m].clone().into_iter().zip(all) {
+        self.tiles.shown.retain(|m, _| now.contains_key(m));
+        for (m, v) in now {
+            let Some(list) = tile::turn(self.tiles.order.entry(*m).or_default(), v) else { continue };
+            for (h, p) in list.iter().copied().zip(self.tile_places(*m, list.len())) {
                 if !self.tiles.back.iter().any(|b| b.0 == h) {
                     if let Some((place, shape)) = wins::stands(h) {
                         self.tiles.back.push((h, place, shape));
@@ -336,8 +398,11 @@ impl App {
                 if wins::seen(h) != Some(p) || wins::maximized(h) {
                     wins::tile(h, p);
                 }
-                self.tiles.put.insert(h, p);
+                if self.tiles.put.insert(h, p).is_none() {
+                    wins::corners(h, true);
+                }
             }
+            self.tiles.shown.insert(*m, list);
         }
     }
     /// The list of windows is new, or one was dropped somewhere.
@@ -346,25 +411,30 @@ impl App {
             return;
         }
         self.tiles.back.retain(|b| wins::exists(b.0));
+        self.tiles.put.retain(|h, _| wins::exists(*h));
         // While the button is down it is still being dragged.
         if win_button() {
             return self.later(Tick::Tile, 150);
         }
-        let screens: Vec<isize> = self.tiles.order.keys().copied().collect();
-        for m in screens {
-            let all = self.tile_places(m);
-            let v = &self.tiles.order[&m];
-            let moved = v.iter().enumerate().find_map(|(i, h)| {
+        let now = self.tile_seen();
+        for (m, seen) in &now {
+            // Nobody has dropped anything while something fills the screen.
+            if seen.first().is_none_or(|w| w.1) {
+                continue;
+            }
+            let Some(v) = self.tiles.shown.get(m).cloned() else { continue };
+            let all = self.tile_places(*m, v.len());
+            let moved = v.iter().enumerate().filter(|(_, h)| seen.contains(&(**h, false))).find_map(|(i, h)| {
                 let seen = wins::seen(*h)?;
                 let (was, k) = (self.tiles.put.get(h)?, tile::dropped_on(&all, &seen)?);
                 // One that does not get as small as it should has only grown, not moved.
-                (k != i && (seen[0] - was[0]).abs().max((seen[1] - was[1]).abs()) > 40).then_some((i, k))
+                (k != i && (seen[0] - was[0]).abs().max((seen[1] - was[1]).abs()) > 40).then_some((*h, v[k]))
             });
-            if let (Some((i, k)), Some(v)) = (moved, self.tiles.order.get_mut(&m)) {
-                v.swap(i, k);
+            if let Some((a, b)) = moved {
+                self.tile_swap(*m, a, b);
             }
         }
-        self.tile_all();
+        self.tile_give(&now);
     }
 
     // The volume of one app.

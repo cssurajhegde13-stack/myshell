@@ -1,6 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
-//! Windows taskbar and the usual mouse pointer come back.
-use smooth_platform::{cursor, taskbar, util};
+//! Windows taskbar, its pop-ups and the usual mouse pointer come back.
+use smooth_platform::{cursor, popups, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::Duration;
@@ -31,6 +31,7 @@ pub fn watch(pid: u32) {
     let code = unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             cursor::restore();
+            popups::restore();
             return taskbar::restore();
         };
         // Holds almost nothing in memory while it waits.
@@ -46,6 +47,7 @@ pub fn watch(pid: u32) {
     if !running() {
         cursor::restore();
         taskbar::restore();
+        popups::restore();
     }
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);

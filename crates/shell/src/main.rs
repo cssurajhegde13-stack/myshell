@@ -115,6 +115,8 @@ fn run(trial: bool) {
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
+        // Or the pop-ups of Windows.
+        smooth_platform::popups::restore();
         guard::start();
     }
     let before = std::panic::take_hook();

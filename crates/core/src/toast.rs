@@ -61,6 +61,11 @@ pub fn face(xml: &str) -> Option<Face> {
     None
 }
 
+/// What a click on it hands to the program that sent it. Often that says which message it is.
+pub fn launch(xml: &str) -> String {
+    let tag = xml.find("<toast").and_then(|i| xml[i + 6..].get(..end_of_tag(&xml[i + 6..])?));
+    tag.and_then(|t| attr(t, "launch")).unwrap_or_default()
+}
 /// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
 /// for the program that sent it.
 pub fn link(xml: &str) -> Option<String> {
@@ -135,6 +140,13 @@ pub fn activator(manifest: &str, app: &str) -> Option<String> {
     None
 }
 
+/// Whether only Windows can deal with it: a call, an alarm or a reminder, or a question from Windows itself.
+pub fn asks(sender: &str, xml: &str) -> bool {
+    let tag = xml.find("<toast").map(|i| &xml[i + 6..]).and_then(|t| Some(&t[..end_of_tag(t)?])).unwrap_or("");
+    let kind = attr(tag, "scenario").unwrap_or_default();
+    ["incomingCall", "alarm", "reminder"].iter().any(|k| k.eq_ignore_ascii_case(&kind)) || sender.starts_with("Windows.") && xml.contains("<action ")
+}
+
 fn attr(tag: &str, name: &str) -> Option<String> {
     let mut at = 0;
     loop {
@@ -202,6 +214,17 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_call_is_left_to_windows() {
+        let of = |scenario: &str| format!("<?xml version='1.0'?><toast launch='a>b' {scenario}><visual/><actions><action content='Yes'/></actions></toast>");
+        assert!(asks("App", &of("scenario='incomingCall'")));
+        assert!(asks("App", &of("scenario=\"Reminder\"")) && asks("App", &of("scenario='alarm'")));
+        assert!(!asks("App", &of("")), "a message with buttons");
+        assert!(!asks("App", &of("scenario='urgent'")));
+        assert!(!asks("App", "<toast><visual><text>scenario='alarm'</text></visual></toast>"), "only the words say so");
+        assert!(asks("Windows.SystemToast.BthQuickPair", &of("")));
+        assert!(!asks("Windows.SystemToast.LowDisk", "<toast><visual/></toast>"));
+    }
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

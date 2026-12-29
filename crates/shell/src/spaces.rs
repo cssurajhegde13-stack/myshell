@@ -5,7 +5,7 @@
 use crate::app::{file, App, Tick};
 use crate::state::To;
 use smooth_core::store;
-use smooth_core::workspace::{names, returns, Reopening, Session, Spot};
+use smooth_core::workspace::{names, returns, Reopening, Session, Shape, Spot};
 use smooth_platform::{apps, util, wins};
 use std::time::{Duration, Instant};
 
@@ -87,7 +87,8 @@ impl App {
         let list: Vec<(isize, &str)> = self.st.wins.iter().filter_map(|w| Some((w.hwnd, self.st.owner.get(&w.hwnd)?.as_str()))).collect();
         let new = r.seen(&list);
         if !new.is_empty() {
-            for (h, s) in &new {
+            // Where windows share the screen, that decides who stands where.
+            for (h, s) in new.iter().filter(|x| !self.tiles.on || x.1.shape == Shape::Minimized) {
                 wins::put(*h, s.place, s.shape);
             }
             self.spaces.fresh.extend(new);
@@ -224,7 +225,7 @@ impl App {
     /// Once more, for programs that have moved their window themselves.
     pub fn spaces_settle(&mut self) {
         for (h, s) in std::mem::take(&mut self.spaces.fresh) {
-            if wins::exists(h) && wins::stands(h) != Some((s.place, s.shape)) {
+            if !self.tiles.on && wins::exists(h) && wins::stands(h) != Some((s.place, s.shape)) {
                 wins::put(h, s.place, s.shape);
             }
         }

@@ -6,7 +6,7 @@ use crate::views;
 use smooth_compose::entry::{fill, Coming, Part, Rise, Soft, Strip};
 use smooth_compose::glass::{fade, go, scale, still, zoom};
 use smooth_compose::painter::Log;
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Sung, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::cascade::{cue, parts, Side};
@@ -142,6 +142,11 @@ struct Body {
     out: Out,
     coming: Option<Coming>,
     rings: Rings,
+    sung: Option<(smooth_compose::parts::Line, Sung)>,
+    /// The line before it, which fades away.
+    sang: Option<Sung>,
+    /// What was last brought to the middle. From there the user may scroll on.
+    centred: Option<Rect>,
 }
 
 impl Body {
@@ -162,7 +167,25 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default(), coming: None, rings: None })
+        Ok(Body {
+            clip,
+            scroller,
+            strips: BTreeMap::new(),
+            hover,
+            ring: None,
+            focus: None,
+            caret: None,
+            thumb,
+            area,
+            total,
+            scroll: 0.0,
+            out: Out::default(),
+            coming: None,
+            rings: None,
+            sung: None,
+            sang: None,
+            centred: None,
+        })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         self.draw(cx, w, again, false).map(|_| ())
@@ -234,6 +257,7 @@ impl Body {
                 }
             }
         }
+        self.sing(cx)?;
         match (self.out.caret, &self.caret) {
             (Some(r), Some(c)) => c.place(px(r, k))?,
             (Some(r), None) => {
@@ -249,6 +273,40 @@ impl Body {
             }
         }
         Ok(log)
+    }
+    /// Light up the line that is being sung.
+    fn sing(&mut self, cx: &Cx) -> Result<()> {
+        const FADE: f32 = 220.0;
+        if match (&self.out.sung, &self.sung) {
+            (Some(now), Some((was, s))) => now.same(was) && !s.stale(),
+            (None, None) => true,
+            _ => false,
+        } {
+            return Ok(());
+        }
+        let kids = self.scroller.Children()?;
+        // Somebody has only moved on in the same line.
+        let moved = matches!((&self.out.sung, &self.sung), (Some(now), Some((was, _))) if now.same_words(was));
+        if let Some((_, s)) = self.sung.take() {
+            if let Some(old) = self.sang.take() {
+                kids.Remove(&old.visual)?;
+            }
+            if moved {
+                kids.Remove(&s.visual)?;
+            } else {
+                fade(&s.visual, None, 0.0, cx.motion.cue(FADE), Duration::ZERO)?;
+                self.sang = Some(s);
+            }
+        }
+        if let Some(l) = &self.out.sung {
+            let s = Sung::new(cx.gfx, cx.scale, l)?;
+            if !moved {
+                fade(&s.visual, Some(0.0), 1.0, cx.motion.cue(FADE), Duration::ZERO)?;
+            }
+            kids.InsertAtTop(&s.visual)?;
+            self.sung = Some((l.clone(), s));
+        }
+        Ok(())
     }
     /// Its parts come in one after another, or it is painted where it stands.
     fn show_up(&mut self, cx: &Cx, w: &What, entry: Option<&Entry>, page: Rect) -> Result<()> {
@@ -314,9 +372,7 @@ impl Body {
         if to == self.scroll {
             return Ok(());
         }
-        self.scroll = to;
-        self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
+        self.roll(cx, w, to, spring)?;
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
@@ -325,6 +381,11 @@ impl Body {
         }
         a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
+    }
+    fn roll(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
+        self.scroll = to.clamp(0.0, self.limit());
+        self.paint(cx, w, false)?;
+        glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), spring)
     }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
@@ -898,7 +959,12 @@ impl Page {
     pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
         if let Some((r, b)) = self.body.as_mut().and_then(|b| Some((b.out.centre?, b))) {
             let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
-            return b.go(cx, w, r.cy() - b.area.h * 0.42, spring);
+            if b.centred.replace(r) == Some(r) {
+                return Ok(());
+            }
+            // By itself, so without the mark that shows where one has scrolled to.
+            b.roll(cx, w, r.cy() - b.area.h * 0.42, spring)?;
+            return b.mark(cx.scale, spring);
         }
         match self.body.as_mut().and_then(|b| Some((b.out.ring.map(|r| r.0).or(b.out.caret)?, b))) {
             Some((r, b)) => b.show(cx, w, r),

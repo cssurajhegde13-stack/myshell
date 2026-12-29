@@ -84,7 +84,8 @@ pub enum Msg {
     /// The button for ending the call was not found.
     NoHangUp,
     /// For which title and artist, and what was found.
-    Lyrics((String, String), smooth_core::lyrics::Lyrics),
+    /// More of what was found for this song. The last word says whether everybody has answered.
+    Lyrics((String, String), Vec<smooth_core::lyrics::Version>, Option<bool>),
     Downloads(os::downloads::Event),
     /// The number of the question, and what came of it.
     Heard(u64, os::console::Heard),
@@ -700,12 +701,37 @@ pub fn choose_picture(link: &Link) {
         }
     });
 }
-pub fn lyrics(link: &Link, song: (String, String), duration: f64) {
-    use smooth_core::lyrics;
+/// First the one recording of this length, which comes at once. Then all of them, which takes lrclib.net many seconds:
+/// somebody may have written down when each word is sung.
+pub fn lyrics(link: &Link, song: (String, String), long: f64) {
+    use smooth_core::lyrics::{exact, searches, versions};
+    /// How far the length may be off when only the title says that it is this song.
+    const SURE: f64 = 3.0;
     let link = link.clone();
     thread("lyrics", move || {
-        let found = os::web::get(&lyrics::url(&song.0, &song.1)).map(|j| lyrics::choose(&j, duration)).unwrap_or_default();
-        link.send(Msg::Lyrics(song, found));
+        let quick = exact(&song.0, &song.1, long).and_then(|u| os::web::get(&u).ok()).map_or(vec![], |j| versions(&j));
+        let enough = quick.iter().any(|v| v.by_word());
+        link.send(Msg::Lyrics(song.clone(), quick, enough.then_some(true)));
+        if enough {
+            return;
+        }
+        let mut answered = true;
+        for (url, sure) in searches(&song.0, &song.1) {
+            let ask = || os::web::get_slow(&url).map(|j| versions(&j));
+            let again = |_| {
+                std::thread::sleep(Duration::from_secs(2));
+                ask()
+            };
+            let Ok(mut found) = ask().or_else(again) else {
+                answered = false;
+                break;
+            };
+            found.retain(|v| sure || long > 0.0 && (v.long - long).abs() <= SURE);
+            if !found.is_empty() {
+                return link.send(Msg::Lyrics(song, found, Some(true)));
+            }
+        }
+        link.send(Msg::Lyrics(song, vec![], Some(answered)));
     });
 }
 /// The headlines for the country of the user. What they have read or like is told to nobody.

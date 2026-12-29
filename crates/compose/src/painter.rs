@@ -288,6 +288,21 @@ impl Shared {
         }
         out
     }
+    /// Where these parts of a wrapped text stand, given as bytes from and to. One that is broken goes to the end of its row.
+    pub fn places(&self, text: &str, size: f32, weight: u16, wrap: f32, parts: &[(usize, usize)]) -> Vec<Rect> {
+        let Ok(l) = self.layout(text, size, weight, Some(wrap)) else { return vec![] };
+        let at = |byte: usize, after: bool| {
+            let n = text[..byte].encode_utf16().count() as u32;
+            let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+            unsafe { l.HitTestTextPosition(if after { n.saturating_sub(1) } else { n }, after, &mut x, &mut y, &mut m).ok()? };
+            Some((x, m.top, m.height))
+        };
+        let place = |&(a, b): &(usize, usize)| {
+            let ((x, y, h), (right, below, _)) = (at(a, false)?, at(b, true)?);
+            Some(rect(x, y, if below > y { wrap - x } else { right - x }, h))
+        };
+        parts.iter().map(place).collect::<Option<_>>().unwrap_or_default()
+    }
     /// Which character is at `x`.
     pub fn char_at(&self, text: &str, size: f32, weight: u16, x: f32) -> usize {
         unsafe {

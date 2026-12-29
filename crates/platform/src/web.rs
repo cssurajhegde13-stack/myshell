@@ -27,6 +27,10 @@ const LIMIT: usize = 8 << 20;
 pub fn get(url: &str) -> Result<String> {
     fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
+/// From somebody who thinks for a long time before the first word.
+pub fn get_slow(url: &str) -> Result<String> {
+    fetch_within(url, LIMIT, 25_000, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
     e.code() == status(404)
@@ -36,7 +40,11 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    fetch_within(url, limit, 10_000, so_far)
+}
+/// `wait`: milliseconds until an answer has to begin.
+fn fetch_within(url: &str, limit: usize, wait: i32, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -55,7 +63,7 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
         let agent = HSTRING::from(concat!("MyShell/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
-        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
+        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, wait)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
@@ -114,6 +122,34 @@ mod tests {
     fn paths_stay_and_fragments_go() {
         assert_eq!(path("/a/b?x=1#frag"), "/a/b?x=1");
         assert_eq!(path(":443/cal.ics#top"), "/cal.ics");
+    }
+    /// Asks lrclib.net about a few songs and tells only how much there is.
+    #[test]
+    #[ignore]
+    fn lyrics_are_found() {
+        use smooth_core::lyrics::{choose, exact, searches, versions, Lyrics};
+        let songs = [("OneRepublic - Counting Stars", "OneRepublicVEVO", 283.0), ("Blinding Lights", "The Weeknd", 200.0), ("Tum Hi Ho", "Arijit Singh", 261.0)];
+        let ask = |(title, artist, long): (&'static str, &'static str, f64)| {
+            std::thread::spawn(move || {
+                let t = std::time::Instant::now();
+                let mut all = exact(title, artist, long).and_then(|u| get(&u).ok()).map_or(vec![], |j| versions(&j));
+                let quick = (all.len(), t.elapsed().as_millis());
+                let found = get_slow(&searches(title, artist)[0].0).map(|j| versions(&j));
+                let answered = found.is_ok();
+                all.extend(found.unwrap_or_default());
+                let Lyrics::Timed(l) = choose(&all, long) else { return format!("{title}: quick {quick:?}, answered {answered}, no times") };
+                let with = l.iter().filter(|l| !l.words.is_empty()).count();
+                let ordered = l.iter().all(|l| l.words.windows(2).all(|w| w[0].at <= w[1].at && w[0].to <= w[1].from));
+                format!(
+                    "{title}: quick {quick:?}, {} versions, {} by word, {} lines, {with} with words, in order {ordered}, {} ms",
+                    all.len(),
+                    all.iter().filter(|v| v.by_word()).count(),
+                    l.iter().filter(|l| !l.text.is_empty()).count(),
+                    t.elapsed().as_millis()
+                )
+            })
+        };
+        songs.map(ask).into_iter().for_each(|h| println!("{}", h.join().unwrap()));
     }
     #[test]
     fn only_https_is_fetched() {
