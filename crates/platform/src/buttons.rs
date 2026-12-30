@@ -110,7 +110,8 @@ struct Spot {
     h: i32,
     n: usize,
 }
-/// What lies on each place of a line, seen from the right: 0 nothing, 1 to 3 the buttons as Windows has them, from the left.
+/// What lies on each place of a line, seen from the right: 0 nothing, 1 to 3 the buttons as Windows has them, from the left,
+/// 4 where the window is made larger.
 fn spots(line: &[u8]) -> Option<(i32, i32, usize)> {
     let run = |b: u8| {
         let a = line.iter().position(|v| *v == b)?;
@@ -118,7 +119,8 @@ fn spots(line: &[u8]) -> Option<(i32, i32, usize)> {
         Some((a as i32, e as i32 + 1))
     };
     let close = run(3)?;
-    let start = if close.0 <= 4 { 0 } else { close.0 };
+    // The button is painted up to the edge, also where the mouse would pull at the window. Otherwise there is a gap.
+    let start = if close.0 <= 4 || line[..close.0 as usize].iter().all(|v| *v == 4) { 0 } else { close.0 };
     match (run(2), run(1)) {
         (Some(large), Some(small)) => {
             // All next to each other and about as wide.
@@ -159,6 +161,7 @@ fn ask(h: HWND, seen: &RECT, dpi: u32) -> Option<Spot> {
                 HTMINBUTTON => 1,
                 HTMAXBUTTON => 2,
                 HTCLOSE => 3,
+                HTRIGHT | HTTOPRIGHT => 4,
                 _ => 0,
             })
         };
@@ -704,8 +707,13 @@ fn picture(k: &Look, hot: [f32; 3], rows: &[[u8; 3]]) -> Vec<u32> {
     let (w, h) = (k.w as f32, k.h as f32);
     let pad = k.pad as f32;
     let each = (w - pad) / k.n as f32;
-    // The corner of the window. A little sharper on the bar of a program, or its red light looks out there.
-    let corner = if k.bar == Bar::Own { 5.0 } else { 8.0 } * s;
+    // The corner of the window. A little sharper on the bar of a program, and while the real button is lit, or its red
+    // light looks out there.
+    let corner = match k.bar {
+        _ if hot[2] > 0.0 => 3.0,
+        Bar::Own => 5.0,
+        _ => 8.0,
+    } * s;
     let radius = (12.0 * s).min(h / 2.0 - 1.0);
     let sharp = |d: f32| (0.5 - d).clamp(0.0, 1.0);
     let row = |y: i32| rows.get(y as usize).map_or(BLACK, |c| c.map(f32::from));
@@ -840,6 +848,9 @@ mod tests {
         assert_eq!(spots(&line(&[(0, 2), (3, 44), (2, 46), (1, 46), (0, 60)])), Some((0, 46, 3)));
         assert_eq!(spots(&line(&[(3, 36), (2, 36), (1, 36), (0, 60)])), Some((0, 36, 3)));
         assert_eq!(spots(&line(&[(3, 46), (0, 100)])), Some((0, 46, 1)));
+        // WhatsApp: the button goes on below the edge of the window. A real gap stays one.
+        assert_eq!(spots(&line(&[(4, 6), (3, 42), (2, 46), (1, 46), (0, 60)])), Some((0, 46, 3)));
+        assert_eq!(spots(&line(&[(4, 4), (0, 6), (3, 36), (2, 36), (1, 36), (0, 60)])), Some((10, 36, 3)));
         // In another order, one missing, or none at all: those stay as they are.
         assert_eq!(spots(&line(&[(3, 46), (1, 46), (2, 46)])), None);
         assert_eq!(spots(&line(&[(3, 46), (2, 46), (0, 90)])), None);
