@@ -14,6 +14,7 @@ pub mod downloads;
 pub mod files;
 pub mod gpu;
 pub mod image;
+pub mod joins;
 pub mod keys;
 pub mod mail;
 pub mod media;

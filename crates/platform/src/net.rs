@@ -24,7 +24,11 @@ pub struct Wifi {
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bluetooth {
+    /// Two can have the same name.
+    pub id: u128,
     pub name: String,
+    /// It can be connected from here; others come by themselves when they are switched on.
+    pub able: bool,
     pub connected: bool,
     pub battery: Option<u8>,
 }
@@ -46,6 +50,10 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// The Bluetooth device that is being connected, or with `false` let go of.
+    pub joining: Option<(u128, bool)>,
+    /// The one with which that did not work last time.
+    pub lost: Option<u128>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -57,6 +65,10 @@ pub enum Cmd {
     Devices,
     WifiPower(bool),
     BluetoothPower(bool),
+    /// Connect this Bluetooth device, or let go of it.
+    Join(u128, bool),
+    /// See whether that has worked; so many looks are left.
+    Joined(u128, bool, u8),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
@@ -290,15 +302,17 @@ pub(crate) fn paired_names() -> Vec<String> {
 }
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+    const CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), CONTAINER.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
                 let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let id = d.Properties().ok()?.Lookup(CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
+                Some(Bluetooth { id: id.map_or(0, |g| g.to_u128()), name: d.Name().ok()?.to_string(), connected: on, ..Default::default() })
             })
             .collect())
     };
@@ -308,6 +322,10 @@ fn paired() -> Vec<Bluetooth> {
             Some(o) => o.connected |= d.connected,
             None => out.push(d),
         }
+    }
+    let able = crate::joins::able();
+    for d in &mut out {
+        d.able = d.id != 0 && able.contains(&d.id);
     }
     // Battery levels hang on a driver-level device with a similar name.
     if out.iter().any(|d| d.connected) {
@@ -331,6 +349,16 @@ fn paired() -> Vec<Bluetooth> {
     out.retain(|d| !d.name.is_empty());
     out.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
     out
+}
+
+/// Whether it has worked, once that is known.
+fn so_far(all: &[Bluetooth], id: u128, on: bool, left: u8) -> Option<bool> {
+    match all.iter().find(|d| d.id == id) {
+        Some(d) if d.connected == on => Some(true),
+        // Not even paired any more.
+        None => Some(!on),
+        _ => (left == 0).then_some(false),
+    }
 }
 
 pub fn start(post: Post<Net>) -> Sender<Cmd> {
@@ -359,7 +387,8 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
-            let devices = matches!(cmd, Cmd::Devices);
+            let devices = matches!(cmd, Cmd::Devices | Cmd::Join(..) | Cmd::Joined(..));
+            let mut look = None;
             match cmd {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
@@ -369,6 +398,18 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 }
                 Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::Join(id, on) => {
+                    (net.joining, net.lost) = (Some((id, on)), None);
+                    // Said right away, so that a second failure is news as well.
+                    last = Some(net.clone());
+                    post(net.clone());
+                    if crate::joins::join(id, on) {
+                        later(&own, 1000, Cmd::Joined(id, on, 14));
+                    } else {
+                        (net.joining, net.lost) = (None, Some(id));
+                    }
+                }
+                Cmd::Joined(id, on, left) => look = Some((id, on, left)),
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
@@ -418,6 +459,13 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             if devices {
                 net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
             }
+            // Another one may have been asked for since.
+            if let Some((id, on, left)) = look.filter(|l| net.joining == Some((l.0, l.1))) {
+                match so_far(&net.devices, id, on, left) {
+                    Some(fine) => (net.joining, net.lost) = (None, (!fine).then_some(id)),
+                    None => later(&own, 1000, Cmd::Joined(id, on, left - 1)),
+                }
+            }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
                 post(net.clone());
@@ -464,6 +512,30 @@ mod tests {
         assert!(matches!(Scan::next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect)));
         let until = Instant::now();
         assert!(matches!(Scan::next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
+    }
+    #[test]
+    fn a_device_is_waited_for_but_not_forever() {
+        let d = |id, connected| Bluetooth { id, connected, ..Default::default() };
+        let all = [d(1, false), d(2, true)];
+        assert_eq!((so_far(&all, 1, true, 5), so_far(&all, 1, true, 0)), (None, Some(false)));
+        assert_eq!((so_far(&all, 2, true, 5), so_far(&all, 1, false, 5), so_far(&all, 2, false, 0)), (Some(true), Some(true), Some(false)));
+        // Removed meanwhile.
+        assert_eq!((so_far(&all, 3, true, 5), so_far(&all, 3, false, 5)), (Some(false), Some(true)));
+    }
+    /// Changes nothing: which of the paired devices can be connected from here.
+    #[test]
+    #[ignore]
+    fn who_can_be_connected() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        for _ in 0..2 {
+            let t = Instant::now();
+            println!("able {:x?} after {:?}", crate::joins::able(), t.elapsed());
+        }
+        let t = Instant::now();
+        for d in paired() {
+            println!("{:x} {:<22} connected {:<5} able {}", d.id >> 96, d.name, d.connected, d.able);
+        }
+        println!("after {:?}", t.elapsed());
     }
     #[test]
     fn open_profile() {

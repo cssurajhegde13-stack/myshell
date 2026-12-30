@@ -1004,7 +1004,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         ..Default::default()
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |id, n: &str, connected, battery| os::net::Bluetooth { id, name: n.into(), able: id < 4, connected, battery };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),
@@ -1016,9 +1016,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
         failed: Some("Harbour Guest".into()),
-        devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
+        devices: vec![bt(1, "Headphones", true, Some(80)), bt(2, "Speaker", false, None), bt(3, "Earbuds", false, None), bt(4, "Keyboard", false, None)],
+        joining: Some((2, true)),
+        lost: Some(3),
     };
     st.wifi_ask = Some("Library".into());
+    st.how = Some(4);
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);

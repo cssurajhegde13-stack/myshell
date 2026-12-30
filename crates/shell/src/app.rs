@@ -2058,6 +2058,7 @@ impl App {
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {
+                        self.st.how = None;
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
                     }

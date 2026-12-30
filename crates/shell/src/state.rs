@@ -390,6 +390,10 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    /// Connect a Bluetooth device, or let go of it.
+    Join(u128, bool),
+    /// This one cannot be connected from here; say how it is done.
+    JoinHow(u128),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -749,6 +753,8 @@ pub struct State {
     pub selected: usize,
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
+    /// The Bluetooth device that was clicked and cannot be connected from here.
+    pub how: Option<u128>,
     pub switch: Vec<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
@@ -875,6 +881,7 @@ impl State {
             selected: 0,
             screen_day: 0,
             wifi_ask: None,
+            how: None,
             switch: vec![],
             monitor: 0,
             main: 0,

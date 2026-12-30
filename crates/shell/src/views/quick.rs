@@ -2,6 +2,7 @@
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::{Color, Palette};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::audio::Atmos;
@@ -469,6 +470,24 @@ pub(super) fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     ui.spot(r, label, 12.0, act).role = Role::Radio(on);
 }
 
+/// The line under the name of a Bluetooth device.
+fn device_says(st: &State, d: &smooth_platform::net::Bluetooth, c: &Palette) -> (&'static str, Color) {
+    match st.net.joining {
+        Some((id, true)) if id == d.id => return ("Connecting…", c.accent),
+        Some((id, false)) if id == d.id => return ("Disconnecting…", c.dim),
+        _ => {}
+    }
+    if st.net.lost == Some(d.id) {
+        return if d.connected { ("Could not disconnect", c.warn) } else { ("Could not connect. Is it on and nearby?", c.warn) };
+    }
+    match (st.how == Some(d.id), d.connected) {
+        (true, true) => ("Disconnect it on the device itself", c.accent),
+        (true, false) => ("Connect it from the device itself", c.accent),
+        (_, true) => (tr("Connected"), c.dim),
+        _ => (tr("Paired"), c.dim),
+    }
+}
+
 pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
@@ -518,14 +537,22 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
+                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                let act = match st.net.joining {
+                    Some(_) => Act::None,
+                    None if d.able => Act::Join(d.id, !d.connected),
+                    None => Act::JoinHow(d.id),
+                };
+                ui.spot(r, &d.name, 12.0, act).role = Role::Radio(d.connected);
+                let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
                 r.cut_left(12.0);
                 if let Some(b) = d.battery {
                     ui.right(&smooth_core::i18n::percent(b), r.cut_right(44.0), 12.5, 600, c.dim);
                 }
+                let (says, col) = device_says(st, d, &c);
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(says, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
             }
         }
         Quick::Sound => {
