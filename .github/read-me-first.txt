@@ -1,0 +1,25 @@
+MyShell VERSION, for Windows 11 (64-bit)
+https://cssurajhegde13-stack.github.io/myshell/
+
+START
+1. Unpack the zip first: right-click it, "Extract All". Do not start MyShell from inside the zip.
+2. Double-click myshell.exe.
+   Windows may say "Windows protected your PC", because MyShell is not signed with a paid certificate.
+   If you trust where you got it from, choose "More info", then "Run anyway".
+3. MyShell now stands where the taskbar was.
+
+STOP
+Right-click the bar and choose Quit. The Windows taskbar comes back at once.
+If it ever does not: start myshell.exe with --restore, or restart the computer.
+
+ONLY TRY IT, beside the normal taskbar: open a terminal in this folder and type   .\myshell.exe --try
+KEEP IT, with a shortcut in Start:                                                .\myshell.exe --install
+REMOVE IT AGAIN: Settings of Windows > Apps > Installed apps > MyShell. Without --install, quit it and delete this folder.
+Your settings are in %LOCALAPPDATA%\MyShell.
+
+This is an early version, so expect rough edges.
+myshell_pane.dll is only used if you switch on the glass in File Explorer. Keep it next to myshell.exe.
+
+MyShell is a changed version of Smooth by fursonek and contributors, and free software under the GNU GPL, version 3.
+It comes without any warranty. The code this was built from:
+https://github.com/cssurajhegde13-stack/myshell/tree/COMMIT

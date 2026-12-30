@@ -1,7 +1,8 @@
 name: release
+# A tag such as myshell-0.6.0 builds MyShell.zip from the public code and puts it on the page of releases.
 on:
   push:
-    tags: ["v*"]
+    tags: ["myshell-*"]
 
 permissions: {}
 
@@ -17,22 +18,32 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # The C runtime goes into the program, since not every computer has it.
+      RUSTFLAGS: -Ctarget-feature=+crt-static
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: The tag, the program and the changelog agree
-        run: |
-          v="${TAG#v}"
-          grep -qx "version = \"$v\"" Cargo.toml
-          awk -v v="$v" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
-          grep -q '[^[:space:]]' notes.md
+      - name: The tag and the program agree
+        run: grep -qx "version = \"${TAG#myshell-}\"" Cargo.toml
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
-      - run: cargo build --release --locked -p smooth-shell
-      - name: It says what it should
-        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
-      - run: mkdir out && cp target/release/smooth.exe notes.md out && cd out && sha256sum -t smooth.exe > SHA256SUMS.txt
+      - run: cargo build --release --locked --target x86_64-pc-windows-msvc -p smooth-shell -p smooth-pane
+      - name: It says what it should, and needs nothing that Windows lacks
+        run: |
+          cd target/x86_64-pc-windows-msvc/release
+          test "$(./myshell.exe --version | tr -d '\r')" = "MyShell ${TAG#myshell-}"
+          ! grep -aqi vcruntime140 myshell.exe myshell_pane.dll
+      - name: Pack it
+        run: |
+          mkdir -p out/MyShell
+          cp target/x86_64-pc-windows-msvc/release/{myshell.exe,myshell_pane.dll} out/MyShell
+          cp LICENSE out/MyShell/LICENSE.txt
+          python .github/licences.py "out/MyShell/Licences of others.txt"
+          sed "s/VERSION/${TAG#myshell-}/; s/COMMIT/$GITHUB_SHA/; s/$/\r/" .github/read-me-first.txt > "out/MyShell/Read me first.txt"
+          cp .github/release-notes.md out/notes.md
+          cd out && 7z a -tzip -mx=9 MyShell.zip MyShell > /dev/null && rm -r MyShell && sha256sum -t MyShell.zip > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: release
@@ -50,10 +61,8 @@ jobs:
       artifact-metadata: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: release
@@ -63,12 +72,5 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
-          subject-path: out/smooth.exe
-      # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" out/smooth.exe out/SHA256SUMS.txt --verify-tag --title "Smooth ${TAG#v}" --notes-file out/notes.md
-      # The version is out by now, so a Discord that does not answer must not make this look like a failure.
-      - name: Tell the Discord server
-        continue-on-error: true
-        env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        run: python3 .github/announce.py "$TAG" out/notes.md
+          subject-path: out/MyShell.zip
+      - run: gh release create "$TAG" out/MyShell.zip out/SHA256SUMS.txt --verify-tag --title "MyShell ${TAG#myshell-}" --notes-file out/notes.md
