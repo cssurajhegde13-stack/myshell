@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Com::*;
@@ -71,7 +72,7 @@ const PATIENCE: Duration = Duration::from_millis(1200);
 /// A box is gone after one of its buttons, or it has more to say.
 const ANSWERED: Duration = Duration::from_millis(900);
 
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut b) } as usize;
     String::from_utf16_lossy(&b[..n])
@@ -141,7 +142,7 @@ fn a_column(r: &[RECT]) -> bool {
     r.iter().enumerate().all(|(i, a)| r[i + 1..].iter().all(|b| a.bottom <= b.top + 2 || b.bottom <= a.top + 2))
 }
 
-fn children(h: HWND) -> Vec<HWND> {
+pub(crate) fn children(h: HWND) -> Vec<HWND> {
     let mut out = vec![];
     let mut last = None;
     while let Ok(c) = unsafe { FindWindowExW(Some(h), last, None, None) } {
@@ -153,7 +154,7 @@ fn children(h: HWND) -> Vec<HWND> {
     }
     out
 }
-fn visible(h: HWND) -> bool {
+pub(crate) fn visible(h: HWND) -> bool {
     unsafe { IsWindowVisible(h).as_bool() }
 }
 fn focus(h: HWND) -> isize {
@@ -179,7 +180,7 @@ struct Known {
     /// The words of a newer box.
     text: Vec<String>,
 }
-fn button(h: HWND, main: Option<HWND>) -> Option<Button> {
+pub(crate) fn button(h: HWND, main: Option<HWND>) -> Option<Button> {
     let label = plain(&words(h)?);
     (!label.is_empty()).then(|| Button { id: id(h), label, main: main == Some(h), enabled: style(h) & WS_DISABLED.0 == 0 })
 }
@@ -322,7 +323,7 @@ fn tell(h: HWND, pressable: usize) -> Option<(Vec<String>, Option<Pixels>)> {
 }
 
 /// A part of what a window shows. What has the colour of its background there becomes clear.
-fn crop(h: HWND, r: RECT) -> Option<Pixels> {
+pub(crate) fn crop(h: HWND, r: RECT) -> Option<Pixels> {
     let all = place(h);
     let (w, t) = (all.right - all.left, all.bottom - all.top);
     if w <= 0 || t <= 0 || w > 4000 || t > 4000 {
@@ -367,8 +368,22 @@ fn cut_out(mut p: Vec<u8>, w: usize, h: usize) -> Vec<u8> {
     p
 }
 
+/// While Windows opens a box with its animation, it goes on showing it, invisible or not. So one that is only being made
+/// is told to appear at once; one that is not ours to show moves as usual afterwards.
+pub(crate) fn at_once(h: HWND, on: bool) {
+    let on = BOOL::from(on);
+    let _ = unsafe { DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, size_of::<BOOL>() as u32) };
+}
+/// Whether all its parts are of a kind that can be shown. Asks nobody, so it takes no time.
+fn may_be(h: HWND) -> bool {
+    a_box(h) && (newer(h).is_some() || children(h).into_iter().filter(|c| visible(*c)).all(|c| class(c) == "SysLink" || part(&class(c), style(c), false).is_some()))
+}
 /// Make it invisible, if it lets us. One that is see-through in a way of its own is left alone.
-fn take(h: HWND) -> bool {
+pub(crate) fn take(h: HWND) -> bool {
+    // It may come from another of our readers, hidden already.
+    if crate::popups::veiled(h) && !unsafe { GetPropW(h, MARK) }.is_invalid() {
+        return true;
+    }
     let layered = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32 & WS_EX_LAYERED.0 != 0;
     if layered || unsafe { SetPropW(h, MARK, Some(HANDLE(1 as _))) }.is_err() {
         return false;
@@ -380,7 +395,7 @@ fn take(h: HWND) -> bool {
     }
     gone
 }
-fn give(h: HWND) {
+pub(crate) fn give(h: HWND) {
     unsafe {
         if GetPropW(h, MARK).is_invalid() {
             return;
@@ -393,7 +408,7 @@ fn give(h: HWND) {
 /// Show every box that is still invisible because of us. From any process.
 pub(crate) fn restore() {
     unsafe extern "system" fn each(h: HWND, _: LPARAM) -> BOOL {
-        if class(h) == "#32770" {
+        if matches!(class(h).as_str(), "#32770" | crate::works::CLASS) {
             give(h);
         }
         TRUE
@@ -402,6 +417,12 @@ pub(crate) fn restore() {
 }
 
 static TO: Mutex<Option<Sender<Cmd>>> = Mutex::new(None);
+/// A window is being made. Called for all of them, and for their parts.
+pub(crate) fn made(h: HWND) {
+    if class(h) == "#32770" && style(h) & WS_CHILD.0 == 0 && TO.lock().unwrap().is_some() {
+        at_once(h, true);
+    }
+}
 /// A window has come or come to the front. Called for all of them.
 pub(crate) fn seen(h: HWND) {
     if let Some(to) = TO.lock().unwrap().as_ref().filter(|_| class(h) == "#32770") {
@@ -445,17 +466,21 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     let mut pid = 0;
                     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
                     // Only the one in front, so that nothing covers what the user is doing.
-                    if other && pid != mine && !left.contains_key(&w) && a_box(h) && unsafe { GetForegroundWindow() } == h {
-                        // A newer one takes longer to read. Until then it is not seen for a moment and then replaced.
-                        let new = newer(h).is_some();
-                        let fine = !new || take(h);
-                        match read(h, None).filter(|_| fine && (new || take(h))) {
+                    if other && pid != mine && !left.contains_key(&w) && a_box(h) && !crate::picks::has(h) && unsafe { GetForegroundWindow() } == h {
+                        // Hidden first and read then: its program may be slow to answer.
+                        let taken = may_be(h) && take(h);
+                        match taken.then(|| read(h, None)).flatten() {
                             Some((q, known)) => {
                                 over(&mut open);
                                 post(Event::Asked(q.clone()));
                                 open = Some(Open { q, known, since: Instant::now(), shown: false, pressed: None });
                             }
-                            None => give(h),
+                            // The list of files with the same names is read elsewhere, and stays hidden for that.
+                            None if crate::picks::hand_over(h) => {}
+                            None => {
+                                give(h);
+                                at_once(h, false);
+                            }
                         }
                     }
                 }
@@ -564,7 +589,7 @@ mod tests {
                 assert_eq!(q.buttons.iter().map(|b| (b.main, b.enabled)).collect::<Vec<_>>(), [(false, true), (true, true), (false, true)]);
                 assert!(q.sign.is_some() && q.picture.is_none() && q.ticks.is_none());
                 assert_eq!(read(h, Some(&known)).unwrap().0, q);
-                assert!(take(h) && crate::popups::veiled(h));
+                assert!(take(h) && take(h) && crate::popups::veiled(h));
                 // What the guard does when the program is gone.
                 restore();
                 assert!(!crate::popups::veiled(h) && GetPropW(h, MARK).is_invalid());

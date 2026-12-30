@@ -52,6 +52,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// The bar of what goes on with files moves.
+    Work,
     Cover,
     Tip,
     /// The pointer rests on an entry with a menu of its own.
@@ -159,6 +161,8 @@ pub struct Services {
     pub clips: Sender<()>,
     pub loader: Loader,
     pub asks: Option<Sender<os::asks::Cmd>>,
+    pub works: Option<Sender<os::works::Cmd>>,
+    pub picks: Option<Sender<os::picks::Cmd>>,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -338,6 +342,8 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
             asks: None,
+            works: None,
+            picks: None,
         };
         let mut a = App {
             gfx,
@@ -725,6 +731,7 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Work => self.work_step(),
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -734,6 +741,7 @@ impl App {
                 // A new Explorer has a new desktop.
                 self.folders();
                 self.asks();
+                self.works();
             }
             Tick::Hush => self.hush(false),
             Tick::Lyrics => self.lyrics_ask(),
@@ -908,6 +916,7 @@ impl App {
                 // Whether apps are dark is not part of the look below.
                 self.folders();
                 self.asks();
+                self.works();
                 // SPI_SETCURSORS, and the size of the pointer.
                 if matches!(what, 0x57 | 0x2029) {
                     self.skin_lost();
@@ -1182,6 +1191,8 @@ impl App {
             }
             Msg::Folders(e) => self.folders_event(e),
             Msg::Asked(e) => self.ask_event(e),
+            Msg::Works(e) => self.work_event(e),
+            Msg::Picks(e) => self.picks_event(e),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
@@ -1468,6 +1479,7 @@ impl App {
     pub fn restyle(&mut self) {
         self.folders();
         self.asks();
+        self.works();
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
@@ -1736,6 +1748,7 @@ impl App {
         self.tile_windows();
         self.folders();
         self.asks();
+        self.works();
     }
 
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
@@ -1820,7 +1833,11 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu == Some(false),
-                middle: panel == Some(true) || menu == Some(true) || cargo || self.shown.ask.as_ref().is_some_and(|p| p.monitor == id) || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true)
+                    || menu == Some(true)
+                    || cargo
+                    || [&self.shown.ask, &self.shown.work].into_iter().flatten().any(|p| p.monitor == id)
+                    || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
                 both,
             });
@@ -2648,6 +2665,11 @@ impl App {
         self.folders_leave();
         if self.to.asks.take().is_some() {
             os::asks::stop();
+        }
+        if self.to.works.take().is_some() {
+            os::works::stop();
+            os::picks::stop();
+            self.to.picks = None;
         }
         self.skin_leave();
         audio::stop_listening();

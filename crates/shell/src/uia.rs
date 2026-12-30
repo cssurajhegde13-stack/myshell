@@ -82,7 +82,8 @@ fn surface_no(s: Slot) -> usize {
         Slot::Pop => 3,
         Slot::Sub => 4,
         Slot::Ask => 5,
-        Slot::Bar(i) => 6 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
+        Slot::Work => 6,
+        Slot::Bar(i) => 7 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
@@ -99,7 +100,8 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         3 => Slot::Pop,
         4 => Slot::Sub,
         5 => Slot::Ask,
-        n => Slot::Bar(*Island::ALL.get(n.checked_sub(6)?)?),
+        6 => Slot::Work,
+        n => Slot::Bar(*Island::ALL.get(n.checked_sub(7)?)?),
     };
     let n = id & 0x3ffff;
     Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
@@ -109,7 +111,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
-        let slots = [Slot::Sub, Slot::Menu, Slot::Ask, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+        let slots = [Slot::Sub, Slot::Menu, Slot::Ask, Slot::Work, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
@@ -464,7 +466,7 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Sub, Slot::Menu, Slot::Ask, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let slots = [Slot::Sub, Slot::Menu, Slot::Ask, Slot::Work, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
         for s in slots {
             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));

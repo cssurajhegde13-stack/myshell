@@ -38,6 +38,11 @@ impl App {
             Act::Under(s) => return self.open_under(s, at.slot, at.from),
             Act::UnderBack => return self.under_back(false),
             Act::Answer(b) => return self.ask_press(b),
+            Act::Work(job, button) => return self.work_press(job, button),
+            Act::Pick(which, on) => return self.pick(which, on),
+            Act::PickPress(b) => return self.pick_press(b),
+            Act::WorkFront => return self.work_front(),
+            Act::WorkStop => return self.work_stop(),
             _ => {}
         }
         // A menu is gone once something was chosen from it.
@@ -45,7 +50,7 @@ impl App {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) | Act::Entry(_) | Act::Under(_) | Act::UnderBack | Act::Answer(_) => {}
+            Act::None | Act::Slide(_) | Act::Entry(_) | Act::Under(_) | Act::UnderBack | Act::Answer(_) | Act::Work(..) | Act::Pick(..) | Act::PickPress(_) | Act::WorkFront | Act::WorkStop => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {

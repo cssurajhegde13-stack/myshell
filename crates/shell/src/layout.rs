@@ -143,6 +143,11 @@ pub fn around(ctx: Ctx, p: Rect, s: (f32, f32)) -> Rect {
     let along = |at: f32, size: f32, all: f32| (at - size / 2.0).min(all - size - MARGIN).max(MARGIN).round();
     rect(along(p.cx(), s.0, ctx.w), along(p.cy(), s.1, ctx.h), s.0, s.1)
 }
+/// Out of the way, above the end of the bar.
+pub fn corner(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let gap = 10.0 + MARGIN + bar::PILL_H;
+    rect(ctx.w - s.0 - MARGIN, if st.cfg.bar.edge == Edge::Bottom { ctx.h - gap - s.1 } else { gap }, s.0, s.1)
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }

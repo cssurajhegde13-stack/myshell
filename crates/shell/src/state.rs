@@ -46,6 +46,9 @@ pub enum What {
     Switcher,
     /// The question of another program.
     Ask,
+    Work,
+    /// Which of two files to keep.
+    Picks,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -331,6 +334,13 @@ pub enum Act {
     UnderBack,
     /// A button of the question that is open.
     Answer(isize),
+    /// A button of what goes on with files: which job, which button.
+    Work(String, String),
+    /// Tick a file, or not.
+    Pick(smooth_platform::picks::Which, bool),
+    PickPress(isize),
+    WorkFront,
+    WorkStop,
     Launch(String),
     Admin(String),
     NewWindow(String),
@@ -644,6 +654,8 @@ pub struct State {
     /// The right-click menu of Explorer.
     pub called: Option<crate::called::Called>,
     pub ask: Option<crate::ask::Asked>,
+    pub work: Option<crate::work::Worked>,
+    pub picks: Option<smooth_platform::picks::Picks>,
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
@@ -799,6 +811,8 @@ impl State {
         State {
             called: None,
             ask: None,
+            work: None,
+            picks: None,
             pal: cfg.look.palette(true, accent),
             bar_pal: cfg.bar_palette(true, accent),
             cfg,

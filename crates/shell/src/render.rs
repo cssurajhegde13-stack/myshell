@@ -502,6 +502,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.ask = Some(asked(name));
             What::Ask
         }
+        "work" | "work-small" | "work-paused" | "work-two" | "work-halt" | "work-same" => {
+            st.work = Some(crate::work::Worked::new(worked(name), None));
+            What::Work
+        }
+        "picks" | "picks-one" => {
+            st.picks = Some(picked(if name == "picks" { 7 } else { 1 }));
+            What::Picks
+        }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -803,6 +811,75 @@ fn asked(name: &str) -> crate::ask::Asked {
             ..Default::default()
         },
     })
+}
+
+/// Files that are there already.
+fn picked(n: usize) -> smooth_platform::picks::Picks {
+    use smooth_platform::asks::Button;
+    use smooth_platform::picks::{Pair, Picks, Side};
+    let names = ["Garden plan.txt", "Terrace in the evening.jpg", "Seeds.xlsx", "Letter to the neighbours.docx", "Pond.png", "Roses.jpg", "Watering.txt"];
+    let side = |date: &str, size: &str, on| Side { path: String::new(), date: date.into(), size: size.into(), on };
+    let pair = |(i, name): (usize, &&str)| Some(Pair { name: name.to_string(), sides: [side("14-05-2026 04:00 PM", "2.1 KB", i != 1), side("02-05-2026 11:20 AM", "1.8 KB", i == 2)] });
+    let button = |id, label: &str| Button { id, label: label.into(), main: false, enabled: true };
+    Picks {
+        window: 1,
+        title: if n == 1 { "1 File Conflict".into() } else { format!("{n} Total File Conflicts") },
+        ask: vec!["Which files do you want to keep?".into(), "If you select both versions, the copied file will have a number added to its name.".into()],
+        heads: [("Files from Pictures".into(), false), ("Files already in Backup".into(), false)],
+        pairs: names.iter().take(n).enumerate().map(pair).collect(),
+        same: (n > 1).then(|| ("Skip 2 files with the same date and size".into(), true, false)),
+        buttons: vec![button(1, "Continue"), button(2, "Cancel")],
+        front: true,
+        ..Default::default()
+    }
+}
+
+/// What Windows could be doing with files.
+fn worked(name: &str) -> smooth_platform::works::Work {
+    use smooth_platform::works::{Halt, Job, Press, Work};
+    let press = |id: &str, label: &str| Press { id: id.into(), label: label.into(), focus: false, enabled: true };
+    let runs = |id: &str, about: &str, p: u32, paused: bool| Job {
+        id: id.into(),
+        about: about.into(),
+        summary: format!("{}{p}% complete", if paused { "Paused - " } else { "" }),
+        done: Some(p as f32 / 100.0),
+        speed: if paused { String::new() } else { "48.2 MB/s".into() },
+        rows: [("Name:", "Garden in spring.jpg"), ("Time remaining:", "About 20 seconds"), ("Items remaining:", "312 (964 MB)")].map(|(a, b)| (a.into(), b.into())).to_vec(),
+        pause: Some(press("pause", "Pause")),
+        cancel: Some(press("cancel", "Cancel")),
+        paused,
+        ..Default::default()
+    };
+    let asks = |about: &str, text: &[&str], all: &[&str], tick: bool| Job {
+        id: "a".into(),
+        about: about.into(),
+        halt: Some(Halt {
+            text: text.iter().map(|t| t.to_string()).collect(),
+            picture: tick.then(|| smooth_platform::image::Pixels { w: 44, h: 56, bgra: [235, 235, 235, 255].repeat(44 * 56) }),
+            buttons: all.iter().map(|l| press(l, l)).collect(),
+            tick: tick.then(|| (press("all", "Do this for all current items"), false)),
+        }),
+        ..Default::default()
+    };
+    let one = runs("a", "Copying 1,204 items from Pictures to Backup", 39, name == "work-paused");
+    let (title, jobs) = match name {
+        "work-two" => ("39% complete", vec![one, runs("b", "Deleting 80 items from Downloads", 72, false)]),
+        "work-halt" => {
+            let text = [
+                "The action can't be completed because the file is open in Notes\n\nClose the file and try again.",
+                "Garden plan.txt",
+                "Type: Text Document\nSize: 2.1 KB\nDate modified: 14-05-2026 04:00 PM",
+                "Deleting 3 items from Documents",
+            ];
+            ("File In Use", vec![asks("", &text, &["Try Again", "Skip", "Cancel"], true)])
+        }
+        "work-same" => {
+            let text = ["The destination has 2 files with the same names", "Copying 2 items from Pictures to Backup"];
+            ("Replace or Skip Files", vec![asks("", &text, &["Replace the files in the destination", "Skip these files", "Let me decide for each file"], false)])
+        }
+        _ => ("39% complete", vec![one]),
+    };
+    Work { window: 1, title: title.into(), jobs, front: name != "work-small", ..Default::default() }
 }
 
 /// What Explorer could have sent.

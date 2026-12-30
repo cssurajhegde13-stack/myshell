@@ -25,6 +25,7 @@ pub mod net;
 pub mod notify;
 pub mod ocr;
 pub mod pane;
+pub mod picks;
 pub mod popups;
 pub mod power;
 pub mod privacy;
@@ -37,6 +38,7 @@ pub mod util;
 pub mod wallpaper;
 pub mod web;
 pub mod wins;
+pub mod works;
 
 use std::sync::Arc;
 

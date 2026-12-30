@@ -250,7 +250,7 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.toggle("Right-click menu", "On the desktop, files and folders. Hold Ctrl for Windows' own", cfg.look.menus, |c| c.look.menus ^= true);
-            l.toggle("Question boxes", "Yes or No, and short messages, in the style of MyShell in every app", cfg.look.asks, |c| c.look.asks ^= true);
+            l.toggle("Question boxes", "Yes or No, short messages, and files being copied or deleted, in the style of MyShell", cfg.look.asks, |c| c.look.asks ^= true);
             accent(l);
             looks(l);
             let name = std::path::Path::new(&cfg.look.picture).file_name().map(|n| n.to_string_lossy().into_owned());

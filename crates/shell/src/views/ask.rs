@@ -5,14 +5,14 @@ use smooth_compose::painter::Shared;
 use smooth_core::{rect, Rect};
 use smooth_platform::asks::Button;
 
-const W: f32 = 420.0;
-const PAD: f32 = 22.0;
-const SIZE: f32 = 13.5;
+pub const W: f32 = 420.0;
+pub const PAD: f32 = 22.0;
+pub const SIZE: f32 = 13.5;
 const SIGN: f32 = 32.0;
-const PICTURE: f32 = 60.0;
-const TICK: f32 = 30.0;
-const PRESS: f32 = 36.0;
-const GAP: f32 = 8.0;
+pub const PICTURE: f32 = 60.0;
+pub const TICK: f32 = 30.0;
+pub const PRESS: f32 = 36.0;
+pub const GAP: f32 = 8.0;
 
 /// The paragraphs, those next to the picture as well, each with its place.
 fn places(sh: &Shared, a: &crate::ask::Asked) -> (Vec<(usize, Rect)>, Option<Rect>, f32) {
@@ -37,12 +37,15 @@ fn places(sh: &Shared, a: &crate::ask::Asked) -> (Vec<(usize, Rect)>, Option<Rec
     let low = pic.map_or(0.0, |p| p.bottom()).max(if a.sign.is_some() { SIGN } else { 0.0 });
     (out, pic, y.max(low))
 }
-/// Side by side, if all their words fit.
-fn side_by_side(sh: &Shared, all: &[Button]) -> bool {
-    let w = (W - 2.0 * PAD - GAP * (all.len() - 1) as f32) / all.len() as f32;
-    all.iter().all(|b| sh.measure(&b.label, 13.0, 600, None).0 + 20.0 <= w)
+fn labels(all: &[Button]) -> Vec<&str> {
+    all.iter().map(|b| b.label.as_str()).collect()
 }
-fn presses(sh: &Shared, all: &[Button]) -> f32 {
+/// Side by side, if all their words fit.
+pub fn side_by_side(sh: &Shared, all: &[&str]) -> bool {
+    let w = (W - 2.0 * PAD - GAP * (all.len() - 1) as f32) / all.len() as f32;
+    all.iter().all(|b| sh.measure(b, 13.0, 600, None).0 + 20.0 <= w)
+}
+pub fn presses(sh: &Shared, all: &[&str]) -> f32 {
     match all.len() {
         0 => 0.0,
         n if !side_by_side(sh, all) => n as f32 * (PRESS + GAP) - GAP,
@@ -54,7 +57,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let Some(a) = &st.ask else { return (W, 120.0) };
     let head = if a.q.title.is_empty() { 0.0 } else { 30.0 };
     let tick = if a.q.ticks.is_some() { 8.0 + TICK } else { 0.0 };
-    (W, (PAD + head + places(sh, a).2 + tick + 20.0 + presses(sh, &a.q.buttons) + PAD - 2.0).min(ctx.h - 24.0))
+    (W, (PAD + head + places(sh, a).2 + tick + 20.0 + presses(sh, &labels(&a.q.buttons)) + PAD - 2.0).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -67,7 +70,7 @@ pub fn draw(ui: &mut Ui) {
         ui.text(&q.title, a.cut_top(30.0).cut_top(22.0), 15.5, 700, c.text);
     }
     // Whatever happens, the buttons can be seen.
-    let mut low = a.cut_bottom(presses(sh, &q.buttons));
+    let mut low = a.cut_bottom(presses(sh, &labels(&q.buttons)));
     let (text, picture, _) = places(sh, asked);
     if let Some(b) = &asked.sign {
         ui.p.image_fit(b, rect(a.x, a.y, SIGN, SIGN), 1.0);
@@ -82,20 +85,9 @@ pub fn draw(ui: &mut Ui) {
     }
     if let Some((b, on)) = &q.ticks {
         let r = rect(a.x - 8.0, a.y + end + 8.0, a.w + 16.0, TICK);
-        if q.focus == b.id {
-            ui.p.fill(r, 10.0, c.track);
-        }
-        let square = rect(r.x + 8.0, r.cy() - 9.0, 18.0, 18.0);
-        ui.p.fill(square, 6.0, if *on { c.accent } else { c.track });
-        if *on {
-            ui.p.icon(g::CHECK, square, 12.0, c.on_accent);
-        }
-        ui.text(&b.label, rect(square.right() + 10.0, r.y, r.right() - square.right() - 14.0, r.h), 13.0, 400, c.text);
-        if b.enabled {
-            ui.spot(r, &b.label, 10.0, Act::Answer(b.id)).role = Role::Toggle(*on);
-        }
+        tick(ui, r, &b.label, *on, q.focus == b.id, b.enabled.then_some(Act::Answer(b.id)));
     }
-    let beside = side_by_side(sh, &q.buttons);
+    let beside = side_by_side(sh, &labels(&q.buttons));
     let n = q.buttons.len().max(1) as f32;
     let w = (low.w - GAP * (n - 1.0)) / n;
     for b in &q.buttons {
@@ -111,5 +103,21 @@ pub fn draw(ui: &mut Ui) {
             ui.p.fill(r, 14.0, c.track);
             ui.center(&b.label, r, 13.0, 600, c.dim.alpha(0.4));
         }
+    }
+}
+/// A box to tick. `r` is all of the row.
+pub fn tick(ui: &mut Ui, r: Rect, label: &str, on: bool, focus: bool, act: Option<Act>) {
+    let c = ui.c;
+    if focus {
+        ui.p.fill(r, 10.0, c.track);
+    }
+    let square = rect(r.x + 8.0, r.cy() - 9.0, 18.0, 18.0);
+    ui.p.fill(square, 6.0, if on { c.accent } else { c.track });
+    if on {
+        ui.p.icon(g::CHECK, square, 12.0, c.on_accent);
+    }
+    ui.text(label, rect(square.right() + 10.0, r.y, r.right() - square.right() - 14.0, r.h), 13.0, 400, c.text);
+    if let Some(act) = act {
+        ui.spot(r, label, 10.0, act).role = Role::Toggle(on);
     }
 }

@@ -671,9 +671,12 @@ pub fn watch(post: Post<Change>) {
             return;
         }
         let what = match ev {
+            EVENT_OBJECT_CREATE if class(h) == crate::works::CLASS => return crate::works::made(h),
+            EVENT_OBJECT_CREATE => return crate::asks::made(h),
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 crate::asks::seen(h);
+                crate::works::front();
                 Change::Foreground
             }
             // It may be on another screen now, which changes the list.
@@ -692,6 +695,7 @@ pub fn watch(post: Post<Change>) {
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     crate::popups::CLASS => return crate::popups::changed(false, h),
                     "#32770" => return crate::asks::seen(h),
+                    crate::works::CLASS => return crate::works::seen(h),
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
@@ -741,6 +745,7 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
