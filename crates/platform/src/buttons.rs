@@ -244,6 +244,12 @@ struct Known {
     rows: Vec<[u8; 3]>,
     tone: u32,
 }
+/// Whether the button to close this window is grey. Its menu must not be asked for: it would be made for us, and when we
+/// quit, Windows takes it away from the window, which then cannot be closed any more.
+fn stays(h: HWND) -> bool {
+    let mut i = TITLEBARINFO { cbSize: size_of::<TITLEBARINFO>() as u32, ..Default::default() };
+    unsafe { GetTitleBarInfo(h, &mut i) }.is_ok() && i.rgstate[5] & 1 != 0
+}
 fn real(h: isize, bar: Bar, known: &mut Known, pulled: bool) -> Option<Real> {
     unsafe {
         let h = HWND(h as _);
@@ -289,9 +295,7 @@ fn real(h: isize, bar: Bar, known: &mut Known, pulled: bool) -> Option<Real> {
         // A window that fills the screen reaches beyond it.
         (at[1], at[2]) = (at[1].max(seen.top), at[2].min(seen.right));
         at[0] = at[2] - px(46) * n as i32;
-        let menu = GetSystemMenu(h, false);
-        let grey = |id: u32| !menu.is_invalid() && GetMenuState(menu, id, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED).0 != 0;
-        let off = [!style.contains(WS_MINIMIZEBOX), !style.contains(WS_MAXIMIZEBOX), !framed && grey(SC_CLOSE)];
+        let off = [!style.contains(WS_MINIMIZEBOX), !style.contains(WS_MAXIMIZEBOX), !framed && stays(h)];
         let look = Look { w: at[2] - at[0], h: at[3] - at[1], dpi, n, off, large, active: GetForegroundWindow() == h, bar, tone: 0, pad: 0 };
         ((1..=600).contains(&look.w) && (1..=200).contains(&look.h)).then_some(Real { at, size, look })
     }
@@ -784,6 +788,20 @@ mod tests {
     use super::*;
     fn look(bar: Bar) -> Look {
         Look { w: 138, h: 30, dpi: 96, n: 3, off: [false; 3], large: false, active: true, bar, tone: 0, pad: 0 }
+    }
+    #[test]
+    fn the_menu_of_a_window_is_left_alone() {
+        unsafe {
+            let new = |style| CreateWindowExW(Default::default(), w!("STATIC"), None, style, 0, 0, 300, 200, None, None, None, None).unwrap();
+            let h = new(WS_OVERLAPPEDWINDOW);
+            assert!(!stays(h));
+            // Here it is our own window, so its menu may be asked for.
+            let _ = EnableMenuItem(GetSystemMenu(h, false), SC_CLOSE, MF_BYCOMMAND | MF_GRAYED);
+            assert!(stays(h));
+            let _ = DestroyWindow(h);
+        }
+        let own = include_str!("buttons.rs").split("mod tests").next().unwrap_or("");
+        assert!(!own.contains("GetSystemMenu"));
     }
     #[test]
     fn a_black_bar_is_covered_and_its_corner_is_not() {
