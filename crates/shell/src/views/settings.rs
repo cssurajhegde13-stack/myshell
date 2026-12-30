@@ -6,7 +6,7 @@ use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
-use smooth_core::release::{Version, UPDATES};
+use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -606,11 +606,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(if UPDATES {
-                tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.")
-            } else {
-                "Nothing, unless you switch it on: weather (Open-Meteo), calendars and limits at the addresses you add, public contributions from GitHub. Web searches open in your browser."
-            });
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.note("Only while you use them: the News panel fetches headlines from Google News, an amount of money fetches the exchange rates of the European Central Bank (frankfurter.dev), and the Ask panel hands your question to Claude Code or Codex. They can all be switched off under Features.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
@@ -620,7 +616,6 @@ fn rows(l: &mut List, p: Page) {
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
-                _ if !UPDATES => drop(l.row(&title, "", 0.0)),
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                 (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
@@ -628,9 +623,10 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            if UPDATES {
-                l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            if let (Some(r), None) = (&u.release, u.newer()) {
+                l.button("What is new in this version", &r.notes.count(), tr("See what is new"), Act::Open(What::Update));
             }
+            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             // Whose work this is. Not through `tr`, which would put our name there.
             l.button("Based on Smooth by fursonek", "Changed since December 2026, under the same licence", "Smooth on GitHub", Act::Url("https://github.com/fursonek/smooth".into()));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));

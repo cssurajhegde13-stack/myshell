@@ -12,7 +12,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
-use smooth_core::release::{Note, Release, Version};
+use smooth_core::release::{notes, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
@@ -772,17 +772,15 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
 
 fn new_version(newer: bool) -> Update {
     let own = Version::own();
-    let item = |t: &str| Note::Item(t.into());
-    let notes = vec![
-        Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
-        item("Windows can be moved to another screen by dragging their preview."),
-        Note::Head("Better".into()),
-        item("Alt+Tab lays windows out wider than tall."),
-        item("Notifications show the picture of whoever wrote."),
-    ];
+    let notes = notes(
+        "## In short\nMyShell now keeps itself up to date, and tells you what each new version is about before you install it.\n\
+        ## New\n- MyShell updates itself: the pill tells when there is a new version, one click brings it.\n- Windows can be moved to another screen by dragging their preview.\n\
+        ## Improved\n- Alt+Tab lays windows out wider than tall.\n\
+        ## Fixed\n- Notifications show the picture of whoever wrote.\n- The bar stays where it is after a new screen is plugged in.\n\
+        ## Removed\n- The button for Dolby Atmos.",
+    );
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+    let release = Release { version, notes, versions: if newer { 2 } else { 1 }, url: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 

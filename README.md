@@ -91,7 +91,9 @@ gh attestation verify MyShell.zip --repo cssurajhegde13-stack/myshell
 | `myshell --uninstall` | removes it again |
 | `myshell --restore` | brings the Windows taskbar back, whatever happened |
 
-Settings live in `%LOCALAPPDATA%\MyShell`. MyShell has its own name, folder and entries in Windows, so it does not touch an installed Smooth. It does not look for updates by itself.
+Settings live in `%LOCALAPPDATA%\MyShell`. MyShell has its own name, folder and entries in Windows, so it does not touch an installed Smooth.
+
+**Updates** come from inside. MyShell asks GitHub a few times a day whether there is a new version; *Settings → About* switches that off. When there is one, the pill says so, a click shows what is new, improved, fixed or removed, and *Update now* installs it. Nothing is installed by itself. The download is checked against the published checksum, and the version before comes back if the new one does not start. Versions up to 0.7.0 cannot do this yet and have to be replaced by hand once.
 
 <a id="build"></a>
 ### Build from source
@@ -113,10 +115,11 @@ The crates keep the names they have in Smooth, so that its changes can be merged
 of its own (`myshell_pane.dll`, [`crates/pane`](crates/pane)) into those programs. No file of Windows is changed. If one of them crashes soon after, MyShell leaves it alone and tells you.
 A large update of Windows may break this part. This differs from Smooth, which loads nothing into other programs.
 
-**Privacy.** There is no telemetry and no account. MyShell talks to the network only for what you use:
+**Privacy.** There is no telemetry and no account. MyShell talks to the network only for updates and for what you use:
 
 | | |
 |---|---|
+| Updates | the request for the list of releases, to GitHub, a few times a day, unless you switch it off |
 | Weather | the town you typed, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | Search | a question the computer cannot answer, to Wikipedia. What looks like a password, a number or an address is not sent. *Settings → Search → Go on online* turns it off |
 | Lyrics | title, artist and length of the song, to [LRCLIB](https://lrclib.net), once you switch them on |

@@ -135,7 +135,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Bar => {
             let mut v = vec![];
-            if st.update.newer().is_some() {
+            let newer = st.update.newer().is_some();
+            if newer {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
             if !st.away.is_empty() {
@@ -154,6 +155,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            if !newer {
+                v.insert(v.len() - 1, i(g::DOWNLOAD, "Look for updates", Act::Open(What::Update)));
+            }
             if st.other_shell.is_some() {
                 v.insert(v.len() - 1, i(g::SWAP, crate::views::home::SWITCH, Act::Switch));
             }
