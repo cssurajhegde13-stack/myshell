@@ -37,11 +37,11 @@ const VEIL: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_LAYERED.0 | WS_EX_TRANSPAREN
 fn style(h: HWND) -> WINDOW_EX_STYLE {
     WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32)
 }
-fn veiled(h: HWND) -> bool {
+pub(crate) fn veiled(h: HWND) -> bool {
     let (mut alpha, mut how) = (255, Default::default());
     style(h).contains(VEIL) && unsafe { GetLayeredWindowAttributes(h, None, Some(&mut alpha), Some(&mut how)) }.is_ok() && how.contains(LWA_ALPHA) && alpha == 0
 }
-fn veil(h: HWND, on: bool) {
+pub(crate) fn veil(h: HWND, on: bool) {
     if veiled(h) == on {
         return;
     }
@@ -75,6 +75,10 @@ fn look() {
     });
     let _ = asker.send(());
 }
+/// Whether they are out of sight, so that all there is to see and hear of one is up to us.
+pub(crate) fn hidden() -> bool {
+    WANTED.load(SeqCst)
+}
 /// Keep them out of sight, or no longer.
 pub fn hide(on: bool) {
     if WANTED.swap(on, SeqCst) != on {
@@ -93,11 +97,14 @@ pub(crate) fn changed(gone: bool, h: HWND) {
     if WANTED.load(SeqCst) && window() == Some(h) {
         if gone {
             NEEDED.store(false, SeqCst);
+        } else {
+            // Its sound comes a second later. By then it should be known whether it is worth one.
+            crate::notify::look();
         }
         look();
     }
 }
-/// Put it back as it was. Safe to call at any time, from any process.
+/// Put it back as it was, and the sounds and question boxes as well. Safe to call at any time, from any process.
 pub fn restore() {
     WANTED.store(false, SeqCst);
     let (tx, rx) = channel();
@@ -105,6 +112,8 @@ pub fn restore() {
         if let Some(h) = window() {
             veil(h, false);
         }
+        crate::hush::restore();
+        crate::asks::restore();
         let _ = tx.send(());
     });
     let _ = rx.recv_timeout(Duration::from_secs(2));

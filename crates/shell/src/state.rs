@@ -44,6 +44,8 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
+    /// The question of another program.
+    Ask,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -327,6 +329,8 @@ pub enum Act {
     /// The menu behind one of them.
     Under(u64),
     UnderBack,
+    /// A button of the question that is open.
+    Answer(isize),
     Launch(String),
     Admin(String),
     NewWindow(String),
@@ -639,6 +643,7 @@ pub enum Pill {
 pub struct State {
     /// The right-click menu of Explorer.
     pub called: Option<crate::called::Called>,
+    pub ask: Option<crate::ask::Asked>,
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
@@ -793,6 +798,7 @@ impl State {
         let now = os::util::local_now();
         State {
             called: None,
+            ask: None,
             pal: cfg.look.palette(true, accent),
             bar_pal: cfg.bar_palette(true, accent),
             cfg,
@@ -1079,7 +1085,32 @@ impl State {
     }
     /// Does the message have a place of its own, next to the pill?
     pub fn apart(&self) -> bool {
-        self.beside || self.busy() && self.telling()
+        self.beside || self.telling() && (self.busy() || self.small())
+    }
+    /// Are messages only the icons of their apps? Whatever else there is to tell needs its words.
+    pub fn small(&self) -> bool {
+        self.cfg.alerts.icons && self.told().is_none_or(Toast::message)
+    }
+    /// The apps with messages, the latest first, each with its latest message and how many there are.
+    pub fn senders(&self) -> Vec<(Toast, usize)> {
+        let counts = self.waiting();
+        let mut out: Vec<(String, Toast, usize)> = vec![];
+        let mut all = self.unread_of(None);
+        if let Some(t) = self.told().filter(|t| t.message()) {
+            // The one that came last may be anywhere in the list.
+            if let Some(i) = all.iter().position(|x| x.note.id == t.note.id && x.note.aumid == t.note.aumid) {
+                let t = all.remove(i);
+                all.insert(0, t);
+            }
+        }
+        for t in all {
+            let app = self.sender(&t.note);
+            if !out.iter().any(|o| o.0 == app) {
+                let n = counts.get(&app).copied().unwrap_or(0);
+                out.push((app, t, n));
+            }
+        }
+        out.into_iter().map(|o| (o.1, o.2)).collect()
     }
     /// Is there a message to show, new or not?
     pub fn telling(&self) -> bool {
@@ -1095,7 +1126,7 @@ impl State {
     }
     /// Is there something next to the pill: a message, or only how many wait?
     pub fn aside(&self) -> bool {
-        self.apart() || !self.telling() && self.count() > 0
+        self.apart() || !self.telling() && (self.count() > 0 || self.cfg.alerts.icons && !self.unread_of(None).is_empty())
     }
     /// What is going on, the most important first.
     pub fn doing(&self) -> impl Iterator<Item = (Doing, Pill)> + '_ {
@@ -1172,6 +1203,7 @@ mod tests {
     #[test]
     fn a_message_does_not_cover_what_goes_on() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.alerts.icons = false;
         st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
         assert!(st.pill() == Pill::Timer && !st.apart());
         let note = os::notify::Note { id: 5, app: "Chat".into(), aumid: "chat".into(), title: "A".into(), body: "B".into(), earlier: vec![], unread: 0, at: 0, face: None, link: None, reply: None };
@@ -1189,6 +1221,23 @@ mod tests {
         st.kept = None;
         assert!(st.pill() == Pill::Idle && !st.apart());
         assert!(toast.message() && !Toast { note: os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), ..toast.note.clone() }, ..toast }.message());
+    }
+    #[test]
+    fn only_the_icons_of_who_has_written() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let note =
+            |id, from: &str| os::notify::Note { id, app: from.into(), aumid: from.into(), title: "A".into(), body: "B".into(), earlier: vec![], unread: 0, at: 0, face: None, link: None, reply: None };
+        assert!(!st.apart() && !st.aside() && st.senders().is_empty());
+        st.notes = vec![note(1, "chat"), note(2, "post"), note(3, "chat")];
+        let toast = |n: &os::notify::Note, to| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to, full: String::new() };
+        let from = |st: &State| st.senders().iter().map(|s| (s.0.note.id, s.1)).collect::<Vec<_>>();
+        assert_eq!((st.aside(), from(&st)), (true, vec![(1, 2), (2, 1)]));
+        // The latest comes first, wherever it stands in the list, and the pill keeps what it has.
+        st.toast = Some(toast(&st.notes[1], To::Sender));
+        assert_eq!((st.pill() == Pill::Idle, st.apart(), from(&st)), (true, true, vec![(2, 1), (1, 2)]));
+        // An alarm has to be read.
+        st.toast = Some(toast(&note(0, "clock"), To::Alarm));
+        assert!(!st.small() && !st.apart() && st.pill() == Pill::Toast);
     }
     #[test]
     fn waiting_messages_are_counted_by_app() {

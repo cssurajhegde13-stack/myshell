@@ -353,11 +353,11 @@ impl App {
     /// Does the pointer on this part of the pill show all messages? One that is in the pill already is shown by itself.
     fn to_list(&self, a: &Act) -> bool {
         // While the message has a place of its own, that is where they show.
-        let whole = matches!(a, Act::Do(Do::Show(_) | Do::Notes)) || !self.st.aside() && matches!(a, Act::Toggle(What::Home | What::Tool(_)));
+        let whole = matches!(a, Act::Do(Do::Show(_) | Do::Notes) | Act::Toggle(What::Unread)) || !self.st.aside() && matches!(a, Act::Toggle(What::Home | What::Tool(_)));
         let n = if whole || self.to_peek(a) { self.st.listed(None).len() } else { 0 };
         n > if whole { 0 } else { 1 }
     }
-    fn hide_tip(&mut self) {
+    pub fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;

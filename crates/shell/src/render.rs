@@ -161,6 +161,8 @@ fn outline(gfx: &Rc<Gfx>, st: &State, w: &What, k: f32, out: &str) -> Result<()>
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
+    // The pictures of messages with their words.
+    st.cfg.alerts.icons = !["kept", "pill-", "home-news", "start-news", "tool-news", "bar-card"].iter().any(|n| name.starts_with(n));
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "bar-sets" => {
@@ -356,7 +358,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.look.picture = r"C:\Windows\Web\Wallpaper\Windows\img0.jpg".into();
             What::Home
         }
-        "unread" | "handed" | "windows-unread" | "closed-unread" | "bar-unread" | "bar-news" | "bar-kept" => {
+        "unread" | "handed" | "windows-unread" | "closed-unread" | "bar-unread" | "bar-news" | "bar-kept" | "bar-card" => {
             (st.code, st.shot) = (None, None);
             st.notes[0].reply = Some(smooth_core::toast::Reply { input: "box".into(), hint: "Type a reply".into(), arguments: String::new() });
             st.notes[0].earlier = vec!["Hello!".into(), "I have the prints from last week, all twelve of them, and the big one turned out really well".into()];
@@ -374,7 +376,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.hand(&n, "Yes, see you at noon".into(), n.at);
                     What::Unread
                 }
-                "bar-unread" | "bar-news" | "bar-kept" => {
+                "bar-unread" | "bar-news" | "bar-kept" | "bar-card" => {
                     let t = Toast { note: st.notes[0].clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender, full: String::new() };
                     if name != "bar-unread" {
                         use smooth_core::lyrics::{Line, Lyrics};
@@ -385,7 +387,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     }
                     match name {
                         "bar-news" => st.toast = Some(t),
-                        "bar-kept" => st.kept = Some(Kept { toast: t }),
+                        "bar-kept" | "bar-card" => st.kept = Some(Kept { toast: t }),
                         _ => (),
                     }
                     return Some(vec![]);
@@ -495,6 +497,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-file" | "menu-desktop" | "menu-more" => {
             st.called = Some(called(name == "menu-desktop"));
             What::Menu(if name == "menu-more" { Menu::Under(1, crate::called::MORE) } else { Menu::Shell(1) })
+        }
+        "ask" | "ask-file" | "ask-long" => {
+            st.ask = Some(asked(name));
+            What::Ask
         }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -763,6 +769,40 @@ fn new_version(newer: bool) -> Update {
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
     let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
+}
+
+/// What a program could ask.
+fn asked(name: &str) -> crate::ask::Asked {
+    use smooth_platform::asks::{Button, Question};
+    let disc = |n: i32, c: [u8; 4]| {
+        let bgra = (0..n * n).flat_map(|i| if (i % n * 2 - n).pow(2) + (i / n * 2 - n).pow(2) < n * n { c } else { [0; 4] }).collect();
+        Some(smooth_platform::image::Pixels { w: n as u32, h: n as u32, bgra })
+    };
+    let presses = |all: &[&str], main: usize| all.iter().enumerate().map(|(i, l)| Button { id: i as isize + 1, label: l.to_string(), main: i == main, enabled: true }).collect();
+    let text = |all: &[&str]| all.iter().map(|t| t.to_string()).collect();
+    crate::ask::Asked::new(match name {
+        "ask" => Question {
+            title: "Delete Multiple Items".into(),
+            text: text(&["Are you sure you want to permanently delete all of these items?"]),
+            sign: disc(32, [40, 180, 250, 255]),
+            buttons: presses(&["Yes", "No"], 0),
+            ..Default::default()
+        },
+        "ask-file" => Question {
+            title: "Delete File".into(),
+            text: text(&["Are you sure you want to permanently delete this file?", "Garden plan.txt", "Type: Text Document\nSize: 2.1 KB"]),
+            picture: disc(60, [230, 200, 170, 255]),
+            buttons: presses(&["Yes", "No"], 1),
+            ..Default::default()
+        },
+        _ => Question {
+            title: "Notes".into(),
+            text: text(&["Do you want to save the changes to the plan for the garden before it is closed?", "What is not saved is gone."]),
+            buttons: presses(&["Save them in the folder with the other plans", "Close it without saving them", "Cancel"], 0),
+            ticks: Some((Button { id: 9, label: "Do this for all of them".into(), main: false, enabled: true }, true)),
+            ..Default::default()
+        },
+    })
 }
 
 /// What Explorer could have sent.

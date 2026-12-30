@@ -13,6 +13,7 @@ use std::ffi::CStr;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::UI::Notifications::Management::*;
@@ -84,8 +85,27 @@ struct Read {
     came: HashMap<u32, i64>,
     /// Those that are only told again.
     again: HashSet<u32>,
+    /// Those of them that are left out because the user is done with them.
+    done: HashSet<u32>,
     /// Those that only the pop-up of Windows can answer.
     asks: HashSet<u32>,
+}
+/// Tells the thread below that it is time for a look.
+static NUDGE: Mutex<Option<Sender<Cmd>>> = Mutex::new(None);
+/// Before the sender is dropped: this one would keep the thread alive.
+pub fn stop() {
+    *NUDGE.lock().unwrap() = None;
+}
+pub(crate) fn look() {
+    if let Some(to) = NUDGE.lock().unwrap().as_ref() {
+        let _ = to.send(Cmd::Look);
+    }
+}
+/// Is what has come since the last look only old? `None` when nothing has.
+fn only_old(before: &HashMap<u32, i64>, now: &HashMap<u32, i64>, old: impl Fn(&u32) -> bool) -> Option<bool> {
+    let mut fresh = now.iter().filter(|(i, at)| before.get(i) != Some(at)).peekable();
+    fresh.peek()?;
+    Some(fresh.all(|(i, _)| old(i)))
 }
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
@@ -94,7 +114,7 @@ struct Read {
 fn read(ids: &[u32], known: &[Note], chats: &mut Chats, told: &mut Told, gone: &Gone) -> Option<Read> {
     const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime, ifnull(n.Tag, '') || '/' || ifnull(n.\"Group\", '') FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
     let db = Db::open(&database()?)?;
-    let (mut out, mut there, mut came, mut again, mut asks) = (vec![], vec![], HashMap::new(), HashSet::new(), HashSet::new());
+    let (mut out, mut there, mut came, mut again, mut asks, mut done) = (vec![], vec![], HashMap::new(), HashSet::new(), HashSet::new(), HashSet::new());
     for id in ids {
         let Some([xml, sender, at, tag]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 4]>::try_from(r).ok()) else { continue };
         let moment = at.parse::<i64>().unwrap_or(0);
@@ -113,7 +133,10 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, told: &mut Told, gone: &
         let number = smooth_core::chats::count(&body).1;
         let first = match told.again(&sender, tag.trim_matches('/'), &launch(&xml), &words, number, *id, moment) {
             // WhatsApp brings some messages every few minutes, for hours.
-            Tale::Done if !call => continue,
+            Tale::Done if !call => {
+                done.insert(*id);
+                continue;
+            }
             Tale::New => moment,
             Tale::Again(first) => {
                 again.insert(*id);
@@ -152,7 +175,7 @@ fn read(ids: &[u32], known: &[Note], chats: &mut Chats, told: &mut Told, gone: &
         });
     }
     chats.tidy(&there.iter().map(String::as_str).collect::<Vec<_>>(), Instant::now());
-    Some(Read { notes: out, came, again, asks })
+    Some(Read { notes: out, came, again, done, asks })
 }
 /// Windows counts in ten-millionths of a second since 1601.
 fn seconds(moment: i64) -> i64 {
@@ -189,6 +212,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
 
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
+    *NUDGE.lock().unwrap() = Some(tx.clone());
     crate::util::thread("notifications", move || {
         let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
@@ -257,12 +281,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 continue;
             };
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
-            let (mut again, mut asks) = (HashSet::new(), None);
-            let before = told.clone();
+            let (mut again, mut asks, mut done) = (HashSet::new(), None, HashSet::new());
+            let (before, there) = (told.clone(), came.clone());
             let mut now = match read(&ids, &last, &mut chats, &mut told, &gone) {
                 Some(r) => {
                     again = r.again;
                     asks = Some(r.asks);
+                    done = r.done;
                     // One that is not written down yet is there the next time. If it never is, that is that.
                     late = if r.came.len() < ids.len() && late < LATE { late + 1 } else { 0 };
                     came = r.came;
@@ -299,6 +324,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             let fold = gear.look(&about, &paired);
             again.extend(fold.quiet);
             under = fold.under;
+            // What was there before we started has been heard.
+            let old = only_old(&there, &came, |i| again.contains(i) || done.contains(i)).filter(|_| seen.is_some());
+            if let Some(old) = old.filter(|_| crate::popups::hidden()) {
+                crate::hush::heard(old);
+            }
             // A chat may put its next message under the same number.
             let ids: HashSet<(u32, i64)> = now.iter().map(|n| (n.id, if n.reply.is_some() { n.at } else { 0 })).collect();
             // What was there before we started is not news.
@@ -323,6 +353,15 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_is_all_old_may_come_without_a_sound() {
+        let m = |v: &[(u32, i64)]| v.iter().copied().collect::<HashMap<_, _>>();
+        let ask = |a: &[(u32, i64)], b: &[(u32, i64)]| only_old(&m(a), &m(b), |i| *i < 10);
+        assert_eq!((ask(&[(1, 5)], &[(1, 5)]), ask(&[(1, 5)], &[])), (None, None));
+        assert_eq!((ask(&[(1, 5)], &[(2, 6)]), ask(&[(1, 5)], &[(1, 7)])), (Some(true), Some(true)));
+        assert_eq!((ask(&[(1, 5)], &[(2, 6), (11, 6)]), ask(&[(11, 5)], &[(11, 5), (2, 6)])), (Some(false), Some(true)));
+    }
 
     /// Some programs tell the same message again and again, with the number of unread ones below it.
     #[test]

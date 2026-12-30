@@ -66,7 +66,7 @@ pub fn height(st: &State, i: Island) -> f32 {
     match i {
         // One that stays does not stand out of the strip that is kept free for the bar.
         Island::Pill if st.pill() == Pill::Toast && st.news().is_some() => 62.0,
-        Island::News if st.news().is_some() => 62.0,
+        Island::News if st.news().is_some() && !st.small() => 62.0,
         Island::Pill | Island::News => PILL_H,
         _ => H,
     }
@@ -225,6 +225,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::News if st.small() => {
+            let all: Vec<_> = st.senders().iter().map(|(t, n)| format!("{} {n}", t.note.app)).collect();
+            Some((format!("{}: {}", tr("Notifications"), all.join(", ")), Act::Toggle(What::Unread)))
+        }
         Island::News if st.telling() => said(st),
         Island::News => Some((format!("{}: {}", tr("Notifications"), st.count()), Act::Do(Do::Notes))),
         Island::Memory => w("Memory"),
@@ -395,6 +399,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
+        Island::News if st.small() => return senders(f, st),
         Island::News if st.telling() => return message(f, st),
         Island::News => return bell(f, st),
         Island::Apps => return apps(f, st, ctx),
@@ -816,6 +821,40 @@ fn bell(f: &mut Flow, st: &State) {
     f.gap(7.0);
     f.text(&if n > 99 { "99+".into() } else { n.to_string() }, 13.5, 600, c.text);
     f.gap(15.0);
+}
+/// So many icons fit into the small pill.
+const SENDERS: usize = 4;
+/// The apps that have something to say.
+fn senders(f: &mut Flow, st: &State) {
+    let (all, c) = (st.senders(), f.c);
+    if all.is_empty() {
+        return;
+    }
+    const S: f32 = 26.0;
+    f.gap(13.0);
+    // A last place for the rest is worth it only when there is more than one of them.
+    let fits = if all.len() > SENDERS + 1 { SENDERS } else { all.len() };
+    for (i, (t, n)) in all.iter().take(fits).enumerate() {
+        if i > 0 {
+            f.gap(12.0);
+        }
+        f.add(S, |ui, r| {
+            let icon = match t.to {
+                To::Mail(_) => IconRef::Glyph(g::MAIL),
+                _ if t.note.aumid.is_empty() => IconRef::Glyph(g::BELL),
+                _ => IconRef::App(st.sender(&t.note)),
+            };
+            ui.picture(&icon, r.center(S, S));
+            if *n > 0 && st.cfg.bar.counts {
+                crate::ui::draw_sprite(ui.p, &ui.c, &Drawn::Count(*n), crate::ui::over_icon(r.center(S, S)));
+            }
+        });
+    }
+    if all.len() > fits {
+        f.gap(10.0);
+        f.text(&format!("+{}", all.len() - fits), 12.5, 600, c.dim);
+    }
+    f.gap(14.0);
 }
 /// The picture of whoever it is from, and on it how many messages wait altogether.
 fn counted(ui: &mut Ui, t: &Toast, s: f32, r: Rect) {

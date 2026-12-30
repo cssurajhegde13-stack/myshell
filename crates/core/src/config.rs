@@ -220,6 +220,8 @@ pub struct Look {
     pub folders_liquid: f32,
     /// Right-clicks on the desktop, on files and on folders open a menu of this program.
     pub menus: bool,
+    /// Question boxes of Windows and of programs look like the panels of this one.
+    pub asks: bool,
     pub cursor: Cursor,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -341,6 +343,8 @@ pub struct Alerts {
     pub seconds: u32,
     /// The latest message stays in the pill until it has been dealt with, or something newer begins.
     pub stay: bool,
+    /// Messages are only the icons of their apps, next to the pill, until they are pointed at or clicked.
+    pub icons: bool,
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
@@ -580,6 +584,7 @@ impl Default for Look {
             folders_frosted: 0.25,
             folders_liquid: 0.4,
             menus: false,
+            asks: true,
             cursor: Cursor::Windows,
             accent: String::new(),
             font: String::new(),
@@ -638,7 +643,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, only_here: true, codes: true, seconds: 6, stay: true, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, only_here: true, codes: true, seconds: 6, stay: true, icons: true, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

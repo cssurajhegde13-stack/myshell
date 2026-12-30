@@ -250,6 +250,7 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.toggle("Right-click menu", "On the desktop, files and folders. Hold Ctrl for Windows' own", cfg.look.menus, |c| c.look.menus ^= true);
+            l.toggle("Question boxes", "Yes or No, and short messages, in the style of MyShell in every app", cfg.look.asks, |c| c.look.asks ^= true);
             accent(l);
             looks(l);
             let name = std::path::Path::new(&cfg.look.picture).file_name().map(|n| n.to_string_lossy().into_owned());
@@ -364,9 +365,10 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle("Hide the pop-ups of Windows", "While MyShell runs. Calls, alarms and reminders still show theirs", cfg.alerts.only_here, |c| c.alerts.only_here ^= true);
             }
             l.toggle("Keep the latest one there", "Until you open, answer or close it, or something newer begins", cfg.alerts.stay, |c| c.alerts.stay ^= true);
+            l.toggle("Only icons", "A small pill with the apps that have messages. Click it, or point at it, to read them", cfg.alerts.icons, |c| c.alerts.icons ^= true);
             l.pick(
                 tr("For how long"),
-                if cfg.alerts.stay { "At full size, then it gets smaller" } else { "" },
+                if cfg.alerts.stay && !cfg.alerts.icons { "At full size, then it gets smaller" } else { "" },
                 picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20),
             );
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);

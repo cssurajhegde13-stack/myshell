@@ -165,7 +165,9 @@ pub fn unread(ui: &mut Ui) {
     let all = st.listed(None);
     let mut a = ui.p.area().inset(12.0, 12.0);
     let r = if st.cfg.bar.edge == smooth_core::config::Edge::Top { a.cut_top(STRIP) } else { a.cut_bottom(STRIP) };
-    ui.spot(r, tr("Home"), 14.0, Act::Open(What::Home));
+    // Out of the small pill a click on where it was keeps this open, and the next one closes it.
+    let small = st.beside && st.cfg.alerts.icons;
+    ui.spot(r, if small { tr("Notifications") } else { tr("Home") }, 14.0, if small { Act::Toggle(What::Unread) } else { Act::Open(What::Home) });
     let mut q = r.inset(10.0, 0.0);
     // At the side: the pill was in the middle, and a click meant for it must not hit this.
     ui.button(q.cut_right(84.0).center(84.0, 28.0), None, "Clear all", Kind::Normal, Act::NotesClear);
@@ -176,7 +178,9 @@ pub fn unread(ui: &mut Ui) {
         n => format!("{n} unread messages"),
     };
     ui.text(&label, q, 13.0, 600, c.text);
-    ui.right(tr("Home"), q, 12.5, 400, c.dim);
+    if !small {
+        ui.right(tr("Home"), q, 12.5, 400, c.dim);
+    }
     ui.out.body = Some((a, long(ui.p.shared(), &all)));
 }
 /// The room the messages of an app take above its windows; nothing if there are none.

@@ -138,6 +138,11 @@ pub fn next_to(ctx: Ctx, row: Rect, s: (f32, f32)) -> Rect {
     let x = if right + s.0 <= ctx.w - MARGIN { right } else { row.x - gap - s.0 };
     rect(x.max(MARGIN).round(), (row.y - 7.0).clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)).round(), s.0, s.1)
 }
+/// With its middle there, as far as there is room.
+pub fn around(ctx: Ctx, p: Rect, s: (f32, f32)) -> Rect {
+    let along = |at: f32, size: f32, all: f32| (at - size / 2.0).min(all - size - MARGIN).max(MARGIN).round();
+    rect(along(p.cx(), s.0, ctx.w), along(p.cy(), s.1, ctx.h), s.0, s.1)
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -315,6 +320,7 @@ mod tests {
             let (mut ctx, mut st) = screen(w, 900.0);
             let mut at = |st: &State, grown| islands(st, &sh, &mut ctx, grown);
             let place = |v: &[(Island, Rect)], i| v.iter().find(|p| p.0 == i).map(|p| p.1);
+            st.cfg.alerts.icons = false;
             st.desk.watch.since = Some(Instant::now());
             let alone = at(&st, None);
             assert!(place(&alone, Island::News).is_none());
@@ -338,6 +344,12 @@ mod tests {
             st.kept = Some(Kept { toast: toast.clone() });
             let stays = place(&at(&st, None), Island::News).unwrap();
             assert!(few.w < 90.0 && stays.w > few.w && stays.h == bar::PILL_H);
+            // As icons it stays small, new or not.
+            st.cfg.alerts.icons = true;
+            st.toast = Some(toast.clone());
+            let small = place(&at(&st, None), Island::News).unwrap();
+            assert!(small.w < 70.0 && small.h == bar::PILL_H, "{small:?}");
+            st.cfg.alerts.icons = false;
             st.toast = Some(toast);
             let v = at(&st, None);
             let (pill, news) = (place(&v, Island::Pill).unwrap(), place(&v, Island::News).unwrap());

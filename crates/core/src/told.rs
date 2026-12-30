@@ -67,6 +67,11 @@ impl Told {
         let (first, done) = old.fold((None, false), |(f, d), o| (f.or(Some(if o.first == 0 { o.at } else { o.first })), d || o.done));
         // To keep a message from somebody is worse than to list it twice.
         let done = done && exact;
+        // One that comes every few minutes must not push the others out. The one before it may still be listed.
+        if let Some(last) = self.marks.iter().rposition(|o| sure && o.says(&m)) {
+            let mut i = 0;
+            self.marks.retain(|o| (i == last || !o.says(&m), i += 1).0);
+        }
         self.marks.push(Mark { first: first.unwrap_or(at), done, ..m });
         let over = self.marks.len().saturating_sub(MOST);
         self.marks.drain(..over);
@@ -186,6 +191,19 @@ mod tests {
         assert!(!t.heard("y", "", "", "ok", None, 20, 20) && !t.heard("y", "", "", "ok", None, 21, 21));
         // Without a name for the chat, different places may be different chats.
         assert!(!t.heard("z", "", "1", "ok", None, 30, 30) && !t.heard("z", "", "2", "ok", None, 31, 31) && !t.heard("z", "", "2", "ok", None, 32, 32));
+    }
+    #[test]
+    fn one_that_comes_all_day_does_not_make_us_forget_the_others() {
+        let mut t = Told::default();
+        t.again("wa", "olek", "a", "Hi", Some(2), 1, 1);
+        t.again("wa", "olek", "b", "Hello", Some(3), 2, 2);
+        for i in 10..1000 {
+            let n = t.again("wa", "group", "c", "Please answer", Some(3), i, i as i64);
+            assert_eq!(n, if i == 10 { Tale::New } else { Tale::Again(10) });
+            // The one before it is still there for a moment.
+            assert!(i == 10 || t.again("wa", "group", "c", "Please answer", Some(3), i - 1, i as i64 - 1) == if i == 11 { Tale::New } else { Tale::Again(10) });
+        }
+        assert_eq!((t.marks.len(), t.again("wa", "olek", "b", "Hello", Some(3), 1001, 1001)), (4, Tale::Again(2)));
     }
     #[test]
     fn does_not_grow_without_end() {

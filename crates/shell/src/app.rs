@@ -158,6 +158,7 @@ pub struct Services {
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub asks: Option<Sender<os::asks::Cmd>>,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -291,6 +292,14 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+/// The number this message has by now, when it is another one.
+fn follow(n: &notify::Note, now: &[notify::Note]) -> Option<u32> {
+    let same = |o: &&notify::Note| (&o.aumid, &o.title, &o.body, o.at) == (&n.aumid, &n.title, &n.body, n.at);
+    if now.iter().any(|o| o.id == n.id) {
+        return None;
+    }
+    now.iter().find(same).map(|o| o.id)
+}
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
@@ -328,6 +337,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            asks: None,
         };
         let mut a = App {
             gfx,
@@ -723,6 +733,7 @@ impl App {
                 taskbar::cover_again();
                 // A new Explorer has a new desktop.
                 self.folders();
+                self.asks();
             }
             Tick::Hush => self.hush(false),
             Tick::Lyrics => self.lyrics_ask(),
@@ -896,6 +907,7 @@ impl App {
                 }
                 // Whether apps are dark is not part of the look below.
                 self.folders();
+                self.asks();
                 // SPI_SETCURSORS, and the size of the pointer.
                 if matches!(what, 0x57 | 0x2029) {
                     self.skin_lost();
@@ -1169,6 +1181,7 @@ impl App {
                 }
             }
             Msg::Folders(e) => self.folders_event(e),
+            Msg::Asked(e) => self.ask_event(e),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
@@ -1454,6 +1467,7 @@ impl App {
     }
     pub fn restyle(&mut self) {
         self.folders();
+        self.asks();
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
@@ -1721,6 +1735,7 @@ impl App {
         self.spaces_windows();
         self.tile_windows();
         self.folders();
+        self.asks();
     }
 
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
@@ -1805,7 +1820,7 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu == Some(false),
-                middle: panel == Some(true) || menu == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || menu == Some(true) || cargo || self.shown.ask.as_ref().is_some_and(|p| p.monitor == id) || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
                 both,
             });
@@ -2011,7 +2026,7 @@ impl App {
     /// Whatever has to do with messages does not cover what the pill shows.
     fn beside(&mut self, what: &What) {
         self.st.beside = match what {
-            What::Reply => self.st.busy(),
+            What::Reply => self.st.busy() || self.st.apart(),
             What::Peek | What::Unread => self.st.aside(),
             _ => false,
         };
@@ -2189,6 +2204,13 @@ impl App {
                 }
                 self.st.notes = v;
                 self.glance_again();
+                // Told again under another number: still the same message.
+                let notes = &self.st.notes;
+                for t in self.st.toast.iter_mut().chain(self.st.kept.as_mut().map(|k| &mut k.toast)).filter(|t| t.to == To::Sender && t.note.id != 0) {
+                    if let Some(id) = follow(&t.note, notes) {
+                        t.note.id = id;
+                    }
+                }
                 // Read elsewhere, or taken back.
                 let there = |id| id == 0 || self.st.notes.iter().any(|n| n.id == id);
                 if self.st.kept.as_ref().is_some_and(|k| k.toast.to == To::Sender && !there(k.toast.note.id)) {
@@ -2550,6 +2572,7 @@ impl App {
             self.later(Tick::Calendars, 0);
         }
         if now.reads_notifications() != self.to.notes.is_some() {
+            notify::stop();
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
             self.st.notes_denied = false;
@@ -2623,6 +2646,9 @@ impl App {
         self.screen_time();
         self.save();
         self.folders_leave();
+        if self.to.asks.take().is_some() {
+            os::asks::stop();
+        }
         self.skin_leave();
         audio::stop_listening();
         keys::stop();
@@ -2673,6 +2699,27 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_message_told_again_keeps_its_place() {
+        let note = |id, title: &str, at| notify::Note {
+            id,
+            app: "Chat".into(),
+            aumid: "chat".into(),
+            title: title.into(),
+            body: "Hi".into(),
+            earlier: vec![],
+            unread: 0,
+            at,
+            face: None,
+            link: None,
+            reply: None,
+        };
+        let shown = note(1, "Olek", 50);
+        assert_eq!(follow(&shown, &[note(2, "Zoe", 50), note(3, "Olek", 50)]), Some(3));
+        // Still there, read, or a new one that says the same.
+        assert_eq!(follow(&shown, &[note(3, "Olek", 50), note(1, "Olek", 50)]), None);
+        assert_eq!((follow(&shown, &[]), follow(&shown, &[note(3, "Olek", 90)])), (None, None));
+    }
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
         // Enter game mode when a fullscreen game covers a screen.

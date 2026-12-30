@@ -673,6 +673,7 @@ pub fn watch(post: Post<Change>) {
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
+                crate::asks::seen(h);
                 Change::Foreground
             }
             // It may be on another screen now, which changes the list.
@@ -690,6 +691,7 @@ pub fn watch(post: Post<Change>) {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     crate::popups::CLASS => return crate::popups::changed(false, h),
+                    "#32770" => return crate::asks::seen(h),
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.

@@ -39,6 +39,7 @@ pub enum Msg {
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Folders(os::pane::Event),
+    Asked(os::asks::Event),
     Stats(os::stats::Stats, Option<(Vec<os::stats::Process>, os::stats::Whole)>),
     Copied(Copied),
     /// A picture to draw on, and for which screen; `None` if it cannot be opened.

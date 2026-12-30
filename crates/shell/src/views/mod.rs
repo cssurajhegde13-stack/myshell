@@ -1,4 +1,5 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+pub mod ask;
 pub mod bar;
 pub mod call;
 pub mod clips;
@@ -77,6 +78,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
+        What::Ask => st.ask.as_ref().map_or(String::new(), |a| a.q.title.clone()),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
@@ -121,7 +123,7 @@ pub fn topics(w: &What) -> u32 {
         What::Tool(_) => NOTES | TOOLS | VIEW | EDIT | ICONS | LISTS | AGENDA | TIMER | CLOCK | MEDIA | SOUND,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA | NOTES | CLOCK,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(_) => VIEW,
+        What::Menu(_) | What::Ask => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | TOOLS,
     }
@@ -174,6 +176,7 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Island(I::News) if st.small() => (st.senders().iter().map(|(t, _)| format!("n{}{}", t.note.aumid, t.note.id)).collect(), String::new()),
         What::Island(I::News) if st.telling() => (told(), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Glance => (st.glance.as_ref().map_or(String::new(), |t| format!("g{}{:?}{}", t.note.id, t.to, t.note.title)), String::new()),
@@ -211,6 +214,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Glance => reply::glance_size(st, sh, ctx),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
+        What::Ask => ask::size(st, sh, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, sh, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
@@ -232,7 +236,7 @@ pub fn docked(w: &What) -> bool {
 }
 /// Whether its parts come in one after another. The others are small, are one picture, or have some in them that are not ours.
 pub fn parted(w: &What) -> bool {
-    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Glance | What::Windows(_) | What::Sketch) && !player(w)
+    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Ask | What::Glance | What::Windows(_) | What::Sketch) && !player(w)
 }
 /// Whether it is read from the top, and not from where the bar is.
 pub fn reads_down(st: &State, w: &What) -> bool {
@@ -269,7 +273,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     let look = &ui.st.cfg.look;
-    if !look.picture.is_empty() && !matches!(w, What::Island(_) | What::Tip(_) | What::Menu(_) | What::Carried(_) | What::Code | What::Shot | What::Sketch) {
+    if !look.picture.is_empty() && !matches!(w, What::Island(_) | What::Tip(_) | What::Menu(_) | What::Ask | What::Carried(_) | What::Code | What::Shot | What::Sketch) {
         if let Some(b) = ui.st.icon(&format!("{}{}", crate::icons::BACK, look.picture)) {
             let a = ui.p.area();
             ui.p.image(&b, a, radius(w, a.h), look.picture_shows);
@@ -289,6 +293,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Glance => reply::glance(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
+        What::Ask => ask::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
