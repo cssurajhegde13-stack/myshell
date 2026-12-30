@@ -33,12 +33,18 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        match a {
+            Act::Entry(id) => return self.entry(id),
+            Act::Under(s) => return self.open_under(s, at.slot, at.from),
+            Act::UnderBack => return self.under_back(false),
+            _ => {}
+        }
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        if matches!(at.slot, Slot::Menu | Slot::Sub) {
             self.close_menu();
         }
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::Slide(_) | Act::Entry(_) | Act::Under(_) | Act::UnderBack => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -56,7 +62,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&self.st, &w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }

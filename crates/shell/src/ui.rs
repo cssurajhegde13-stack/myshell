@@ -109,6 +109,18 @@ pub mod g {
     pub const QUOTE: char = '\u{E90A}';
     pub const STOP: char = '\u{E71A}';
     pub const SEND: char = '\u{E724}';
+    pub const CUT: char = '\u{E8C6}';
+    pub const RENAME: char = '\u{E8AC}';
+    pub const SORT: char = '\u{E8CB}';
+    pub const EYE: char = '\u{E890}';
+    pub const SHARE: char = '\u{E72D}';
+    pub const OUT: char = '\u{E78B}';
+    pub const OPEN: char = '\u{E838}';
+    pub const STAR: char = '\u{E734}';
+    pub const PALETTE: char = '\u{E790}';
+    pub const PRINT: char = '\u{E749}';
+    pub const PAST: char = '\u{E81C}';
+    pub const PACK: char = '\u{F012}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }

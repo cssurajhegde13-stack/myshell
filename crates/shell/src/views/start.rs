@@ -134,7 +134,12 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let q = r.inset(4.0, 3.0);
     ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
+    let icon = rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0);
+    ui.picture(&IconRef::App(key.into()), icon);
+    let n = ui.st.waiting().get(id).copied().unwrap_or(0);
+    if n > 0 && ui.st.cfg.bar.counts {
+        crate::ui::draw_sprite(ui.p, &ui.c, &crate::ui::Drawn::Count(n), crate::ui::over_icon(icon));
+    }
     ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
 }
 

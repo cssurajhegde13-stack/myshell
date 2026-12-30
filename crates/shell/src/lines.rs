@@ -112,6 +112,18 @@ const ALL: &[(char, char)] = &[
     (g::QUOTE, '\u{e572}'), // message-square-quote
     (g::STOP, '\u{e167}'), // square
     (g::SEND, '\u{e152}'), // send
+    (g::CUT, '\u{e14e}'), // scissors
+    (g::RENAME, '\u{e265}'), // text-cursor-input
+    (g::SORT, '\u{e37d}'), // arrow-up-down
+    (g::EYE, '\u{e0ba}'), // eye
+    (g::SHARE, '\u{e156}'), // share-2
+    (g::OUT, '\u{e0b9}'), // external-link
+    (g::OPEN, '\u{e247}'), // folder-open
+    (g::STAR, '\u{e176}'), // star
+    (g::PALETTE, '\u{e1dd}'), // palette
+    (g::PRINT, '\u{e141}'), // printer
+    (g::PAST, '\u{e1f5}'), // history
+    (g::PACK, '\u{e30d}'), // file-archive
 ];
 
 pub fn sign(c: char) -> Option<Sign> {

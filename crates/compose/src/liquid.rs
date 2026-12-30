@@ -9,7 +9,7 @@ use crate::effect::Effect;
 use windows::core::*;
 use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Composition::*;
-use windows_numerics::{Vector2, Vector3};
+use windows_numerics::Vector2;
 
 /// All in units of the interface: how far in the glass is curved, how far away it looks there at most, how wide the
 /// frame is that is drawn piece by piece (half as high as the bar, so that its round ends have the middle of their
@@ -30,40 +30,31 @@ fn enlarged(at: f32) -> f32 {
     (FRAME - at) / (FRAME - seen(at))
 }
 
-/// One of the pieces of a ring. `end`: at the left or top (0) or at the right or bottom (1); `None` spans what is between.
-struct Piece {
-    x: Option<f32>,
-    y: Option<f32>,
-}
-const PIECES: [Piece; 8] = [
-    Piece { x: Some(0.0), y: Some(0.0) },
-    Piece { x: Some(1.0), y: Some(0.0) },
-    Piece { x: Some(0.0), y: Some(1.0) },
-    Piece { x: Some(1.0), y: Some(1.0) },
-    Piece { x: None, y: Some(0.0) },
-    Piece { x: None, y: Some(1.0) },
-    Piece { x: Some(0.0), y: None },
-    Piece { x: Some(1.0), y: None },
-];
-
-fn piece(c: &Compositor, picture: &CompositionVisualSurface, p: &Piece, frame: f32, much: f32) -> Result<SpriteVisual> {
-    let b = c.CreateSurfaceBrushWithSurface(picture)?;
-    b.SetStretch(CompositionStretch::None)?;
-    b.SetHorizontalAlignmentRatio(p.x.unwrap_or(0.0))?;
-    b.SetVerticalAlignmentRatio(p.y.unwrap_or(0.0))?;
-    b.SetOffset(Vector2 { X: if p.x.is_none() { -frame } else { 0.0 }, Y: if p.y.is_none() { -frame } else { 0.0 } })?;
-    b.SetCenterPoint(Vector2 { X: p.x.map_or(0.0, |e| frame * (1.0 - e)), Y: p.y.map_or(0.0, |e| frame * (1.0 - e)) })?;
-    b.SetScale(Vector2 { X: if p.x.is_some() { much } else { 1.0 }, Y: if p.y.is_some() { much } else { 1.0 } })?;
+/// One ring: all of the glass, with the picture enlarged this much from the inside of its frame. The corners are enlarged
+/// both ways and the sides only across, which is what Windows does for frames of buttons; so the picture is taken in
+/// once and not for each of the eight pieces. With those it took four pictures of the screen to draw a folder window.
+fn ring(c: &Compositor, expr: Formula, behind: &Behind, frame: f32, much: f32) -> Result<(SpriteVisual, CompositionVisualSurface)> {
+    let f = |e: String| expr(&HSTRING::from(e));
+    // Glass that is smaller than two frames shows the middle of one that is not.
+    let (w, h) = (format!("Max(g.w, {})", 2.0 * frame), format!("Max(g.h, {})", 2.0 * frame));
+    // What is further out than this is not seen.
+    let (shown, out) = (frame / much, frame - frame / much);
+    let s = c.CreateVisualSurface()?;
+    s.SetSourceVisual(&behind.visual)?;
+    s.StartAnimation(h!("SourceOffset"), &f(format!("Vector2(g.px - g.w * g.ax + (g.w - {w}) / 2 + {out}, g.py - g.h * g.ay + (g.h - {h}) / 2 + {out})"))?)?;
+    s.StartAnimation(h!("SourceSize"), &f(format!("Vector2({w} - {0}, {h} - {0})", 2.0 * out))?)?;
+    let b = c.CreateSurfaceBrushWithSurface(&s)?;
+    b.SetStretch(CompositionStretch::Fill)?;
+    let nine = c.CreateNineGridBrush()?;
+    nine.SetSource(&b)?;
+    nine.SetInsetsWithValues(shown, shown, shown, shown)?;
+    nine.SetInsetScalesWithValues(much, much, much, much)?;
+    nine.SetIsCenterHollow(true)?;
     let v = c.CreateSpriteVisual()?;
-    let at = |e: Option<f32>| e.map_or(frame, |e| -frame * e);
-    v.SetOffset(Vector3 { X: at(p.x), Y: at(p.y), Z: 0.0 })?;
-    v.SetRelativeOffsetAdjustment(Vector3 { X: p.x.unwrap_or(0.0), Y: p.y.unwrap_or(0.0), Z: 0.0 })?;
-    let long = |e: Option<f32>| if e.is_some() { frame } else { -2.0 * frame };
-    v.SetSize(Vector2 { X: long(p.x), Y: long(p.y) })?;
-    let all = |e: Option<f32>| if e.is_some() { 0.0 } else { 1.0 };
-    v.SetRelativeSizeAdjustment(Vector2 { X: all(p.x), Y: all(p.y) })?;
-    v.SetBrush(&b)?;
-    Ok(v)
+    v.StartAnimation(h!("Offset"), &f(format!("Vector3((g.w - {w}) / 2, (g.h - {h}) / 2, 0)"))?)?;
+    v.StartAnimation(h!("Size"), &f(format!("Vector2({w}, {h})"))?)?;
+    v.SetBrush(&nine)?;
+    Ok((v, s))
 }
 
 /// Makes a formula in which `g` has the glass: its place on the screen (`px`, `py`) and which point of it that is
@@ -71,12 +62,13 @@ fn piece(c: &Compositor, picture: &CompositionVisualSurface, p: &Piece, frame: f
 pub type Formula<'a> = &'a dyn Fn(&HSTRING) -> Result<ExpressionAnimation>;
 
 /// What is seen through this glass. `k`: pixels of a unit of the interface. `soft`: large glass with things to read on
-/// it blurs what is behind its middle, this strongly. Also returns what takes the picture in.
-pub fn lens(c: &Compositor, expr: Formula, behind: &Behind, k: f32, soft: Option<f32>) -> Result<(ContainerVisual, CompositionVisualSurface)> {
+/// it blurs what is behind its middle, this strongly. Also returns all that takes the picture in.
+pub fn lens(c: &Compositor, expr: Formula, behind: &Behind, k: f32, soft: Option<f32>) -> Result<(ContainerVisual, Vec<CompositionVisualSurface>)> {
     let picture = c.CreateVisualSurface()?;
     picture.SetSourceVisual(&behind.visual)?;
     picture.StartAnimation(h!("SourceOffset"), &expr(h!("Vector2(g.px - g.w * g.ax, g.py - g.h * g.ay)"))?)?;
     picture.StartAnimation(h!("SourceSize"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+    let mut pictures = vec![];
 
     let rings = c.CreateContainerVisual()?;
     rings.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
@@ -88,26 +80,26 @@ pub fn lens(c: &Compositor, expr: Formula, behind: &Behind, k: f32, soft: Option
     b.SetVerticalAlignmentRatio(0.0)?;
     plain.SetBrush(&b)?;
     for (i, d) in RINGS.iter().enumerate() {
-        let ring = c.CreateContainerVisual()?;
-        ring.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        let clipped = c.CreateContainerVisual()?;
+        clipped.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         if i > 0 {
             let d = d * k;
             let geo = c.CreateRoundedRectangleGeometry()?;
             geo.SetOffset(Vector2 { X: d, Y: d })?;
             geo.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(Max(g.w - {0}, 0), Max(g.h - {0}, 0))", 2.0 * d)))?)?;
             geo.StartAnimation(h!("CornerRadius"), &expr(&HSTRING::from(format!("Vector2(Max(Min(g.r, Min(g.w, g.h) / 2) - {d}, 0), Max(Min(g.r, Min(g.w, g.h) / 2) - {d}, 0))")))?)?;
-            ring.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+            clipped.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
         }
         if i + 1 == RINGS.len() {
-            ring.Children()?.InsertAtTop(&plain)?;
+            clipped.Children()?.InsertAtTop(&plain)?;
         } else {
             // Half a step further in is what most of the ring shows.
             let much = enlarged((d + RINGS[i + 1]) / 2.0);
-            for p in &PIECES {
-                ring.Children()?.InsertAtTop(&piece(c, &picture, p, FRAME * k, much)?)?;
-            }
+            let (v, from) = ring(c, expr, behind, FRAME * k, much)?;
+            clipped.Children()?.InsertAtTop(&v)?;
+            pictures.push(from);
         }
-        rings.Children()?.InsertAtTop(&ring)?;
+        rings.Children()?.InsertAtTop(&clipped)?;
     }
     let all = c.CreateVisualSurface()?;
     all.SetSourceVisual(&rings)?;
@@ -148,7 +140,8 @@ pub fn lens(c: &Compositor, expr: Formula, behind: &Behind, k: f32, soft: Option
         brush.SetSourceParameter(h!("inside"), &c.CreateSurfaceBrushWithSurface(&inside)?)?;
         sheet(&brush.cast()?)?;
     }
-    Ok((out, picture))
+    pictures.push(picture);
+    Ok((out, pictures))
 }
 
 #[cfg(test)]

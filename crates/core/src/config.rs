@@ -129,6 +129,8 @@ pub enum Island {
     Search,
     Tray,
     ShowDesktop,
+    /// A message, while the pill has something else to show. It comes and goes by itself next to the pill.
+    News,
 }
 
 impl Island {
@@ -148,10 +150,11 @@ impl Island {
         Island::Search,
         Island::Tray,
         Island::ShowDesktop,
+        Island::News,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::News)
     }
 }
 
@@ -215,6 +218,8 @@ pub struct Look {
     pub folders_clear: f32,
     pub folders_frosted: f32,
     pub folders_liquid: f32,
+    /// Right-clicks on the desktop, on files and on folders open a menu of this program.
+    pub menus: bool,
     pub cursor: Cursor,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
@@ -574,6 +579,7 @@ impl Default for Look {
             folders_clear: 0.3,
             folders_frosted: 0.25,
             folders_liquid: 0.4,
+            menus: false,
             cursor: Cursor::Windows,
             accent: String::new(),
             font: String::new(),
@@ -718,7 +724,7 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.order.retain(|i| *i != Island::News && seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);

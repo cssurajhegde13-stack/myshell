@@ -89,6 +89,7 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
+        What::Island(I::News) => PILL | NOTES | ICONS | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
@@ -162,16 +163,18 @@ pub fn change(old: &Key, new: &Key) -> Change {
 
 pub fn key(st: &State, w: &What) -> Key {
     use smooth_core::config::Island as I;
+    let told = || st.told().map_or(String::new(), |t| format!("t{}{}{}", t.note.id, t.note.title, st.news().is_some()));
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
-                Pill::Toast => st.told().map_or(String::new(), |t| format!("t{}{}{}", t.note.id, t.note.title, st.news().is_some())),
+                Pill::Toast => told(),
                 p => format!("{p:?}"),
             },
             String::new(),
         ),
+        What::Island(I::News) if st.telling() => (told(), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Glance => (st.glance.as_ref().map_or(String::new(), |t| format!("g{}{:?}{}", t.note.id, t.to, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
@@ -229,7 +232,7 @@ pub fn docked(w: &What) -> bool {
 }
 /// Whether its parts come in one after another. The others are small, are one picture, or have some in them that are not ours.
 pub fn parted(w: &What) -> bool {
-    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Menu(_) | What::Glance | What::Windows(_) | What::Sketch) && !player(w)
+    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Glance | What::Windows(_) | What::Sketch) && !player(w)
 }
 /// Whether it is read from the top, and not from where the bar is.
 pub fn reads_down(st: &State, w: &What) -> bool {

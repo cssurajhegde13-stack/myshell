@@ -33,23 +33,21 @@ static CHANGED: Mutex<Vec<(usize, usize)>> = Mutex::new(vec![]);
 pub fn real(lib: HMODULE, name: PCSTR) -> *const c_void {
     unsafe { GetProcAddress(lib, name).map_or(std::ptr::null(), |f| f as *const c_void) }
 }
-/// All loaded libraries with their names in lower case.
-pub fn loaded() -> Vec<(HMODULE, String)> {
-    unsafe {
-        let mut all = vec![HMODULE::default(); 2048];
-        let mut need = 0;
-        if EnumProcessModules(GetCurrentProcess(), all.as_mut_ptr(), (all.len() * size_of::<HMODULE>()) as u32, &mut need).is_err() {
-            return vec![];
-        }
-        all.truncate(need as usize / size_of::<HMODULE>());
-        all.into_iter()
-            .map(|m| {
-                let mut n = [0u16; 128];
-                let c = GetModuleBaseNameW(GetCurrentProcess(), Some(m), &mut n) as usize;
-                (m, String::from_utf16_lossy(n.get(..c).unwrap_or(&[])).to_lowercase())
-            })
-            .collect()
+/// All loaded libraries.
+pub fn loaded() -> Vec<HMODULE> {
+    let mut all = vec![HMODULE::default(); 2048];
+    let mut need = 0;
+    if unsafe { EnumProcessModules(GetCurrentProcess(), all.as_mut_ptr(), (all.len() * size_of::<HMODULE>()) as u32, &mut need) }.is_err() {
+        return vec![];
     }
+    all.truncate(need as usize / size_of::<HMODULE>());
+    all
+}
+/// The name of one in lower case.
+pub fn name(m: HMODULE) -> String {
+    let mut n = [0u16; 128];
+    let c = unsafe { GetModuleBaseNameW(GetCurrentProcess(), Some(m), &mut n) } as usize;
+    String::from_utf16_lossy(n.get(..c).unwrap_or(&[])).to_lowercase()
 }
 
 unsafe fn put(slot: *mut usize, v: usize) -> bool {
@@ -65,6 +63,13 @@ unsafe fn put(slot: *mut usize, v: usize) -> bool {
 /// Change these links of a library. Doing it twice does nothing. Returns how many were changed.
 pub fn change(lib: HMODULE, links: &[Link]) -> usize {
     let Ok(mut changed) = CHANGED.lock() else { return 0 };
+    edit(lib, links, |slot, was| changed.push((slot, was)))
+}
+/// The same, and `restore` leaves them.
+pub fn for_good(lib: HMODULE, links: &[Link]) -> usize {
+    edit(lib, links, |_, _| {})
+}
+fn edit(lib: HMODULE, links: &[Link], mut changed: impl FnMut(usize, usize)) -> usize {
     let mut n = 0;
     unsafe {
         let base = lib.0 as usize;
@@ -87,7 +92,7 @@ pub fn change(lib: HMODULE, links: &[Link]) -> usize {
                     if *slot != l.ours as usize {
                         let was = *slot;
                         if put(slot, l.ours as usize) {
-                            changed.push((slot as usize, was));
+                            changed(slot as usize, was);
                             n += 1;
                         }
                     }

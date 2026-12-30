@@ -61,8 +61,78 @@ pub fn windows() -> Vec<isize> {
     v
 }
 
+/// The window with the icons of the desktop. With some wallpapers it is not the one that is called the desktop.
+pub fn desktop() -> Option<isize> {
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        if FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None).is_err() {
+            return TRUE;
+        }
+        *(l.0 as *mut isize) = h.0 as isize;
+        FALSE
+    }
+    let mut found = 0isize;
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize));
+    }
+    (found != 0).then_some(found)
+}
+/// What to do with a menu that was sent here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Close,
+    /// Do what this entry says.
+    Do(u32),
+    /// Send the entries of the menu behind one.
+    Under(u64),
+    /// Let Explorer show its own.
+    Yours,
+}
+/// Tell the window `view` a menu came from.
+pub fn answer(view: isize, turn: u32, a: Answer) {
+    let (what, v) = match a {
+        Answer::Close => (0usize, 0),
+        Answer::Do(id) => (1, id as isize),
+        Answer::Under(m) => (2, m as isize),
+        Answer::Yours => (3, 0),
+    };
+    unsafe {
+        if matches!(a, Answer::Do(_) | Answer::Yours) {
+            // What opens now should come to the front.
+            let _ = AllowSetForegroundWindow(process(view));
+        }
+        let _ = PostMessageW(Some(HWND(view as _)), RegisterWindowMessageW(w!("MyShellMenu")), WPARAM(turn as usize | what << 32), LPARAM(v));
+    }
+}
+/// Whether a menu can come from this window, which is so for all parts of a folder window and of the desktop, and whether
+/// it is the desktop.
+pub fn a_view(h: isize) -> Option<bool> {
+    unsafe {
+        let class = |h: HWND| {
+            let mut n = [0u16; 40];
+            let c = GetClassNameW(h, &mut n) as usize;
+            String::from_utf16_lossy(&n[..c])
+        };
+        match class(GetAncestor(HWND(h as _), GA_ROOT)).as_str() {
+            "Progman" | "WorkerW" => Some(true),
+            "CabinetWClass" => Some(false),
+            _ => None,
+        }
+    }
+}
+/// Give the keyboard back to the window a menu came from.
+pub fn back_to(view: isize) {
+    util::foreground(unsafe { GetAncestor(HWND(view as _), GA_ROOT) });
+}
+
 /// Make a folder window glass (see `folders::look`), or an ordinary one again with 0.
 pub fn set(dll: &Path, h: isize, look: usize) -> Result<()> {
+    order(dll, h, w!("MyShellPane"), look)
+}
+/// Right-clicks in this window are shown by the window `to`, or by Explorer again with 0.
+pub fn menus(dll: &Path, h: isize, to: isize) -> Result<()> {
+    order(dll, h, w!("MyShellMenus"), to as usize)
+}
+fn order(dll: &Path, h: isize, what: PCWSTR, v: usize) -> Result<()> {
     unsafe {
         let lib = LoadLibraryW(&HSTRING::from(dll.as_os_str()))?;
         let hook = GetProcAddress(lib, s!("pane_hook")).ok_or_else(Error::from_thread)?;
@@ -77,7 +147,7 @@ pub fn set(dll: &Path, h: isize, look: usize) -> Result<()> {
             Some(lib.into()),
             thread,
         )?;
-        let ok = SendMessageTimeoutW(h, RegisterWindowMessageW(w!("MyShellPane")), WPARAM(look), LPARAM(0), SMTO_ABORTIFHUNG, 4000, None);
+        let ok = SendMessageTimeoutW(h, RegisterWindowMessageW(what), WPARAM(v), LPARAM(0), SMTO_ABORTIFHUNG, 4000, None);
         let done = if ok.0 == 0 { Err(Error::from_thread()) } else { Ok(()) };
         let _ = UnhookWindowsHookEx(hook);
         done
@@ -105,6 +175,7 @@ pub enum Event {
 }
 enum Order {
     Look(usize),
+    Menus(isize),
     Gone(u32),
     Leave(Sender<()>),
 }
@@ -116,7 +187,7 @@ impl Panes {
         let (tx, rx) = channel();
         let me = tx.clone();
         util::thread("folders", move || {
-            let mut w = Work { dir, dll: None, done: HashMap::new(), seen: HashSet::new(), told: false, me, tell };
+            let mut w = Work { dir, dll: None, done: HashMap::new(), asked: HashMap::new(), seen: HashSet::new(), told: false, me, tell };
             let mut next = None;
             while let Some(o) = next.take().or_else(|| rx.recv().ok()) {
                 match o {
@@ -133,11 +204,14 @@ impl Panes {
                         }
                         w.look(l);
                     }
+                    Order::Menus(to) => w.menus(to),
                     Order::Gone(p) => {
                         w.seen.remove(&p);
                         w.done.retain(|k, _| k.1 != p);
+                        w.asked.retain(|k, _| k.1 != p);
                     }
                     Order::Leave(done) => {
+                        w.menus(0);
                         w.look(0);
                         let _ = done.send(());
                         return;
@@ -151,6 +225,10 @@ impl Panes {
     pub fn look(&self, look: usize) {
         let _ = self.0.send(Order::Look(look));
     }
+    /// Right-clicks on the desktop and in all folder windows are sent to the window `to`, or are left to Explorer with 0.
+    pub fn menus(&self, to: isize) {
+        let _ = self.0.send(Order::Menus(to));
+    }
     /// Give all windows their ordinary look, and wait for it, but not for long.
     pub fn leave(self) {
         let (tx, rx) = channel();
@@ -163,6 +241,8 @@ struct Work {
     dll: Option<PathBuf>,
     /// What each window of each process was told, and how often that has failed since.
     done: HashMap<(isize, u32), (usize, u8)>,
+    /// The same about their menus: who shows them.
+    asked: HashMap<(isize, u32), (isize, u8)>,
     /// Processes whose end is being waited for.
     seen: HashSet<u32>,
     told: bool,
@@ -171,7 +251,8 @@ struct Work {
 }
 impl Work {
     fn look(&mut self, look: usize) {
-        let all: Vec<(isize, u32)> = windows().into_iter().map(|h| (h, process(h))).filter(|w| w.1 != 0).collect();
+        // The desktop only passes it on to the folders that are opened from it.
+        let all: Vec<(isize, u32)> = desktop().into_iter().chain(windows()).map(|h| (h, process(h))).filter(|w| w.1 != 0).collect();
         self.done.retain(|k, _| unsafe { IsWindow(Some(HWND(k.0 as _))).as_bool() });
         let todo: Vec<_> = if look == 0 {
             self.told = false;
@@ -190,18 +271,7 @@ impl Work {
                 return;
             }
         }
-        if self.dll.is_none() {
-            match copy(&self.dir) {
-                Ok(f) => self.dll = Some(f),
-                Err(e) => {
-                    if !std::mem::replace(&mut self.told, true) {
-                        (self.tell)(Event::Failed(e));
-                    }
-                    return;
-                }
-            }
-        }
-        let Some(dll) = self.dll.clone() else { return };
+        let Some(dll) = self.library() else { return };
         for w in todo {
             if look != 0 {
                 self.watch(w.1);
@@ -210,6 +280,40 @@ impl Work {
             let d = self.done.entry(w).or_default();
             // One that did not answer in time may still have heard it, so it counts as glass when that is taken away.
             *d = if ok { (look, 0) } else { (d.0.max(1), d.1 + 1) };
+        }
+    }
+    fn library(&mut self) -> Option<PathBuf> {
+        if self.dll.is_none() {
+            match copy(&self.dir) {
+                Ok(f) => self.dll = Some(f),
+                Err(e) => {
+                    if !std::mem::replace(&mut self.told, true) {
+                        (self.tell)(Event::Failed(e));
+                    }
+                }
+            }
+        }
+        self.dll.clone()
+    }
+    fn menus(&mut self, to: isize) {
+        self.asked.retain(|k, _| unsafe { IsWindow(Some(HWND(k.0 as _))).as_bool() });
+        let todo: Vec<_> = if to == 0 {
+            self.asked.iter().filter(|(_, d)| d.0 != 0).map(|(k, _)| *k).collect()
+        } else {
+            let all = windows().into_iter().chain(desktop()).map(|h| (h, process(h))).filter(|w| w.1 != 0);
+            all.filter(|w| self.asked.get(w).is_none_or(|d| d.0 != to && d.1 < 3)).collect()
+        };
+        if todo.is_empty() {
+            return;
+        }
+        let Some(dll) = self.library() else { return };
+        for w in todo {
+            if to != 0 {
+                self.watch(w.1);
+            }
+            let ok = menus(&dll, w.0, to).is_ok();
+            let d = self.asked.entry(w).or_default();
+            *d = if ok { (to, 0) } else { (d.0, d.1 + 1) };
         }
     }
     fn watch(&mut self, pid: u32) {
@@ -233,4 +337,226 @@ fn process(h: isize) -> u32 {
     let mut p = 0;
     unsafe { GetWindowThreadProcessId(HWND(h as _), Some(&mut p)) };
     p
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+    use smooth_core::entries::{read, Entry, Sheet};
+    use std::sync::Mutex;
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    static CAME: Mutex<Vec<Sheet>> = Mutex::new(vec![]);
+
+    unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if m == WM_COPYDATA {
+            let d = &*(l.0 as *const COPYDATASTRUCT);
+            if let Some(s) = read(std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize)) {
+                CAME.lock().unwrap().push(s);
+                return LRESULT(1);
+            }
+        }
+        DefWindowProcW(h, m, w, l)
+    }
+    fn turn(ms: u64) {
+        let end = Instant::now() + Duration::from_millis(ms);
+        let mut m = MSG::default();
+        while Instant::now() < end {
+            while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&m) };
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    fn show(s: &Sheet) {
+        for e in &s.all {
+            let Entry { id, sub, label, verb, off, ticked, icon } = e;
+            println!(
+                "  {id:>6} {} {label:<34} [{verb}] {}{}{}",
+                if *sub != 0 { '>' } else { ' ' },
+                if *off { "off " } else { "" },
+                if *ticked { "ticked " } else { "" },
+                icon.as_ref().map_or(String::new(), |i| format!("{}x{}", i.w, i.h))
+            );
+        }
+    }
+    /// Wants the process of a folder window in `MYSHELL_PID`, the library in `MYSHELL_PANE`, and in `MYSHELL_AT` where to
+    /// ask for a menu: `tree`, or `home` for the first thing on its Home page.
+    #[test]
+    #[ignore]
+    fn explorer_leaves_its_other_menus_to_us() {
+        use windows::Win32::System::Com::*;
+        use windows::Win32::System::Variant::VARIANT;
+        use windows::Win32::UI::Accessibility::*;
+        let get = |n: &str| std::env::var(n).unwrap();
+        let (pid, dll, at) = (get("MYSHELL_PID").parse::<u32>().unwrap(), PathBuf::from(get("MYSHELL_PANE")), get("MYSHELL_AT"));
+        let h = windows().into_iter().find(|h| process(*h) == pid).expect("the window");
+        static KID: Mutex<(String, isize)> = Mutex::new((String::new(), 0));
+        unsafe extern "system" fn each(h: HWND, _: LPARAM) -> BOOL {
+            let mut n = [0u16; 40];
+            let c = GetClassNameW(h, &mut n) as usize;
+            let mut k = KID.lock().unwrap();
+            if String::from_utf16_lossy(&n[..c]) == k.0 && IsWindowVisible(h).as_bool() {
+                k.1 = h.0 as isize;
+            }
+            TRUE
+        }
+        let kid = |class: &str| unsafe {
+            *KID.lock().unwrap() = (class.into(), 0);
+            let _ = EnumChildWindows(Some(HWND(h as _)), Some(each), LPARAM(0));
+            KID.lock().unwrap().1
+        };
+        unsafe {
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("MyShellMenuTest"), ..Default::default() };
+            RegisterClassW(&wc);
+            let me = CreateWindowExW(Default::default(), w!("MyShellMenuTest"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            menus(&dll, h, me.0 as isize).unwrap();
+            let word = RegisterWindowMessageW(w!("MyShellMenu"));
+            for how in 0..3usize {
+                if at == "tree" {
+                    let tree = HWND(kid("SysTreeView32") as _);
+                    PostMessageW(Some(tree), WM_CONTEXTMENU, WPARAM(tree.0 as usize), LPARAM(-1)).unwrap();
+                } else {
+                    let view = kid("SHELLDLL_DefView");
+                    // It may only come back when the menu is closed.
+                    std::thread::spawn(move || {
+                        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                        let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL).unwrap();
+                        let item = a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ListItemControlTypeId.0)).unwrap();
+                        let all = a.ElementFromHandle(HWND(view as _)).unwrap().FindAll(TreeScope_Descendants, &item).unwrap();
+                        let n = all.Length().unwrap_or(0);
+                        let e = all.GetElement(n - 1);
+                        println!("things: {n}, at {:?}", e.as_ref().ok().and_then(|e| e.CurrentBoundingRectangle().ok()));
+                        println!("a thing on the page: {}", e.is_ok());
+                        println!(
+                            "asked: {:?}",
+                            e.and_then(|e| {
+                                // Without this it is the menu of the page.
+                                println!("focus: {:?}", e.SetFocus());
+                                std::thread::sleep(Duration::from_millis(300));
+                                println!("has it: {:?}", e.CurrentHasKeyboardFocus());
+                                e.cast::<IUIAutomationElement3>()?.ShowContextMenu()
+                            })
+                        );
+                    });
+                }
+                let t = Instant::now();
+                while CAME.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(4) {
+                    turn(4);
+                }
+                let Some(s) = CAME.lock().unwrap().pop() else {
+                    println!("{how}: nothing came");
+                    continue;
+                };
+                println!("{how}: {} entries after {:?}, things {}, desktop {:?}, at {:?}", s.all.len(), t.elapsed(), s.things, a_view(s.window as isize), s.at);
+                let from = HWND(s.window as _);
+                if how == 0 {
+                    show(&s);
+                    for e in s.all.iter().filter(|e| e.sub != 0) {
+                        PostMessageW(Some(from), word, WPARAM(s.turn as usize | 2 << 32), LPARAM(e.sub as isize)).unwrap();
+                        let t = Instant::now();
+                        while CAME.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(3) {
+                            turn(4);
+                        }
+                        println!("behind {}: {:?}", e.label, CAME.lock().unwrap().pop().map(|s| s.all.len()));
+                    }
+                }
+                // Closed twice; the last time MyShell itself is suddenly gone.
+                if how < 2 {
+                    PostMessageW(Some(from), word, WPARAM(s.turn as usize), LPARAM(0)).unwrap();
+                } else {
+                    DestroyWindow(me).unwrap();
+                }
+                turn(700);
+                let fine = SendMessageTimeoutW(HWND(h as _), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None);
+                println!("the window answers: {}", fine.0 != 0);
+            }
+            let _ = menus(&dll, h, 0);
+        }
+    }
+    /// Wants a folder window whose title begins with `MYSHELL_FOLDER`, and the library in `MYSHELL_PANE`.
+    #[test]
+    #[ignore]
+    fn explorer_tells_its_entries() {
+        let (title, dll) = (std::env::var("MYSHELL_FOLDER").unwrap(), PathBuf::from(std::env::var("MYSHELL_PANE").unwrap()));
+        let name = |h: isize| {
+            let mut b = [0u16; 200];
+            let n = unsafe { GetWindowTextW(HWND(h as _), &mut b) } as usize;
+            String::from_utf16_lossy(&b[..n])
+        };
+        let h = windows().into_iter().find(|h| name(*h).starts_with(&title)).expect("the folder");
+        unsafe {
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: w!("MyShellMenuTest"), ..Default::default() };
+            RegisterClassW(&wc);
+            let me = CreateWindowExW(Default::default(), w!("MyShellMenuTest"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            menus(&dll, h, me.0 as isize).unwrap();
+            let mut view = HWND::default();
+            unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+                let mut n = [0u16; 24];
+                let c = GetClassNameW(h, &mut n) as usize;
+                if n[..c] == *w!("SHELLDLL_DefView").as_wide() && IsWindowVisible(h).as_bool() {
+                    *(l.0 as *mut HWND) = h;
+                }
+                TRUE
+            }
+            let _ = EnumChildWindows(Some(HWND(h as _)), Some(each), LPARAM(&mut view as *mut _ as isize));
+            let mut r = RECT::default();
+            GetWindowRect(view, &mut r).unwrap();
+            let word = RegisterWindowMessageW(w!("MyShellMenu"));
+            let at = |x: i32, y: i32| LPARAM((x as u16 as u32 | (y as u16 as u32) << 16) as i32 as isize);
+            let t = Instant::now();
+            PostMessageW(Some(view), WM_CONTEXTMENU, WPARAM(view.0 as usize), at(r.right - 40, r.bottom - 40)).unwrap();
+            while CAME.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(6) {
+                turn(4);
+            }
+            println!("first after {:?}", t.elapsed());
+            let s = CAME.lock().unwrap().pop().expect("a menu");
+            println!("things {} at {:?}, same thread {}", s.things, s.at, GetWindowThreadProcessId(view, None) == GetWindowThreadProcessId(HWND(h as _), None));
+            show(&s);
+            for e in s.all.iter().filter(|e| e.sub != 0) {
+                let t = Instant::now();
+                PostMessageW(Some(view), word, WPARAM(s.turn as usize | 2 << 32), LPARAM(e.sub as isize)).unwrap();
+                while CAME.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(3) {
+                    turn(4);
+                }
+                println!("{} after {:?}", e.label, t.elapsed());
+                if let Some(s) = CAME.lock().unwrap().pop() {
+                    show(&s);
+                }
+            }
+            // Again and again: nothing may be left behind in Explorer.
+            let left = || {
+                let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_QUERY_INFORMATION, false, process(h)).unwrap();
+                let n = (GetGuiResources(p, GR_GDIOBJECTS), GetGuiResources(p, GR_USEROBJECTS));
+                let _ = CloseHandle(p);
+                n
+            };
+            for n in 0..std::env::var("MYSHELL_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(0) {
+                PostMessageW(Some(view), WM_CONTEXTMENU, WPARAM(view.0 as usize), at(r.right - 40, r.bottom - 40)).unwrap();
+                let t = Instant::now();
+                while CAME.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(3) {
+                    turn(3);
+                }
+                let s = CAME.lock().unwrap().pop().expect("a menu again");
+                for e in s.all.iter().filter(|e| e.sub != 0) {
+                    answer(view.0 as isize, s.turn, Answer::Under(e.sub));
+                }
+                turn(120);
+                CAME.lock().unwrap().clear();
+                answer(view.0 as isize, s.turn, Answer::Close);
+                if n % 10 == 3 {
+                    turn(100);
+                    println!("round {n}: GDI and USER objects {:?}, menu after {:?}", left(), t.elapsed());
+                }
+            }
+            PostMessageW(Some(view), WM_CONTEXTMENU, WPARAM(view.0 as usize), at(r.right - 40, r.bottom - 40)).unwrap();
+            turn(1200);
+            let s = CAME.lock().unwrap().pop().unwrap_or(s);
+            let run = std::env::var("MYSHELL_VERB").unwrap_or_default();
+            let id = s.all.iter().find(|e| !run.is_empty() && e.verb == run).map(|e| e.id);
+            println!("run {run:?} {id:?}");
+            PostMessageW(Some(view), word, WPARAM(s.turn as usize | (id.is_some() as usize) << 32), LPARAM(id.unwrap_or(0) as isize)).unwrap();
+            turn(700);
+            menus(&dll, h, 0).unwrap();
+        }
+    }
 }

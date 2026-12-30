@@ -45,8 +45,19 @@ pub fn look(l: &Look, dark: bool, transparent: bool) -> usize {
 
 /// Whether Explorer has crashed, going by the code it ended with and how long it had the glass. The Task Manager ends
 /// programs with 1, which people also do with one that hangs.
-pub fn crashed(code: u32, had: Duration) -> bool {
-    code >= 0xc000_0000 || (code == 1 && had < Duration::from_secs(60))
+fn crashed(code: u32, had: Duration) -> bool {
+    code >= 0xc000_0000 || (code == 1 && had < SOON)
+}
+const SOON: Duration = Duration::from_secs(60);
+/// Whether to leave Explorer alone from now on. It also crashes by itself now and then, so one time long after it got the
+/// glass says nothing, but one right after it does, and so does a second one within minutes. `before`: how long ago the
+/// last crash was. Several windows that go down together are one.
+pub fn too_much(code: u32, had: Duration, before: Option<Duration>) -> bool {
+    crashed(code, had) && (had < SOON || before.is_some_and(|b| b > Duration::from_secs(5) && b < Duration::from_secs(600)))
+}
+/// Whether that end is one to remember.
+pub fn counts(code: u32, had: Duration) -> bool {
+    crashed(code, had)
 }
 
 /// Whether a Windhawk mod works on Explorer. The lists hold patterns with `|` between them.
@@ -96,6 +107,12 @@ mod tests {
         assert!(crashed(1, soon) && !crashed(1, late));
         // Signing out.
         assert!(!crashed(0x4001_0004, soon));
+        let ago = |s| Some(Duration::from_secs(s));
+        let bad = 0xc000_0005;
+        assert!(too_much(bad, soon, None) && !too_much(0, soon, ago(60)));
+        // By itself, after hours; two windows at once; and again within minutes.
+        assert!(!too_much(bad, late, None) && !too_much(bad, late, ago(0)) && !too_much(bad, late, ago(3600)));
+        assert!(too_much(bad, late, ago(120)));
     }
     #[test]
     fn mods_that_are_in_the_way() {

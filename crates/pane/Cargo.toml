@@ -14,9 +14,12 @@ crate-type = ["cdylib"]
 [features]
 # Writes what it sees to %TEMP%\myshell-pane.log, for development.
 log = []
+# How long the steps of a new window take, written to %TEMP%\myshell-pane-times.log.
+times = []
 
 [dependencies]
 windows.workspace = true
 windows-core.workspace = true
 windows-numerics.workspace = true
 smooth-compose.workspace = true
+smooth-core.workspace = true

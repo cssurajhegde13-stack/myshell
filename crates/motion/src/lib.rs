@@ -197,9 +197,17 @@ impl Motion {
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(33.0, 1.25)
     }
-    /// A menu flies from the pointer to its place, and opens on the way.
-    pub fn menu(&self) -> Option<Ways> {
-        Some(Ways { x: self.spring(18.0, 0.55)?, y: self.spring(24.0, 0.48)?, w: self.spring(20.0, 0.85)?, h: self.spring(38.0, 1.1)?, r: self.spring(22.0, 1.0)? })
+    /// A menu this tall flies from the pointer to its place, and opens on the way. It swings beyond it, but a tall one
+    /// not further than others, or its first entries would be out of sight for a moment.
+    pub fn menu(&self, tall: f32) -> Option<Ways> {
+        let beyond = (34.0 / (tall / 2.0).max(1.0)).clamp(0.02, 0.25).ln();
+        let steady = -beyond / (std::f32::consts::PI.powi(2) + beyond * beyond).sqrt();
+        Some(Ways { x: self.spring(17.0, 0.6)?, y: self.spring(21.0, steady)?, w: self.spring(15.0, 0.75)?, h: self.spring(25.0, 1.0)?, r: self.spring(22.0, 1.0)? })
+    }
+    /// The same way back: it runs together into a dot at the point it came from, without swinging.
+    pub fn fold(&self) -> Option<Ways> {
+        let side = self.spring(14.0, 0.95)?;
+        Some(Ways { h: self.spring(16.0, 0.95)?, r: self.spring(20.0, 1.0)?, ..side.into() })
     }
     /// One part of a page coming up to its place.
     pub fn rise(&self) -> Option<Spring> {
@@ -310,6 +318,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_menu_swings_no_further_when_it_is_tall() {
+        for tall in [80.0, 280.0, 450.0, 900.0] {
+            let y = Motion::default().menu(tall).unwrap().y;
+            let most = (0..1000).map(|i| y.sample(0.0, 0.0, tall / 2.0, i as f32 * 0.002).0).fold(0.0, f32::max) - tall / 2.0;
+            assert!(most > 5.0 && most < 37.0, "{tall}: {most}");
+        }
+    }
+    #[test]
     fn arrives_and_overshoots_as_configured() {
         let s = Spring::new(15.0, 0.7);
         let peak = (0..2000).map(|i| s.sample(0.0, 0.0, 1.0, i as f32 / 1000.0).0).fold(0.0, f32::max);
@@ -360,7 +376,7 @@ mod tests {
     #[test]
     fn reduced_motion_is_instant() {
         let m = Motion { reduced: true, ..Default::default() };
-        assert!(m.panel().is_none() && m.menu().is_none() && m.content_in().is_zero());
+        assert!(m.panel().is_none() && m.menu(300.0).is_none() && m.content_in().is_zero());
         let mut a = Animated::new(0.0);
         a.go(Instant::now(), 5.0, m.follow());
         assert_eq!(a.value(Instant::now()), 5.0);
@@ -384,7 +400,7 @@ mod tests {
     #[test]
     fn calm_never_overshoots() {
         let m = Motion { style: Style::Calm, ..Default::default() };
-        for w in [m.panel().unwrap(), m.menu().unwrap(), Motion { style: Style::Calm, ..Default::default() }.retreat().unwrap().into()] {
+        for w in [m.panel().unwrap(), m.menu(300.0).unwrap(), Motion { style: Style::Calm, ..Default::default() }.retreat().unwrap().into()] {
             assert!([w.x, w.y, w.w, w.h, w.r].iter().all(|s| s.overshoot() == 0.0));
         }
         assert_eq!(m.rise().unwrap().overshoot(), 0.0);

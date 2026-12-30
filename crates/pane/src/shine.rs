@@ -48,7 +48,7 @@ fn compositor() -> Result<Compositor> {
             return Ok(c.clone());
         }
         queue()?;
-        let new = Compositor::new()?;
+        let new = crate::timed("shine: compositor", Compositor::new)?;
         *c.borrow_mut() = Some(new.clone());
         Ok(new)
     })
@@ -189,7 +189,15 @@ fn make(h: HWND, dpi: u32, liquid: bool) -> Result<Piece> {
         }
         rim.Shapes()?.Append(&line(width, &g.cast()?)?)?;
     }
-    edge.Children()?.InsertAtTop(&rim)?;
+    // Windows works out shapes anew for every picture in which anything near them changes, so that whatever opened above a
+    // folder window had half the pictures. A picture of them is kept as it is; the corners in it are only smooth when asked for.
+    rim.SetBorderMode(CompositionBorderMode::Soft)?;
+    let drawn = c.CreateVisualSurface()?;
+    drawn.SetSourceVisual(&rim)?;
+    drawn.StartAnimation(h!("SourceSize"), &expr(all)?)?;
+    let drawn = c.CreateSurfaceBrushWithSurface(&drawn)?;
+    drawn.SetStretch(CompositionStretch::Fill)?;
+    sheet(&edge, all, &drawn.cast()?)?;
     below.SetRoot(&ground)?;
     over.SetRoot(&edge)?;
     say!("light for {h:?} at {dpi}");

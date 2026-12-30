@@ -1,21 +1,31 @@
 //! Right-click menus.
+use crate::called::{Called, Row, MORE};
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_compose::Bitmap;
 use smooth_core::i18n::tr;
-use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use smooth_core::{rect, Rect};
+use std::rc::Rc;
 
+#[derive(Clone, Default)]
 struct Item {
     glyph: char,
+    /// A picture of its own, for entries of other programs.
+    pic: Option<Rc<Bitmap>>,
     label: String,
     act: Act,
     bad: bool,
+    off: bool,
 }
-const ROW: f32 = 34.0;
+const ROW: f32 = 36.0;
 const GAP: f32 = 9.0;
+/// The round buttons at the top: how large, and how much room with what they are called.
+const ROUND: f32 = 40.0;
+const TOP: f32 = 66.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
 /// Leaves the place of the icon empty.
@@ -30,9 +40,46 @@ pub fn question(st: &State, id: &str) -> String {
     tr("Uninstall {}?").replace("{}", &name)
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, ..Default::default() });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, ..Default::default() });
     match m {
+        Menu::Shell(turn) => {
+            let Some(c) = st.called.as_ref().filter(|c| c.turn == *turn) else { return vec![] };
+            let mut v: Vec<Option<Item>> = c.plan.main.iter().map(|n| n.map(|n| entry(&c.all[n]))).collect();
+            // What Explorer says about it is always the last one.
+            let last =
+                if v.iter().rev().take(2).map(Option::is_some).eq([true, false]) && c.plan.main.last().is_some_and(|n| n.is_some_and(|n| c.all[n].0.verb == "properties")) { v.pop() } else { None };
+            if last.is_none() && !v.is_empty() {
+                v.push(None);
+            }
+            if c.desktop {
+                v.push(i(g::SETTINGS, "MyShell settings", Act::Open(What::Settings(Page::General))));
+            }
+            v.push(i(g::MORE, "More options", Act::Under(MORE)));
+            if let Some(l) = last {
+                v.extend([None, l]);
+            }
+            v
+        }
+        Menu::Under(turn, sub) => {
+            let Some(c) = st.called.as_ref().filter(|c| c.turn == *turn) else { return vec![] };
+            let mut v = vec![];
+            if c.path.len() > 1 {
+                v = vec![i(g::LEFT, "Back", Act::UnderBack), None];
+            }
+            let all: Vec<_> = c.behind(*sub).into_iter().map(|r| r.map(entry)).collect();
+            if all.is_empty() && *sub != MORE {
+                v.push(Some(Item { label: "Nothing here".into(), off: true, ..Default::default() }));
+            }
+            v.extend(all);
+            if *sub == MORE {
+                if v.last().is_some_and(Option::is_some) {
+                    v.push(None);
+                }
+                v.push(i(g::WINDOW, "Windows menu", Act::Entry(0)));
+            }
+            v
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -80,7 +127,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), ..Default::default() };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -172,20 +219,112 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     }
 }
 
+/// An entry as Explorer has told it.
+fn entry((e, pic): &Row) -> Item {
+    let glyph = if e.ticked { g::CHECK } else { sign(&e.verb).unwrap_or(NONE) };
+    Item { glyph, pic: pic.clone().filter(|_| glyph == NONE), label: e.label.clone(), act: if e.sub != 0 { Act::Under(e.sub) } else { Act::Entry(e.id) }, bad: e.verb == "delete", off: e.off }
+}
+/// Our own signs for what Windows calls the same in all languages.
+fn sign(verb: &str) -> Option<char> {
+    Some(match verb {
+        "open" | "opencontaining" => g::OPEN,
+        "opennewtab" => g::ADD,
+        "opennewwindow" => g::OUT,
+        "openas" => g::APPS,
+        "edit" => g::EDIT,
+        "print" => g::PRINT,
+        "runas" | "runasuser" => g::SHIELD,
+        "cut" => g::CUT,
+        "copy" => g::COPY,
+        "paste" => g::PASTE,
+        "pastelink" | "link" => g::LINK,
+        "copyaspath" => g::TEXT,
+        "delete" => g::DELETE,
+        "rename" => g::RENAME,
+        "properties" => g::INFO,
+        "view" => g::EYE,
+        "arrange" => g::SORT,
+        "groupby" => g::SPACES,
+        "refresh" => g::REFRESH,
+        "undo" => g::UNDO,
+        "redo" => g::REDO,
+        "new" => g::ADD,
+        "newfolder" => g::FOLDER,
+        "display" => g::SCREEN,
+        "personalize" => g::PALETTE,
+        "pintohome" | "pintostartscreen" | "taskbarpin" => g::PIN,
+        "unpinfromhome" | "unpinfromstartscreen" | "taskbarunpin" => g::UNPIN,
+        "pintohomefile" => g::STAR,
+        "windows.modernshare" | "windows.share" => g::SHARE,
+        "previousversions" => g::PAST,
+        "viewcustomwizard" => g::BRUSH,
+        _ => return None,
+    })
+}
+/// Explorer's menus have no end, but the screen has one. What does not fit is in its own menu.
+fn fit(mut v: Vec<Option<Item>>, m: &Menu, room: f32) -> Vec<Option<Item>> {
+    if !matches!(m, Menu::Shell(_) | Menu::Under(..)) || tall(&v) <= room {
+        return v;
+    }
+    while !v.is_empty() && tall(&v) + GAP + ROW > room {
+        v.pop();
+    }
+    if v.last().is_some_and(Option::is_some) {
+        v.push(None);
+    }
+    v.push(Some(Item { glyph: g::WINDOW, label: "Windows menu".into(), act: Act::Entry(0), ..Default::default() }));
+    v
+}
+fn tall(v: &[Option<Item>]) -> f32 {
+    v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum()
+}
+/// The round buttons at the top.
+fn round(st: &State, m: &Menu) -> Vec<Item> {
+    let mine = |c: &&Called| matches!(m, Menu::Shell(t) if c.turn == *t);
+    st.called.as_ref().filter(mine).map_or(vec![], |c| c.plan.round.iter().map(|n| entry(&c.all[*n])).collect())
+}
+
+fn shown(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
+    let above = if round(st, m).is_empty() { 0.0 } else { TOP + GAP };
+    fit(items(st, ctx.monitor, m), m, ctx.h - 40.0 - above)
+}
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
-    let v = items(st, ctx.monitor, m);
-    let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
-    let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    let v = shown(st, ctx, m);
+    let wide = |i: &Item| {
+        let w = sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 500 }, None).0;
+        w + if i.glyph == QUESTION { -28.0 } else { 0.0 } + if matches!(i.act, Act::Under(_)) { 22.0 } else { 0.0 }
+    };
+    let top = round(st, m).len();
+    let least = if matches!(m, Menu::Shell(_)) { 167.0_f32.max(top as f32 * 54.0 - 54.0) } else { 120.0 };
+    let w = v.iter().flatten().map(wide).fold(least, f32::max).min(320.0);
+    let above = if top > 0 { TOP + GAP } else { 0.0 };
+    (w.ceil() + 68.0, tall(&v) + 14.0 + above)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
-    for i in items(ui.st, ui.ctx.monitor, m) {
+    let line = |ui: &Ui, r: Rect| ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
+    let top = round(ui.st, m);
+    if !top.is_empty() {
+        let r = a.cut_top(TOP);
+        let w = r.w / top.len() as f32;
+        for (n, i) in top.into_iter().enumerate() {
+            let q = rect(r.x + n as f32 * w, r.y, w, r.h);
+            let b = rect(q.cx() - ROUND / 2.0, q.y + 5.0, ROUND, ROUND);
+            let col = if i.bad { c.bad } else { c.text };
+            ui.p.fill(b, ROUND / 2.0, if i.bad { c.bad.alpha(0.14) } else { c.card });
+            ui.p.icon(i.glyph, b, 16.0, col);
+            ui.center(&i.label, rect(q.x, b.bottom() + 3.0, q.w, 15.0), 10.5, 500, if i.bad { c.bad } else { c.dim });
+            ui.spot(b, &i.label, ROUND / 2.0, i.act);
+        }
+        line(ui, a.cut_top(GAP));
+    }
+    // The way to the menu that is open next to this one stays marked.
+    let way = ui.st.called.as_ref().filter(|_| matches!(m, Menu::Shell(_))).and_then(|c| c.path.first().copied());
+    for i in shown(ui.st, ui.ctx, m) {
         let Some(i) = i else {
-            let r = a.cut_top(GAP);
-            ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
+            line(ui, a.cut_top(GAP));
             continue;
         };
         let r = a.cut_top(ROW);
@@ -193,14 +332,47 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
-        ui.spot(r, &i.label, 11.0, i.act);
+        let under = matches!(i.act, Act::Under(_));
+        if matches!((&i.act, way), (Act::Under(s), Some(w)) if *s == w) {
+            ui.p.fill(r, 11.0, c.card);
+        }
+        if !i.off {
+            ui.spot(r, &i.label, 11.0, i.act);
+        }
         let mut q = r.inset(11.0, 0.0);
-        let col = if i.bad { c.bad } else { c.text };
+        let (col, dim) = if i.off {
+            (c.faint, c.faint)
+        } else if i.bad {
+            (c.bad, c.bad)
+        } else {
+            (c.text, c.dim)
+        };
         let place = q.cut_left(16.0);
-        if i.glyph != NONE {
-            ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
+        match &i.pic {
+            Some(b) => ui.p.image_fit(b, place.center(16.0, 16.0), if i.off { 0.4 } else { 1.0 }),
+            None if i.glyph != NONE => ui.p.icon(i.glyph, place, 15.0, dim),
+            None => {}
         }
         q.cut_left(12.0);
-        ui.text(&i.label, q, 13.0, 400, col);
+        if under {
+            ui.p.icon(g::RIGHT, q.cut_right(14.0), 13.0, c.dim);
+        }
+        ui.text(&i.label, q, 13.0, 500, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_menu_never_leaves_the_screen() {
+        let of = |n: usize| (0..n).map(|k| Some(Item { label: k.to_string(), ..Default::default() })).collect::<Vec<_>>();
+        let m = Menu::Under(1, 2);
+        assert_eq!(fit(of(5), &m, 300.0).len(), 5);
+        let v = fit(of(90), &m, 500.0);
+        assert!(tall(&v) <= 500.0 && v.len() > 10);
+        assert!(matches!(v.last(), Some(Some(Item { act: Act::Entry(0), .. }))));
+        assert!(v[v.len() - 2].is_none());
+        assert_eq!(fit(of(90), &Menu::Bar, 500.0).len(), 90);
     }
 }

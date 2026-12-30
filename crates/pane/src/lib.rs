@@ -8,6 +8,7 @@
 #![allow(clippy::missing_safety_doc, non_snake_case)]
 mod frame;
 mod links;
+mod menu;
 mod paint;
 mod shine;
 mod toolbar;
@@ -25,6 +26,20 @@ pub static SELF: AtomicIsize = AtomicIsize::new(0);
 #[macro_export]
 macro_rules! say {
     ($($t:tt)*) => { if cfg!(feature = "log") { $crate::write(&format!($($t)*)) } };
+}
+/// How long this takes, for development.
+pub fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
+    if !cfg!(feature = "times") {
+        return f();
+    }
+    use std::io::Write;
+    static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let (zero, t) = (*FIRST.get_or_init(std::time::Instant::now), std::time::Instant::now());
+    let r = f();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("myshell-pane-times.log")) {
+        let _ = writeln!(f, "{} {:?} at {} took {:.1} {what}", std::process::id(), std::thread::current().id(), (t - zero).as_millis(), t.elapsed().as_secs_f32() * 1000.0);
+    }
+    r
 }
 pub fn write(s: &str) {
     use std::io::Write;
@@ -52,6 +67,9 @@ unsafe extern "system" fn pane_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
             if m.message >= 0xc000 && m.message == RegisterWindowMessageW(w!("MyShellPane")) {
                 order(m.hwnd, m.wParam.0);
             }
+            if m.message >= 0xc000 && m.message == RegisterWindowMessageW(w!("MyShellMenus")) && stay() {
+                menu::listen(m.hwnd, m.wParam.0 as isize);
+            }
         }
     }
     CallNextHookEx(None, code, w, l)
@@ -59,18 +77,30 @@ unsafe extern "system" fn pane_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
 
 /// `look`: 0 takes the glass away; else the tint as 0xAABBGGRR, whose alpha is at least 1, bit 32 for frosted and bit 33 for liquid glass.
 unsafe fn order(h: HWND, look: usize) {
-    let mut name = [0u16; 32];
-    let n = GetClassNameW(h, &mut name) as usize;
-    let class = if cfg!(feature = "log") { w!("MyShellPaneTest") } else { w!("CabinetWClass") };
-    if name.get(..n) != Some(class.as_wide()) {
+    if look != 0 && !stay() {
         return;
     }
-    if look != 0 {
-        // From now on it stays loaded: its functions may be on the way at any time.
-        let mut me = HMODULE::default();
-        if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, PCWSTR(order as *const () as *const u16), &mut me).is_err() {
-            return;
-        }
+    if folder(h) {
+        frame::set(h, look);
+    } else if desktop(h) {
+        frame::next(look);
     }
-    frame::set(h, look);
+}
+fn class(h: HWND) -> String {
+    let mut name = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut name) } as usize;
+    String::from_utf16_lossy(name.get(..n).unwrap_or(&[]))
+}
+/// A folder window.
+pub fn folder(h: HWND) -> bool {
+    class(h) == if cfg!(feature = "log") { "MyShellPaneTest" } else { "CabinetWClass" }
+}
+/// The desktop never becomes glass, but the folders that are opened from it belong to the same Explorer.
+fn desktop(h: HWND) -> bool {
+    matches!(class(h).as_str(), "Progman" | "WorkerW")
+}
+/// From now on it stays loaded: its functions may be on the way at any time.
+unsafe fn stay() -> bool {
+    let mut me = HMODULE::default();
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, PCWSTR(order as *const () as *const u16), &mut me).is_ok()
 }

@@ -219,7 +219,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 t.note = n;
             }
             (st.code, st.shot) = (None, None);
-            st.kept = Some(Kept { toast: t.clone(), at: Instant::now() });
+            st.kept = Some(Kept { toast: t.clone() });
             let glance = name.starts_with("glance");
             (st.peek, st.glance) = (Some(t.clone()), Some(t));
             if name.starts_with("kept") {
@@ -356,7 +356,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.look.picture = r"C:\Windows\Web\Wallpaper\Windows\img0.jpg".into();
             What::Home
         }
-        "unread" | "handed" | "windows-unread" | "closed-unread" | "bar-unread" => {
+        "unread" | "handed" | "windows-unread" | "closed-unread" | "bar-unread" | "bar-news" | "bar-kept" => {
             (st.code, st.shot) = (None, None);
             st.notes[0].reply = Some(smooth_core::toast::Reply { input: "box".into(), hint: "Type a reply".into(), arguments: String::new() });
             st.notes[0].earlier = vec!["Hello!".into(), "I have the prints from last week, all twelve of them, and the big one turned out really well".into()];
@@ -374,7 +374,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.hand(&n, "Yes, see you at noon".into(), n.at);
                     What::Unread
                 }
-                "bar-unread" => return Some(vec![]),
+                "bar-unread" | "bar-news" | "bar-kept" => {
+                    let t = Toast { note: st.notes[0].clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender, full: String::new() };
+                    if name != "bar-unread" {
+                        use smooth_core::lyrics::{Line, Lyrics};
+                        st.cfg.bar.order = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Search, Island::Pill, Island::Apps, Island::Ai, Island::Status];
+                        (st.cfg.tools.lyrics, st.cfg.tools.lyrics_pill) = (true, true);
+                        st.lyrics.song = st.track.as_ref().map(|t| (t.title.clone(), t.artist.clone())).unwrap_or_default();
+                        st.lyrics.now = Lyrics::Timed(vec![Line { at: 0.0, text: "The words of the song stay here".into(), ..Default::default() }]);
+                    }
+                    match name {
+                        "bar-news" => st.toast = Some(t),
+                        "bar-kept" => st.kept = Some(Kept { toast: t }),
+                        _ => (),
+                    }
+                    return Some(vec![]);
+                }
                 "windows-unread" => {
                     st.owner.insert(401, "MSEdge".into());
                     st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights".into(), aumid: "MSEdge".into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
@@ -477,6 +492,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-file" | "menu-desktop" | "menu-more" => {
+            st.called = Some(called(name == "menu-desktop"));
+            What::Menu(if name == "menu-more" { Menu::Under(1, crate::called::MORE) } else { Menu::Shell(1) })
+        }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -744,6 +763,25 @@ fn new_version(newer: bool) -> Update {
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
     let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
+}
+
+/// What Explorer could have sent.
+fn called(desktop: bool) -> crate::called::Called {
+    use smooth_core::entries::{Entry, Icon, Sheet};
+    let disc = || {
+        let px = (0..256).flat_map(|i| if (i % 16 - 8i32).pow(2) + (i / 16 - 8i32).pow(2) < 52 { [60, 150, 250, 255] } else { [0; 4] }).collect();
+        Icon { w: 16, h: 16, px }
+    };
+    const FILE: &str = "Open:open|Edit:edit|Print:print|>*Pack|Open with...:openas|Copy as path:copyaspath|Share:windows.modernshare|Restore previous versions:previousversions|-|>Send to|-|Cut:cut|Copy:copy|-|Create shortcut:link|Delete:delete|Rename:rename|-|Properties:properties";
+    const DESKTOP: &str = ">View:view|>Sort by:arrange|>Group by:groupby|Refresh:refresh|-|!Paste:paste|-|>New:new|-|Display settings:display|Personalize:personalize";
+    let one = |(i, s): (usize, &str)| {
+        let (label, verb) = s.trim_start_matches(['>', '*', '!']).split_once(':').unwrap_or((s.trim_start_matches(['>', '*', '!']), ""));
+        let (line, sub) = (s == "-", s.starts_with('>'));
+        let id = if line || sub { 0 } else { i as u32 + 1 };
+        Entry { id, sub: if sub { i as u64 + 1 } else { 0 }, label: label.into(), verb: verb.into(), off: s.starts_with('!'), icon: s.contains('*').then(disc), ..Default::default() }
+    };
+    let all = if desktop { DESKTOP } else { FILE }.split('|').enumerate().map(one).collect();
+    crate::called::Called::new(Sheet { turn: 1, things: !desktop, all, ..Default::default() }, desktop)
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {

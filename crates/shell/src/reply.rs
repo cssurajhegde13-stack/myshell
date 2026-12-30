@@ -26,7 +26,7 @@ pub fn reads(w: &What) -> bool {
 impl App {
     /// Is a panel open where notifications show up, one that does not show them itself?
     fn pill_taken(&self) -> bool {
-        self.panel().is_some_and(|w| grows_from(&self.st, w) == Some(Island::Pill) && !tells(w))
+        self.panel().is_some_and(|w| matches!(grows_from(&self.st, w), Some(Island::Pill | Island::News)) && !tells(w))
     }
     /// Show it now, or as soon as there is room for it.
     pub fn tell(&mut self, n: Note, to: To) {
@@ -37,7 +37,7 @@ impl App {
         let until = Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         let t = Toast { note: n, until, to, full: String::new() };
         if self.st.cfg.alerts.stay && t.message() {
-            self.st.kept = Some(Kept { toast: t.clone(), at: Instant::now() });
+            self.st.kept = Some(Kept { toast: t.clone() });
         }
         self.st.toast = Some(t);
         self.dirty |= topic::NOTES;

@@ -78,6 +78,7 @@ impl App {
     }
     pub fn do_it(&mut self, d: Do) {
         match d {
+            Do::Notes => self.key(smooth_platform::keys::Key::Notifications),
             Do::Tile => self.tile_toggle(),
             Do::Layout(l) => {
                 self.set(|c| c.tools.layout = l);

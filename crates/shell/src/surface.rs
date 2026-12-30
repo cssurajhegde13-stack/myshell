@@ -1295,12 +1295,15 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// Where a menu was called for.
+    born: Option<(f32, f32)>,
 }
 
 impl Surface {
-    /// `anchor`: the point that stays while the glass grows. `opens`: somebody has just called for it.
+    /// `anchor`: the point that stays while the glass grows. `opens`: somebody has just called for it. `born`: where a menu
+    /// was called for.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32), opens: bool) -> Result<Surface> {
+    pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32), opens: bool, born: Option<(f32, f32)>) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
         if matches!(what, What::Menu(_)) {
             glass.over()?;
@@ -1309,9 +1312,14 @@ impl Surface {
         glass.style(style, &cx.st.pal)?;
         glass.dye(cx.st.ink(what).tint, Duration::ZERO)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, born };
         s.glass.move_to(s.shape(cx, r), None)?;
-        let entry = if opens { s.entry(cx, 25.0, 1.0) } else { None };
+        let entry = match what {
+            _ if !opens => None,
+            // The glass has to be there first, and nobody wants to wait for the last entry.
+            What::Menu(_) => s.entry(cx, 60.0, 0.6),
+            _ => s.entry(cx, 25.0, 1.0),
+        };
         s.page.paint(cx, &s.glass, what, r, false, entry)?;
         Ok(s)
     }
@@ -1320,21 +1328,46 @@ impl Surface {
         if cx.motion.reduced || !views::parted(&self.what) {
             return None;
         }
+        if let (What::Menu(_), Some((_, y))) = (&self.what, self.born) {
+            // Out of the point that was clicked, wherever the bar is.
+            let down = y < self.rect.cy();
+            return Some(Entry { side: if down { Side::Top } else { Side::Bottom }, from: if down { -1.0 } else { 1.0 }, lead, pace, line: 0.0 });
+        }
         let bottom = cx.st.cfg.bar.edge == Edge::Bottom;
         // What was found begins next to what was typed.
         let down = views::reads_down(cx.st, &self.what) || !bottom;
         let middle = crate::overlay::in_the_middle(&self.what);
         Some(Entry { side: if down { Side::Top } else { Side::Bottom }, from: if bottom || middle { 1.0 } else { -1.0 }, lead, pace, line: 0.0 })
     }
-    /// A menu opens out of the point that was clicked.
-    pub fn unfold(&self, cx: &Cx, x: f32, y: f32) -> Result<()> {
+    /// A menu opens out of the point that was clicked. Its entries stand still: the glass only uncovers them.
+    pub fn unfold(&self, cx: &Cx) -> Result<()> {
         self.glass.show()?;
-        let Some(ways) = cx.motion.menu() else { return Ok(()) };
-        let dot = px(rect(x - 28.0, y - 28.0, 56.0, 56.0), cx.scale);
-        self.glass.move_to(Shape { rect: dot, radius: 90.0 * cx.scale }, None)?;
+        let Some(ways) = cx.motion.menu(self.rect.h) else { return Ok(()) };
+        self.glass.move_to(Shape { rect: px(self.seed(21.0, 30.0), cx.scale), radius: 90.0 * cx.scale }, None)?;
         self.glass.move_to(self.shape(cx, self.rect), Some(ways))?;
-        fade(&self.glass.root, Some(0.0), 1.0, cx.motion.cue(50.0), Duration::ZERO)?;
-        self.page.arrive(cx, 65.0, 65.0)
+        self.still(cx)?;
+        fade(&self.glass.root, Some(0.0), 1.0, cx.motion.cue(40.0), Duration::ZERO)
+    }
+    /// And runs together again at the same point.
+    pub fn fold(&self, cx: &Cx) -> Result<()> {
+        let Some(ways) = cx.motion.fold() else { return self.glass.hide() };
+        let end = Shape { rect: px(self.seed(14.0, 14.0), cx.scale), radius: 7.0 * cx.scale };
+        self.still(cx)?;
+        self.page.leave(cx.motion.cue(90.0))?;
+        self.glass.shrink(end, ways, cx.motion.cue(270.0), cx.motion.cue(80.0))
+    }
+    /// The corner next to where it was called for, as a box of this size.
+    fn seed(&self, w: f32, h: f32) -> Rect {
+        let (r, (x, y)) = (self.rect, self.born.unwrap_or((self.rect.x, self.rect.y)));
+        rect(x.clamp(r.x, (r.right() - w).max(r.x)), y.clamp(r.y, (r.bottom() - h).max(r.y)), w, h)
+    }
+    fn still(&self, cx: &Cx) -> Result<()> {
+        let r = px(self.rect, cx.scale);
+        for v in [&self.page.root, &self.page.above] {
+            v.StopAnimation(h!("Offset"))?;
+            v.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+        }
+        Ok(())
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }

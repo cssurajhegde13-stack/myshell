@@ -158,8 +158,8 @@ pub struct Shape {
     pub radius: f32,
 }
 
-/// The pictures it is made of, the pixels of a unit of the interface, what takes one in, and what shows it.
-type Lens = (Rc<Both>, f32, CompositionVisualSurface, Rc<Visual>);
+/// The pictures it is made of, the pixels of a unit of the interface, all that takes one in, and what shows it.
+type Lens = (Rc<Both>, f32, Vec<CompositionVisualSurface>, Rc<Visual>);
 
 pub struct Glass {
     gfx: Rc<Gfx>,
@@ -290,8 +290,10 @@ impl Glass {
     /// Which of the two pictures liquid glass is made of: that of the bar, or that of what lies over the windows.
     pub fn high(&self, on: bool) -> Result<()> {
         if self.high.replace(on) != on {
-            if let Some((b, _, picture, _)) = &*self.lens.borrow() {
-                picture.SetSourceVisual(if on { &b.high.visual } else { &b.low.visual })?;
+            if let Some((b, _, pictures, _)) = &*self.lens.borrow() {
+                for p in pictures {
+                    p.SetSourceVisual(if on { &b.high.visual } else { &b.low.visual })?;
+                }
             }
         }
         Ok(())
@@ -433,14 +435,14 @@ impl Glass {
         }
         let Some(b) = b else { return Ok(()) };
         let from = if self.high.get() { &b.high } else { &b.low };
-        let (v, picture) = crate::liquid::lens(&self.gfx.compositor, &|e| self.expr(e), from, k, None)?;
+        let (v, pictures) = crate::liquid::lens(&self.gfx.compositor, &|e| self.expr(e), from, k, None)?;
         let v: Rc<Visual> = Rc::new(v.cast()?);
         self.fills(&v)?;
         v.StartAnimation(h!("Opacity"), &self.expr(h!("s.look"))?)?;
         v.SetIsVisible(!self.gfx.shut.get())?;
         kids.InsertAbove(&*v, &self.backdrop)?;
         self.gfx.lenses.borrow_mut().push(Rc::downgrade(&v));
-        self.lens.replace(Some((b.clone(), k, picture, v)));
+        self.lens.replace(Some((b.clone(), k, pictures, v)));
         Ok(())
     }
     /// As large as the glass, and where it is.
@@ -746,6 +748,16 @@ impl Glass {
             slide(&self.root, n, v, time)?;
         }
         Ok(())
+    }
+    /// Run together into `end`, and be gone: seen in full for `time`, and then fading for `out`.
+    pub fn shrink(&self, end: Shape, ways: Ways, time: Duration, out: Duration) -> Result<()> {
+        if !self.visible() {
+            return self.hide();
+        }
+        self.move_to(end, Some(ways))?;
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time + out));
+        fade(&self.root, None, 0.0, out, time)
     }
     /// Fade and scale in from the point nearest its owner.
     pub fn pop_in(&self, from: (f32, f32), time: Duration) -> Result<()> {

@@ -8,7 +8,6 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
-use smooth_core::since::Since;
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -85,6 +84,10 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// The one of Explorer with this number, see `State::called`.
+    Shell(u32),
+    /// What opens from it.
+    Under(u32, u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,6 +217,8 @@ pub enum Do {
     Show(String),
     /// This answer need not be kept any more.
     HandedDrop(usize),
+    /// Open the list of notifications, or close it.
+    Notes,
     /// Windows share the screen, or stop doing so.
     Tile,
     Layout(Layout),
@@ -308,14 +313,20 @@ pub enum Draw {
 }
 
 /// What happens when something is clicked.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub enum Act {
+    #[default]
     None,
     Open(What),
     Toggle(What),
     Close,
     App(String),
     Windows(String),
+    /// An entry of Explorer's menu; 0 opens the one Explorer has itself.
+    Entry(u32),
+    /// The menu behind one of them.
+    Under(u64),
+    UnderBack,
     Launch(String),
     Admin(String),
     NewWindow(String),
@@ -483,7 +494,6 @@ const HANDED: Duration = Duration::from_secs(60 * 60);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kept {
     pub toast: Toast,
-    pub at: Instant,
 }
 /// What can go on for a while, and be newer or older than a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -623,6 +633,8 @@ pub enum Pill {
 }
 
 pub struct State {
+    /// The right-click menu of Explorer.
+    pub called: Option<crate::called::Called>,
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
@@ -688,8 +700,8 @@ pub struct State {
     /// The one that is being read.
     pub peek: Option<Toast>,
     pub glance: Option<Toast>,
-    /// Since when everything else goes on.
-    pub since: Since<Doing>,
+    /// The open panel belongs to the message that has a place of its own.
+    pub beside: bool,
     pub answering: Option<Answering>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -774,6 +786,7 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            called: None,
             pal: cfg.look.palette(true, accent),
             bar_pal: cfg.bar_palette(true, accent),
             cfg,
@@ -824,7 +837,7 @@ impl State {
             handed: vec![],
             peek: None,
             glance: None,
-            since: Default::default(),
+            beside: false,
             answering: None,
             code: None,
             shot: None,
@@ -1030,7 +1043,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.apart());
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -1043,9 +1056,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if let Some(k) = &self.kept {
-            // Whatever came last.
-            self.doing().find(|d| self.since.after(&d.0, k.at)).map_or(Pill::Toast, |d| d.1)
+        } else if self.kept.is_some() && !self.apart() {
+            Pill::Toast
         } else if let Some((_, p)) = self.doing().next() {
             p
         } else if self.track.is_some() && self.stopped.is_none() {
@@ -1053,6 +1065,30 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    /// Has the pill something to show that a message must not cover?
+    pub fn busy(&self) -> bool {
+        self.doing().next().is_some() || self.track.is_some() && self.stopped.is_none()
+    }
+    /// Does the message have a place of its own, next to the pill?
+    pub fn apart(&self) -> bool {
+        self.beside || self.busy() && self.telling()
+    }
+    /// Is there a message to show, new or not?
+    pub fn telling(&self) -> bool {
+        self.news().is_some() || self.kept.is_some()
+    }
+    /// How many messages wait, if that is to be shown.
+    pub fn count(&self) -> usize {
+        if self.cfg.bar.counts {
+            self.waiting().values().sum()
+        } else {
+            0
+        }
+    }
+    /// Is there something next to the pill: a message, or only how many wait?
+    pub fn aside(&self) -> bool {
+        self.apart() || !self.telling() && self.count() > 0
     }
     /// What is going on, the most important first.
     pub fn doing(&self) -> impl Iterator<Item = (Doing, Pill)> + '_ {
@@ -1127,31 +1163,24 @@ impl State {
 mod tests {
     use super::*;
     #[test]
-    fn the_latest_message_stays_until_something_newer_begins() {
+    fn a_message_does_not_cover_what_goes_on() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let look = |st: &mut State| {
-            std::thread::sleep(Duration::from_millis(2));
-            let on: Vec<_> = st.doing().map(|d| d.0).collect();
-            st.since.look(on, Instant::now());
-        };
         st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
-        look(&mut st);
-        assert_eq!(st.pill(), Pill::Timer);
-        std::thread::sleep(Duration::from_millis(2));
+        assert!(st.pill() == Pill::Timer && !st.apart());
         let note = os::notify::Note { id: 5, app: "Chat".into(), aumid: "chat".into(), title: "A".into(), body: "B".into(), earlier: vec![], unread: 0, at: 0, face: None, link: None, reply: None };
         let toast = Toast { note, until: Instant::now(), to: To::Sender, full: String::new() };
-        st.kept = Some(Kept { toast: toast.clone(), at: Instant::now() });
-        look(&mut st);
-        // The timer was there before. That the news is over changes nothing.
-        assert!(st.pill() == Pill::Toast && st.news().is_none() && st.told() == Some(&toast));
-        st.desk.watch.since = Some(Instant::now());
-        look(&mut st);
-        assert_eq!(st.pill(), Pill::Watch);
-        st.desk.watch.since = None;
-        look(&mut st);
-        assert_eq!(st.pill(), Pill::Toast);
+        st.kept = Some(Kept { toast: toast.clone() });
+        // Both are there, whether the message is new or stays.
+        assert!(st.pill() == Pill::Timer && st.apart() && st.news().is_none() && st.told() == Some(&toast));
+        st.toast = Some(Toast { until: Instant::now() + Duration::from_secs(60), ..toast.clone() });
+        assert!(st.pill() == Pill::Timer && st.apart());
+        // With nothing else to show, the pill has room for it.
+        st.timer = None;
+        assert!(st.pill() == Pill::Toast && !st.apart());
+        st.toast = None;
+        assert!(st.pill() == Pill::Toast && !st.apart());
         st.kept = None;
-        assert_eq!(st.pill(), Pill::Timer);
+        assert!(st.pill() == Pill::Idle && !st.apart());
         assert!(toast.message() && !Toast { note: os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), ..toast.note.clone() }, ..toast }.message());
     }
     #[test]
@@ -1187,12 +1216,12 @@ mod tests {
         let ids = |st: &State, app| st.unread_of(app).iter().map(|t| t.note.id).collect::<Vec<_>>();
         assert_eq!((ids(&st, None), ids(&st, Some("chat")), ids(&st, Some("x"))), (vec![1, 2, 3], vec![1, 3], vec![]));
         // The one in the pill is not told twice, a letter is only there, and a word of our own is no message.
-        st.kept = Some(Kept { toast: toast(&st.notes[0], To::Sender), at: Instant::now() });
+        st.kept = Some(Kept { toast: toast(&st.notes[0], To::Sender) });
         assert_eq!(ids(&st, None), [1, 2, 3]);
-        st.kept = Some(Kept { toast: toast(&note(0, "mail"), To::Mail(7)), at: Instant::now() });
+        st.kept = Some(Kept { toast: toast(&note(0, "mail"), To::Mail(7)) });
         assert_eq!(ids(&st, None), [0, 1, 2, 3]);
         let own = os::notify::Note { aumid: String::new(), app: smooth_core::APP.into(), ..note(0, "") };
-        st.kept = Some(Kept { toast: toast(&own, To::Sender), at: Instant::now() });
+        st.kept = Some(Kept { toast: toast(&own, To::Sender) });
         assert_eq!(ids(&st, None), [1, 2, 3]);
     }
     #[test]

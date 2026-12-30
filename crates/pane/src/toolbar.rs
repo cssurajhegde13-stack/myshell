@@ -133,7 +133,7 @@ impl ICallback_Impl for Watcher_Impl {
             }
         }
         if hit && ON.load(Relaxed) {
-            background(e.handle, if page { TINT.load(Relaxed) } else { 0 });
+            crate::timed("background", || background(e.handle, if page { TINT.load(Relaxed) } else { 0 }));
         }
         S_OK
     }
@@ -175,7 +175,7 @@ impl IObjectWithSite_Impl for Site_Impl {
         let _ = std::thread::Builder::new().spawn(move || {
             let tree = tree;
             let w: ICallback2 = Watcher { kinds: Mutex::default() }.into();
-            let r = unsafe { tree.0.AdviseVisualTreeChange(w.as_raw()) };
+            let r = crate::timed("advise", || unsafe { tree.0.AdviseVisualTreeChange(w.as_raw()) });
             say!("advise {r:?}");
             // It is wanted as long as Explorer runs.
             std::mem::forget(w);

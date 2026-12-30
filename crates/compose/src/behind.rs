@@ -3,6 +3,7 @@
 //! by name, so every step may fail; then there is no such picture and the glass is made without.
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -101,10 +102,39 @@ pub struct Ask {
     screen: (i32, i32, i32, i32),
     /// Where on the desktop somebody looks through it.
     places: Arc<Mutex<Vec<RECT>>>,
+    /// What was found the last time.
+    last: Arc<Mutex<Last>>,
 }
 impl PartialEq for Ask {
     fn eq(&self, o: &Ask) -> bool {
         (self.id, &self.without, self.under, self.screen) == (o.id, &o.without, o.under, o.screen)
+    }
+}
+
+/// A window that can be seen through the glass, and where it is.
+type Shown = (isize, [i32; 4]);
+/// A new picture makes Windows draw every lens again, which takes as long as several pictures of the screen. So there is
+/// none if nothing behind the glass has changed, as when a menu opens in front of it.
+#[derive(Debug, Default)]
+struct Last {
+    shown: Option<Vec<Shown>>,
+    at: Option<Instant>,
+    /// It was looked at once more when all was quiet: Windows may not have been done the first time.
+    sure: bool,
+}
+/// By then Windows has a window where it says it is.
+const DONE: Duration = Duration::from_millis(60);
+impl Last {
+    /// Whether a new picture is needed.
+    fn differs(&mut self, shown: Vec<Shown>, now: Instant) -> bool {
+        if self.shown.as_ref() != Some(&shown) {
+            *self = Last { shown: Some(shown), at: Some(now), sure: false };
+            return true;
+        }
+        !self.sure && self.at.is_some_and(|t| now - t >= DONE) && {
+            self.sure = true;
+            true
+        }
     }
 }
 
@@ -177,12 +207,23 @@ impl Ask {
         let after = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDNEXT) }.ok().filter(|h| !h.is_invalid());
         let first = unsafe { GetTopWindow(None) }.ok();
         let others: Vec<HWND> = std::iter::successors(first, after).take(4000).filter(|h| unsafe { IsWindowVisible(*h) }.as_bool() && !without.contains(h)).collect();
-        let shown = seen(&places, others.iter().map(|h| place(*h)));
+        let at: Vec<_> = others.iter().map(|h| place(*h)).collect();
+        let shown = seen(&places, at.iter().copied());
+        let now = others.iter().zip(&at).zip(&shown).filter(|(_, s)| **s);
+        let now = now.filter_map(|((h, p), _)| p.map(|(r, _)| (h.0 as isize, [r.left, r.top, r.right, r.bottom]))).collect();
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if !last.differs(now, Instant::now()) {
+            return true;
+        }
         without.extend(others.iter().zip(shown).filter(|(_, s)| !s).map(|(h, _)| *h));
         let (from, size) = (RECT { left: x, top: y, right: x + w, bottom: y + h }, SIZE { cx: w, cy: h });
         unsafe {
             let update = std::mem::transmute::<unsafe extern "system" fn() -> isize, Update>(update);
-            update(self.id, std::ptr::null(), 0, without.as_ptr(), without.len() as u32, &from, &size, 1).is_ok()
+            let fine = update(self.id, std::ptr::null(), 0, without.as_ptr(), without.len() as u32, &from, &size, 1).is_ok();
+            if !fine {
+                *last = Last::default();
+            }
+            fine
         }
     }
 }
@@ -222,7 +263,7 @@ impl Behind {
             }
             let v = IUnknown::from_raw(v);
             let whole = RECT { left: screen.0, top: screen.1, right: screen.0 + screen.2, bottom: screen.1 + screen.3 };
-            let ask = Ask { id, without, under, screen, places: Arc::new(Mutex::new(vec![whole])) };
+            let ask = Ask { id, without, under, screen, places: Arc::new(Mutex::new(vec![whole])), last: Default::default() };
             let made = (|| -> Result<Visual> {
                 let host = dev.CreateVisual()?;
                 // The windows, then the desktop under them.
@@ -296,6 +337,18 @@ fn build() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_what_changed_behind_the_glass_makes_a_new_picture() {
+        let (mut l, t) = (Last::default(), Instant::now());
+        let ms = |n| t + Duration::from_millis(n);
+        let (a, moved) = ((1, [0, 0, 9, 9]), (1, [5, 0, 14, 9]));
+        assert!(l.differs(vec![a], t));
+        assert!(!l.differs(vec![a], ms(10)));
+        // Once more when it is quiet, and then no longer.
+        assert!(l.differs(vec![a], ms(90)) && !l.differs(vec![a], ms(200)) && !l.differs(vec![a], ms(9000)));
+        assert!(l.differs(vec![moved], ms(9001)) && l.differs(vec![(2, a.1), moved], ms(9002)) && l.differs(vec![moved, (2, a.1)], ms(9003)));
+        assert!(l.differs(vec![], ms(9004)));
+    }
     #[test]
     fn only_what_reaches_under_the_glass_counts() {
         let r = |left, top, right, bottom| RECT { left, top, right, bottom };

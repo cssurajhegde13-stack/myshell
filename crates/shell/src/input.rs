@@ -139,7 +139,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && !matches!(i, Island::Pill | Island::News) && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -228,7 +228,7 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
+        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || matches!(s, Slot::Menu | Slot::Sub)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
@@ -253,7 +253,11 @@ impl App {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
         }
-        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, r)| (s.clone(), r));
+        if let (Some(What::Menu(Menu::Shell(_))), Some((_, slot, _))) = (self.shown.menu.as_ref().map(|m| &m.what), hit) {
+            self.over_entry(slot, spot.as_ref().map(|s| &s.0.act), spot.as_ref().map_or(Rect::default(), |s| s.1));
+        }
+        let spot = spot.map(|s| s.0);
         win::cursor(match &spot {
             Some(s) if s.role == Role::Field => win::Shape::Text,
             Some(s) => crate::sketch::shape(&s.act),
@@ -291,7 +295,7 @@ impl App {
         }
         self.hide_tip();
         // The message was closed under the pointer. It opens again once the pointer has been somewhere else.
-        if !matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) {
+        if !matches!(hit, Some((_, Slot::Bar(Island::Pill | Island::News), _))) {
             self.seen_enough = false;
         }
         if message.is_some() {
@@ -305,7 +309,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(|w| crate::overlay::panel_owner(&self.st, w)) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -322,11 +326,15 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if self.shown.panel.is_none() && !self.seen_enough && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.to_peek(&s.0) || self.to_list(&s.0)) {
+        } else if self.shown.panel.is_none()
+            && !self.seen_enough
+            && matches!(hit, Some((_, Slot::Bar(Island::Pill | Island::News), _)))
+            && spot.as_ref().is_some_and(|s| self.to_peek(&s.0) || self.to_list(&s.0))
+        {
             // The buttons of the player only come up now: time to get to them.
             let rest = match self.st.pill() {
                 _ if calling => rest,
-                Pill::Media => 1000,
+                Pill::Media if !self.st.aside() => 1000,
                 _ => 350,
             };
             self.after(Tick::Tip, rest);
@@ -336,7 +344,7 @@ impl App {
     }
     /// Is this the message in the pill, and not a button on it?
     fn to_peek(&self, a: &Act) -> bool {
-        matches!(a, Act::NoteOpen(_) | Act::Do(Do::MailRead(_))) && self.st.pill() == Pill::Toast && self.st.told().is_some_and(Toast::message)
+        matches!(a, Act::NoteOpen(_) | Act::Do(Do::MailRead(_))) && (self.st.apart() || self.st.pill() == Pill::Toast) && self.st.told().is_some_and(Toast::message)
     }
     /// Is there something to see when pointing at the button of an app: its windows, or its messages?
     fn has_more(&self, t: &smooth_core::tasks::Task) -> bool {
@@ -344,7 +352,8 @@ impl App {
     }
     /// Does the pointer on this part of the pill show all messages? One that is in the pill already is shown by itself.
     fn to_list(&self, a: &Act) -> bool {
-        let whole = matches!(a, Act::Toggle(What::Home | What::Tool(_)) | Act::Do(Do::Show(_)));
+        // While the message has a place of its own, that is where they show.
+        let whole = matches!(a, Act::Do(Do::Show(_) | Do::Notes)) || !self.st.aside() && matches!(a, Act::Toggle(What::Home | What::Tool(_)));
         let n = if whole || self.to_peek(a) { self.st.listed(None).len() } else { 0 };
         n > if whole { 0 } else { 1 }
     }
@@ -380,7 +389,7 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
-        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() {
+        if matches!(slot, Slot::Bar(Island::Pill | Island::News)) && self.shown.panel.is_none() {
             if self.to_list(&s.act) {
                 return self.show_unread(mon, r);
             }
@@ -409,7 +418,7 @@ impl App {
         self.hide_tip();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
-        if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
+        if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu | Slot::Sub, _))) {
             self.close_menu();
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
@@ -684,7 +693,7 @@ impl App {
             }
             return;
         }
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
+        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::News | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;
@@ -927,6 +936,8 @@ impl App {
         }
         let searching = self.finds() && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_LEFT | VK_RIGHT if menu && self.called_key(k == VK_LEFT) => return,
+            VK_ESCAPE if self.shown.sub.is_some() => return self.under_back(false),
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
@@ -1004,7 +1015,7 @@ impl App {
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
-        let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
+        let slot = [Slot::Sub, Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
     }
     /// Move the focus along the reading order.

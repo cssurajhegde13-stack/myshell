@@ -71,6 +71,8 @@ pub enum Ev {
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
+    /// Explorer has a menu to show.
+    Called(smooth_core::entries::Sheet),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +262,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize));
                 // This is what gives the window the keyboard.
                 return DefWindowProcW(h, m, w, l);
+            }
+            WM_COPYDATA => {
+                let d = &*(l.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT);
+                // Anyone can send this. It must come from the window it speaks of, and that one must have such menus.
+                if d.dwData == 0x4d53 && !d.lpData.is_null() && smooth_platform::pane::a_view(w.0 as isize).is_some() {
+                    let s = smooth_core::entries::read(std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize));
+                    if let Some(s) = s.filter(|s| s.window == w.0 as u64) {
+                        push(Ev::Called(s));
+                        return LRESULT(1);
+                    }
+                }
             }
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => push(Ev::Settings(w.0 as u32)),

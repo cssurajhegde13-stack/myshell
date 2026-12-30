@@ -16,11 +16,17 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
-    let order = &st.cfg.bar.order;
+    let mut order = st.cfg.bar.order.clone();
+    order.retain(|i| *i != Island::News);
+    if let Some(at) = order.iter().position(|i| *i == Island::Pill).filter(|_| st.aside()) {
+        order.insert(at + 1, Island::News);
+    }
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    // Its panel may be open on another screen, with nothing left to tell here.
+    items.retain(|i| i.kind != Island::News || i.w > 0.0 || grown.is_some_and(|g| g.0 == Island::News));
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     let slot = st.cfg.bar.slot();
@@ -72,11 +78,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
+        let rest = if matches!(p.kind, Island::Pill | Island::News) { bar::PILL_H } else { bar::H };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
-            _ if p.kind == Island::Pill => bar::pill_height(st),
-            _ => bar::H,
+            _ => bar::height(st, p.kind),
         };
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
@@ -87,7 +92,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
+    let inset = MARGIN + bar::height(st, Island::Pill).max(if st.apart() { bar::height(st, Island::News) } else { 0.0 }) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -125,6 +130,14 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// A menu that opens from a row of another one: level with it, on the side where there is room.
+pub fn next_to(ctx: Ctx, row: Rect, s: (f32, f32)) -> Rect {
+    // Beyond the edge of the menu the row is in.
+    let gap = 12.0;
+    let right = row.right() + gap;
+    let x = if right + s.0 <= ctx.w - MARGIN { right } else { row.x - gap - s.0 };
+    rect(x.max(MARGIN).round(), (row.y - 7.0).clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)).round(), s.0, s.1)
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -139,6 +152,16 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn a_menu_opens_where_there_is_room_for_it() {
+        let ctx = screen(1000.0, 800.0).0;
+        let s = (200.0, 300.0);
+        let r = next_to(ctx, rect(100.0, 100.0, 220.0, 36.0), s);
+        assert_eq!((r.x, r.y), (332.0, 93.0));
+        let r = next_to(ctx, rect(700.0, 700.0, 220.0, 36.0), s);
+        assert_eq!(r.right(), 688.0);
+        assert!(r.bottom() <= 800.0);
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
@@ -281,6 +304,54 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn a_message_stands_next_to_the_pill_and_covers_nothing() {
+        use crate::state::{Kept, To, Toast};
+        use std::time::{Duration, Instant};
+        let sh = shared();
+        for w in [1100.0, 1366.0, 1920.0, 2560.0] {
+            let (mut ctx, mut st) = screen(w, 900.0);
+            let mut at = |st: &State, grown| islands(st, &sh, &mut ctx, grown);
+            let place = |v: &[(Island, Rect)], i| v.iter().find(|p| p.0 == i).map(|p| p.1);
+            st.desk.watch.since = Some(Instant::now());
+            let alone = at(&st, None);
+            assert!(place(&alone, Island::News).is_none());
+            let note = smooth_platform::notify::Note {
+                id: 5,
+                app: "Chat".into(),
+                aumid: "chat".into(),
+                title: "Olek".into(),
+                body: "Hello! ".repeat(20),
+                earlier: vec![],
+                unread: 3,
+                at: 0,
+                face: None,
+                link: None,
+                reply: None,
+            };
+            let toast = Toast { note: note.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender, full: String::new() };
+            st.notes = vec![note];
+            // Only how many wait.
+            let few = place(&at(&st, None), Island::News).unwrap();
+            st.kept = Some(Kept { toast: toast.clone() });
+            let stays = place(&at(&st, None), Island::News).unwrap();
+            assert!(few.w < 90.0 && stays.w > few.w && stays.h == bar::PILL_H);
+            st.toast = Some(toast);
+            let v = at(&st, None);
+            let (pill, news) = (place(&v, Island::Pill).unwrap(), place(&v, Island::News).unwrap());
+            assert_eq!((pill.w, pill.h), place(&alone, Island::Pill).map(|r| (r.w, r.h)).unwrap());
+            assert!(news.x == pill.right() + GAP && news.h > pill.h && news.bottom() == pill.bottom());
+            for must in [Island::Pill, Island::Status, Island::Apps] {
+                assert!(v.iter().any(|i| i.0 == must), "{must:?} on {w}");
+            }
+            assert!(v[0].1.x >= MARGIN && v[v.len() - 1].1.right() <= w - MARGIN && v.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x + 1.0));
+            // An answer is written there too.
+            st.beside = true;
+            assert_eq!(crate::overlay::panel_owner(&st, &crate::state::What::Reply), Some(Island::News));
+            let v = at(&st, Some((Island::News, (456.0, 300.0))));
+            assert_eq!((place(&v, Island::News).unwrap().w, place(&v, Island::Pill).map(|p| p.w)), (456.0, Some(pill.w)));
         }
     }
     #[test]

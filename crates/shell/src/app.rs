@@ -54,6 +54,8 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// The pointer rests on an entry with a menu of its own.
+    Under,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -183,7 +185,7 @@ pub struct App {
     pub run: Run,
     pub link: Link,
     rx: Receiver<Msg>,
-    host: isize,
+    pub host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
     /// Keeps the picture behind liquid glass right while windows move, and which pictures those are.
@@ -279,6 +281,9 @@ pub struct App {
     pub tiles: crate::tools::Tiles,
     /// There only when folder windows are, or have been, made of glass.
     pub folders: Option<smooth_platform::pane::Panes>,
+    /// When Explorer crashed the last time.
+    pub fell: Option<Instant>,
+    pub wish: crate::called::Wish,
     quit: bool,
 }
 
@@ -392,6 +397,8 @@ impl App {
             spaces: Default::default(),
             tiles: Default::default(),
             folders: None,
+            fell: None,
+            wish: Default::default(),
             quit: false,
         };
         a.tidy();
@@ -508,8 +515,7 @@ impl App {
             }
         }
         if self.dirty != 0 {
-            let on: Vec<_> = self.st.doing().map(|d| d.0).collect();
-            self.st.since.look(on, Instant::now());
+            self.st.beside &= matches!(self.panel(), Some(What::Reply | What::Peek | What::Unread));
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
@@ -675,7 +681,7 @@ impl App {
             Tick::Pill => {
                 let now = Instant::now();
                 // It does not leave from under the pointer.
-                let pointed = matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _))) || matches!(self.panel(), Some(What::Peek | What::Unread));
+                let pointed = matches!(self.hover, Some((_, Slot::Bar(Island::Pill | Island::News), _))) || matches!(self.panel(), Some(What::Peek | What::Unread));
                 if let Some(t) = self.st.toast.as_mut().filter(|t| t.until <= now) {
                     if pointed && matches!(t.to, To::Sender | To::Mail(_)) {
                         t.until = now + Duration::from_secs(1);
@@ -713,12 +719,17 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => {
+                taskbar::cover_again();
+                // A new Explorer has a new desktop.
+                self.folders();
+            }
             Tick::Hush => self.hush(false),
             Tick::Lyrics => self.lyrics_ask(),
             Tick::Verse => self.dirty |= topic::MEDIA,
             Tick::Devices => self.devices_look(),
             Tick::Tip => self.show_tip(),
+            Tick::Under => self.under_tick(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -872,6 +883,7 @@ impl App {
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
+            Ev::Called(s) => self.called(s),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
                     let _ = self.to.clips.send(());
@@ -1783,17 +1795,19 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let menu = self.shown.menu.as_ref().filter(|p| p.monitor == id).map(|p| matches!(p.what, What::Menu(Menu::Shell(_))));
             // A screenshot preview can float above the pill while the other islands stay hidden, and so can a message.
             let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Peek | What::Unread));
             // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let pointed = matches!(s.side, Side::Pill | Side::Both) && matches!(self.hover, Some((w, Slot::Bar(Island::Pill | Island::News), _)) if w == s.input);
+            let both = self.st.apart() && (self.st.beside || !full && self.st.news().is_some() || pointed && s.side == Side::Both);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                used: panel == Some(false) && !shot || panel.is_none() && menu == Some(false),
+                middle: panel == Some(true) || menu == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
+                both,
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -1927,17 +1941,18 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
+        self.beside(&what);
         let island = match &what {
             What::Widget(i) => *i,
             What::Quick(Quick::Call) => Island::Pill,
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
-            _ => Island::Pill,
+            w => crate::overlay::panel_owner(&self.st, w).unwrap_or(Island::Pill),
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&self.st, &what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1993,8 +2008,17 @@ impl App {
             }
         }
     }
+    /// Whatever has to do with messages does not cover what the pill shows.
+    fn beside(&mut self, what: &What) {
+        self.st.beside = match what {
+            What::Reply => self.st.busy(),
+            What::Peek | What::Unread => self.st.aside(),
+            _ => false,
+        };
+    }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.beside(&what);
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2122,6 +2146,7 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
+            self.called_over();
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {

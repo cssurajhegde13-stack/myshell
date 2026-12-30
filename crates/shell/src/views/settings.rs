@@ -186,6 +186,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Status => tr("Clock and status"),
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
+        Island::News => tr("Notifications"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
@@ -248,6 +249,7 @@ fn rows(l: &mut List, p: Page) {
                     l.ui.slider(r, v / smooth_core::folders::DARKEST, None, "File Explorer tint", Slide::FolderTint);
                 }
             }
+            l.toggle("Right-click menu", "On the desktop, files and folders. Hold Ctrl for Windows' own", cfg.look.menus, |c| c.look.menus ^= true);
             accent(l);
             looks(l);
             let name = std::path::Path::new(&cfg.look.picture).file_name().map(|n| n.to_string_lossy().into_owned());

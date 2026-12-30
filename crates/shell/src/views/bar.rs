@@ -57,16 +57,18 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = height(st, i);
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
-pub fn pill_height(st: &State) -> f32 {
-    match st.pill() {
+pub fn height(st: &State, i: Island) -> f32 {
+    match i {
         // One that stays does not stand out of the strip that is kept free for the bar.
-        Pill::Toast if st.news().is_some() => 62.0,
-        _ => PILL_H,
+        Island::Pill if st.pill() == Pill::Toast && st.news().is_some() => 62.0,
+        Island::News if st.news().is_some() => 62.0,
+        Island::Pill | Island::News => PILL_H,
+        _ => H,
     }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
@@ -137,11 +139,11 @@ const REPLY: f32 = 66.0;
 fn stays(f: &mut Flow, st: &State, t: &Toast) {
     let (n, c) = (&t.note, f.c);
     f.gap(11.0);
-    f.add(28.0, |ui, r| face(ui, t, 28.0, r));
+    f.add(28.0, |ui, r| counted(ui, t, 28.0, r));
     f.gap(11.0);
     let title = if n.title.is_empty() { &n.app } else { &n.title };
     let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " · ") };
-    let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(&body, 11.5, 400, None).0).clamp(110.0, 240.0).ceil() + 2.0;
+    let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(&body, 11.5, 400, None).0).clamp(110.0, if st.apart() { 170.0 } else { 240.0 }).ceil() + 2.0;
     f.add(w, |ui, r| {
         ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
         ui.text(&body, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
@@ -201,15 +203,16 @@ fn detail(st: &State, i: Island) -> String {
     }
 }
 
+fn said(st: &State) -> Option<(String, Act)> {
+    let t = st.told()?;
+    Some((format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), leads(t)))
+}
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
-            Pill::Toast => {
-                let t = st.told()?;
-                (format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), leads(t))
-            }
+            Pill::Toast => said(st)?,
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
@@ -222,6 +225,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::News if st.telling() => said(st),
+        Island::News => Some((format!("{}: {}", tr("Notifications"), st.count()), Act::Do(Do::Notes))),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
@@ -390,6 +395,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
+        Island::News if st.telling() => return message(f, st),
+        Island::News => return bell(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
@@ -798,6 +805,55 @@ fn verse(ui: &mut Ui, r: Rect, line: &str) {
     ui.out.verse = Some((rect(r.x, 21.0, r.w, 19.0), line.into(), Ui::style(size, 700, col, Align::Left), pass));
 }
 
+/// How many messages wait, when none of them is shown.
+fn bell(f: &mut Flow, st: &State) {
+    let (n, c) = (st.count(), f.c);
+    if n == 0 {
+        return;
+    }
+    f.gap(14.0);
+    f.icon(g::BELL, 16.0, c.text);
+    f.gap(7.0);
+    f.text(&if n > 99 { "99+".into() } else { n.to_string() }, 13.5, 600, c.text);
+    f.gap(15.0);
+}
+/// The picture of whoever it is from, and on it how many messages wait altogether.
+fn counted(ui: &mut Ui, t: &Toast, s: f32, r: Rect) {
+    face(ui, t, s, r);
+    let n = ui.st.count();
+    if n > 0 && t.message() {
+        crate::ui::draw_sprite(ui.p, &ui.c, &Drawn::Count(n), crate::ui::over_icon(r.center(s, s)));
+    }
+}
+/// The latest message.
+fn message(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let Some(t) = st.told() else { return };
+    let n = &t.note;
+    if st.news().is_none() {
+        return stays(f, st, t);
+    }
+    f.gap(16.0);
+    f.add(32.0, |ui, r| counted(ui, t, 34.0, r));
+    f.gap(13.0);
+    let body = n.body.replace('\n', " · ");
+    let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, if st.apart() { 250.0 } else { 330.0 }).ceil() + 2.0;
+    f.add(w, |ui, r| {
+        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+        ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+    });
+    f.gap(8.0);
+    if let Some(act) = answer(st, t) {
+        f.add(REPLY, |ui, r| {
+            ui.button(r.center(REPLY, 32.0), None, "Reply", Kind::Primary, act);
+        });
+        f.gap(6.0);
+    }
+    f.add(30.0, |ui, r| {
+        ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    });
+    f.gap(12.0);
+}
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
@@ -930,33 +986,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(8.0);
         }
-        Pill::Toast => {
-            let Some(t) = st.told() else { return };
-            let n = &t.note;
-            if st.news().is_none() {
-                return stays(f, st, t);
-            }
-            f.gap(16.0);
-            f.add(32.0, |ui, r| face(ui, t, 34.0, r));
-            f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-            f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
-            });
-            f.gap(8.0);
-            if let Some(act) = answer(st, t) {
-                f.add(REPLY, |ui, r| {
-                    ui.button(r.center(REPLY, 32.0), None, "Reply", Kind::Primary, act);
-                });
-                f.gap(6.0);
-            }
-            f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-            });
-            f.gap(12.0);
-        }
+        Pill::Toast => message(f, st),
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
             f.gap(SHOT_GAP);
