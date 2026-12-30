@@ -162,6 +162,8 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    /// How many messages wait, in the corner of the icon under it.
+    Count(usize),
     /// The mark of Start.
     Mark,
 }
@@ -171,6 +173,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Count(a), Drawn::Count(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
         }
@@ -560,11 +563,29 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// How far a number reaches over the icon it belongs to, to each side and up.
+const OVER: (f32, f32) = (7.0, 5.0);
+/// Where a number goes. It has the middle and the foot of the icon, so that both grow and hop as one.
+pub fn over_icon(icon: Rect) -> Rect {
+    rect(icon.x - OVER.0, icon.y - OVER.1, icon.w + 2.0 * OVER.0, icon.h + OVER.1)
+}
+fn count(p: &Painter, c: &Palette, n: usize, r: Rect) {
+    let t = if n > 99 { "99+".into() } else { n.to_string() };
+    let h = 15.0;
+    let w = (p.measure(&t, 10.0, 700) + 8.0).clamp(h, r.w);
+    let q = rect(r.right() - w, r.y, w, h);
+    // A dark line keeps it off the picture below.
+    p.fill(q.inset(-1.0, -1.0), h / 2.0 + 1.0, Color::BLACK.alpha(if c.dark { 0.45 } else { 0.16 }));
+    p.fill(q, h / 2.0, c.accent);
+    p.text(&t, q, Ui::style(10.0, 700, c.on_accent, Align::Center));
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Count(n) => count(p, c, *n, r),
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

@@ -233,13 +233,7 @@ fn rows(l: &mut List, p: Page) {
                 clear_to_tinted(l, "Liquid glass", cfg.look.liquid, Slide::Tint);
             } else if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                let v = match cfg.look.glass {
-                    Glass::Clear => cfg.look.smoke / 0.6,
-                    Glass::Frosted => cfg.look.frost,
-                    Glass::Deep => cfg.look.deep,
-                    _ => (cfg.look.tint - 0.3) / 0.65,
-                };
-                l.ui.slider(r, v, None, tr("Tint"), Slide::Tint);
+                l.ui.slider(r, cfg.look.much(), None, tr("Tint"), Slide::Tint);
             }
             l.pick(
                 "File Explorer",
@@ -305,6 +299,12 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            // Solid glass has nothing to let through.
+            if cfg.look.glass != Glass::Solid && st.look.transparency {
+                l.section(tr("Background"));
+                clear_to_tinted(l, "Glass of the bar", cfg.bar.shade.unwrap_or(cfg.look.much()), Slide::Shade);
+                l.toggle("Same as the panels", "The bar follows the tint in Appearance", cfg.bar.shade.is_none(), |c| c.bar.shade = if c.bar.shade.is_some() { None } else { Some(c.look.much()) });
+            }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
@@ -317,14 +317,9 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-            if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
-                let size = cfg.bar.icon_size;
-                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
-                let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
-                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
-                let color = l.ui.c.text;
-                l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
-            }
+            pixels(l, tr("App icon size"), cfg.bar.icon_size, (Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX), Slide::IconSize);
+            pixels(l, "Space between icons", cfg.bar.spacing, (Bar::SPACING_MIN, Bar::SPACING_MAX), Slide::Spacing);
+            l.toggle("Message counts", "How many messages wait in an app. Without it there is only a dot", cfg.bar.counts, |c| c.bar.counts ^= true);
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
@@ -635,6 +630,13 @@ fn rows(l: &mut List, p: Page) {
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
 /// One slider from clear to tinted. What it is about shows at once what it does.
+/// A length with its slider.
+fn pixels(l: &mut List, name: &str, v: f32, (least, most): (f32, f32), slide: Slide) {
+    let Some(q) = l.row(name, "", 250.0) else { return };
+    l.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), (v - least) / (most - least), None, name, slide);
+    let color = l.ui.c.text;
+    l.ui.right(&format!("{} px", v as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+}
 fn clear_to_tinted(l: &mut List, name: &str, v: f32, slide: Slide) {
     let Some(q) = l.row(name, "From see-through to easy to read", 300.0) else { return };
     let c = l.ui.c;

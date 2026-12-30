@@ -1425,10 +1425,11 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = cfg.look.palette(dark, accent);
+        (self.st.pal, self.st.bar_pal) = (cfg.look.palette(dark, accent), cfg.bar_palette(dark, accent));
         // Windows' own switch for transparency wins, and then the colours have to fit solid glass.
         if !self.st.look.transparency {
             self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+            self.st.bar_pal = self.st.pal;
         }
         self.skin();
     }
@@ -2479,6 +2480,10 @@ impl App {
             if was.look.glass != now.look.glass {
                 self.wallpaper();
             }
+            self.after(Tick::Restyle, 25);
+        }
+        if was.bar.shade != now.bar.shade {
+            self.look();
             self.after(Tick::Restyle, 25);
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {

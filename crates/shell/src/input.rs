@@ -605,11 +605,9 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
-            Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Clear => self.set(|c| c.look.smoke = 0.6 * v),
-            Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Frosted => self.set(|c| c.look.frost = v),
-            Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Liquid => self.set(|c| c.look.liquid = v),
-            Slide::Tint if self.st.cfg.look.glass == smooth_core::config::Glass::Deep => self.set(|c| c.look.deep = v),
-            Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Tint => self.set(|c| c.look.set_much(v)),
+            Slide::Shade => self.set(|c| c.bar.shade = Some(v)),
+            Slide::Spacing => self.set(|c| c.bar.spacing = Bar::SPACING_MIN + (Bar::SPACING_MAX - Bar::SPACING_MIN) * v),
             Slide::FolderTint => self.set(|c| {
                 let most = smooth_core::folders::most(&c.look);
                 if let Some(t) = smooth_core::folders::tint(&mut c.look) {

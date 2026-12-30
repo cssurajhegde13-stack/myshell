@@ -1,6 +1,7 @@
 //! The bar: the islands and the pill at rest.
 use crate::overlay::grows_from;
 use crate::state::*;
+use crate::surface::COUNT;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
@@ -15,7 +16,6 @@ use smooth_platform::audio::Atmos;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -642,16 +642,22 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
-/// The apps that have a message nobody has looked at.
-pub fn senders(st: &State) -> Vec<String> {
-    st.unread_of(None).iter().map(|t| st.sender(&t.note)).collect()
+/// The mark of messages that nobody has looked at: a number, or only a dot. `key` is the picture it belongs to.
+fn waits(st: &State, c: &Palette, key: &str, n: usize, icon: Rect) -> Option<Sprite> {
+    match n {
+        0 => None,
+        n if st.cfg.bar.counts => Some(Sprite { key: format!("{COUNT}{key}"), r: over_icon(icon), draw: Drawn::Count(n), magnify: true }),
+        _ => Some(Sprite { key: format!("unread:{key}"), r: rect(icon.right() - 6.0, icon.y - 2.0, 8.0, 8.0), draw: Drawn::Dot(c.accent), magnify: false }),
+    }
 }
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
+    let (icon, slot) = (st.cfg.bar.icon_size, st.cfg.bar.slot());
+    // Places must not lie on each other.
+    let wide = |w: f32| w.min(slot);
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
+    f.add(slot, |ui, r| {
+        let a = r.center(wide(36.0), 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
@@ -659,15 +665,20 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
-    let from = senders(st);
+    let waiting = st.waiting();
+    let of = |id: &str| waiting.get(id).copied().unwrap_or(0);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let unread = if from.contains(&t.id) { ", unread messages" } else { "" };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}{unread}"), 11.0, Act::App(t.id.clone()));
+            let unread = match of(&t.id) {
+                0 => String::new(),
+                1 => ", 1 unread message".into(),
+                n => format!(", {n} unread messages"),
+            };
+            let s = ui.spot(r.center(wide(38.0), 34.0), &format!("{name}{open}{unread}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
@@ -679,9 +690,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !unread.is_empty() {
-                ui.out.sprites.push(Sprite { key: format!("unread:{}", t.id), r: rect(icon.right() - 6.0, icon.y - 2.0, 8.0, 8.0), draw: Drawn::Dot(c.accent), magnify: false });
-            }
+            ui.out.sprites.extend(waits(st, &c, &t.id, of(&t.id), icon));
             if !t.windows.is_empty() {
                 let w = if on {
                     16.0
@@ -702,15 +711,17 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            ui.spot(r.center(wide(36.0), 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            let hidden = tasks[n..].iter().map(|t| of(&t.id)).sum();
+            ui.out.sprites.extend(waits(st, &c, "", hidden, r.center(22.0, 22.0)).map(|s| Sprite { magnify: false, ..s }));
         });
     }
     // Sets of apps that open together.
     for (i, s) in st.sets.iter().enumerate().filter(|s| s.1.bar) {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let a = r.center(icon + 2.0, icon + 2.0);
             ui.p.fill(a, a.h * 0.26, c.track);
             let apps = crate::tools::apps_of(s);
@@ -722,7 +733,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 let (x, y) = if apps.len() == 1 { (a.cx() - q / 2.0, a.cy() - q / 2.0) } else { (a.x + 2.0 + (k % 2) as f32 * (q + 2.0), a.y + 2.0 + (k / 2) as f32 * (q + 2.0)) };
                 ui.picture(&IconRef::App(id.clone()), rect(x, y, q, q).inset(0.5, 0.5));
             }
-            let s = ui.spot(r.center(38.0, 34.0), &format!("Open {}", s.name), 11.0, Act::Do(Do::SetOpen(i)));
+            let s = ui.spot(r.center(wide(38.0), 34.0), &format!("Open {}", s.name), 11.0, Act::Do(Do::SetOpen(i)));
             s.alt = Act::Open(What::Tool(smooth_core::config::Tool::Workspaces));
             s.tip = Some(st.sets[i].name.clone());
         });

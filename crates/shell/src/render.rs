@@ -67,10 +67,21 @@ pub fn run(args: &[String]) -> Result<()> {
         if has("liquid") {
             st.cfg.look.glass = smooth_core::config::Glass::Liquid;
             st.cfg.look.folders = smooth_core::config::Folders::Liquid;
-            st.pal = st.cfg.look.palette(!has("light"), st.accent);
+            (st.pal, st.bar_pal) = (st.cfg.look.palette(!has("light"), st.accent), st.cfg.bar_palette(!has("light"), st.accent));
         }
         if has("dusk") {
             dusk(&gfx, &mut st, !has("light"));
+        }
+        let number = |k: &str| val(k).and_then(|v| v.parse::<f32>().ok());
+        if let Some(v) = number("spacing") {
+            st.cfg.bar.spacing = v;
+        }
+        if let Some(v) = number("shade") {
+            st.cfg.bar.shade = Some(v);
+            st.bar_pal = st.cfg.bar_palette(!has("light"), st.accent);
+        }
+        if let Some(v) = number("unread") {
+            st.notes[0].unread = v as u32;
         }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
@@ -104,7 +115,7 @@ fn dusk(gfx: &Gfx, st: &mut State, dark: bool) {
         smooth_core::dress::wear(&mut st.cfg.look, d);
     }
     st.accent = rgb(0x4cc2ff);
-    st.pal = st.cfg.look.palette(dark, st.accent);
+    (st.pal, st.bar_pal) = (st.cfg.look.palette(dark, st.accent), st.cfg.bar_palette(dark, st.accent));
     gfx.shared.set_family(&st.cfg.look.font);
     gfx.shared.set_signs(Some(crate::lines::sign));
 }
@@ -739,12 +750,13 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+fn glass(p: &mut Painter, st: &State, w: &What, r: Rect, radius: f32) {
+    let tint = st.ink(w).tint;
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
     }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+    p.fill_gradient(r, radius, &[(0.0, tint.0), (1.0, tint.1)], false);
     p.stroke(r, radius, 1.0, st.pal.rim);
 }
 
@@ -828,13 +840,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, &what, r, views::radius(&what, r.h));
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, x, r, views::radius(x, r.h));
                 view(p, st, ctx, x, r);
             }
         }
@@ -875,7 +887,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = st.cfg.look.palette(dark, st.accent);
+    (st.pal, st.bar_pal) = (st.cfg.look.palette(dark, st.accent), st.cfg.bar_palette(dark, st.accent));
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

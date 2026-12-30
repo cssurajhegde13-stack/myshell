@@ -2,6 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::chats::Chats;
+use smooth_core::gear::{self, Gear, Notice};
 use smooth_core::gone::Gone;
 use smooth_core::looks::Looks;
 use smooth_core::store;
@@ -204,6 +205,9 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // When those came that Windows listed the last time.
         let mut came: HashMap<u32, i64> = HashMap::new();
         let mut looks = Looks::default();
+        // Bluetooth devices that come and go, and what they are called.
+        let (mut gear, mut paired) = (Gear::default(), vec![]);
+        let mut under: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut chats = Chats::default();
         let notebook = crate::util::data_dir().join("told.json");
         let mut told: Told = store::load(&notebook);
@@ -213,10 +217,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // there is costs several calls into another process, so ask first whether anything was written.
             match rx.recv_timeout(TURN) {
                 Ok(Cmd::Remove(id)) => {
-                    let _ = l.RemoveNotification(id);
-                    if let Some(at) = came.get(&id) {
-                        gone.remove(id, *at);
-                        keep(&gone);
+                    // Those below it would come up in its place.
+                    for id in under.remove(&id).into_iter().flatten().chain([id]) {
+                        let _ = l.RemoveNotification(id);
+                        if let Some(at) = came.get(&id) {
+                            gone.remove(id, *at);
+                            keep(&gone);
+                        }
                     }
                     chats.done(id);
                     told.done(id);
@@ -281,11 +288,25 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             }
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
+            if now.iter().any(|n| gear::about(&n.aumid) && !last.iter().any(|o| o.id == n.id)) {
+                paired = crate::net::paired_names();
+            }
+            let words: Vec<String> = now.iter().map(|n| format!("{}\n{}", n.title, n.body)).collect();
+            let mut about = vec![];
+            for (n, words) in now.iter().zip(&words) {
+                about.push(Notice { id: n.id, sender: &n.aumid, words, asks: asks.as_ref().is_none_or(|a| a.contains(&n.id)), at: n.at });
+            }
+            let fold = gear.look(&about, &paired);
+            again.extend(fold.quiet);
+            under = fold.under;
             // A chat may put its next message under the same number.
             let ids: HashSet<(u32, i64)> = now.iter().map(|n| (n.id, if n.reply.is_some() { n.at } else { 0 })).collect();
             // What was there before we started is not news.
-            let new: Vec<u32> = seen.as_ref().map_or(vec![], |s| ids.difference(s).map(|i| i.0).filter(|i| !again.contains(i)).collect());
+            let mut new: Vec<u32> = seen.as_ref().map_or(vec![], |s| ids.difference(s).map(|i| i.0).filter(|i| !again.contains(i)).collect());
+            // With those that are not listed: when the newest goes away, the one below it is not news either.
             seen = Some(ids);
+            now.retain(|n| !under.values().flatten().any(|i| *i == n.id));
+            new.retain(|i| now.iter().any(|n| n.id == *i));
             // When nobody could look, it might be a call.
             if new.iter().any(|i| asks.as_ref().is_none_or(|a| a.contains(i))) {
                 crate::popups::needed();
@@ -336,6 +357,41 @@ mod tests {
         ToastNotificationManager::History().unwrap().RemoveGroupedTagWithId(h!("myshell-again"), h!("test"), program).unwrap();
         println!("news {news}, last {last:?}");
         assert_eq!((news, last), (2, Some(("two".into(), 11, vec!["one".into()]))));
+    }
+
+    /// As Windows does for a device with a bad connection. Wants a `MYSHELL_HOME` of its own.
+    #[test]
+    #[ignore]
+    fn a_device_that_comes_and_goes_is_one() {
+        std::env::var_os("MYSHELL_HOME").expect("a folder for this test");
+        let windows: &HSTRING = h!("Windows.SystemToast.Devices");
+        let (tx, rx) = channel();
+        let _to = start(std::sync::Arc::new(move |e| drop(tx.send(e))));
+        std::thread::sleep(Duration::from_secs(2));
+        let from = ToastNotificationManager::CreateToastNotifierWithId(windows).unwrap();
+        let tags = [h!("myshell-1"), h!("myshell-2"), h!("myshell-3")];
+        for tag in tags {
+            let xml = windows::Data::Xml::Dom::XmlDocument::new().unwrap();
+            let words = "<text>MyShell test device</text><text>Connected</text>";
+            xml.LoadXml(&HSTRING::from(format!("<toast><visual><binding template='ToastGeneric'>{words}</binding></visual><audio silent='true'/></toast>"))).unwrap();
+            let t = ToastNotification::CreateToastNotification(&xml).unwrap();
+            t.SetTag(tag).unwrap();
+            t.SetGroup(h!("test")).unwrap();
+            t.SetSuppressPopup(true).unwrap();
+            from.Show(&t).unwrap();
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        let (mut news, mut most) = (0, 0);
+        for e in rx.try_iter() {
+            let Event::All(v, new) = e else { continue };
+            let mine: Vec<u32> = v.iter().filter(|n| n.title == "MyShell test device").map(|n| n.id).collect();
+            news += mine.iter().filter(|i| new.contains(i)).count();
+            most = most.max(mine.len());
+        }
+        for tag in tags {
+            ToastNotificationManager::History().unwrap().RemoveGroupedTagWithId(tag, h!("test"), windows).unwrap();
+        }
+        assert_eq!((news, most), (1, 1));
     }
 
     /// Taken away and shown again a while later, as WhatsApp does. Wants a `MYSHELL_HOME` of its own.

@@ -155,15 +155,17 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
-            let from = senders(st);
+            let waiting = st.waiting();
             for (n, t) in rest.iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
                 let name = st.app_name(&t.id);
                 let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
                 ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
-                if from.contains(&t.id) {
-                    ui.p.circle(r.cx() + 16.0, r.y + 14.0, 4.5, c.accent);
+                match waiting.get(&t.id) {
+                    Some(k) if st.cfg.bar.counts => draw_sprite(ui.p, &c, &Drawn::Count(*k), over_icon(rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0))),
+                    Some(_) => ui.p.circle(r.cx() + 16.0, r.y + 14.0, 4.5, c.accent),
+                    None => {}
                 }
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {

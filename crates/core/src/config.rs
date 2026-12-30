@@ -247,6 +247,12 @@ pub struct Bar {
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// Between two app icons.
+    pub spacing: f32,
+    /// How dark the bar is, 0 – 1 like the tint of its glass. `None`: like the panels.
+    pub shade: Option<f32>,
+    /// How many messages wait, on the icon of their app. Without it there is a dot.
+    pub counts: bool,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -277,6 +283,13 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const SPACING_MIN: f32 = 6.0;
+    pub const SPACING_MAX: f32 = 30.0;
+    const SPACING: f32 = 16.0;
+    /// The room an app has.
+    pub fn slot(&self) -> f32 {
+        self.icon_size + self.spacing
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -516,6 +529,25 @@ impl Default for General {
     }
 }
 impl Look {
+    /// How strong the tint of the glass in use is, from 0 to 1.
+    pub fn much(&self) -> f32 {
+        match self.glass {
+            Glass::Clear => self.smoke / 0.6,
+            Glass::Frosted => self.frost,
+            Glass::Liquid => self.liquid,
+            Glass::Deep => self.deep,
+            _ => (self.tint - 0.3) / 0.65,
+        }
+    }
+    pub fn set_much(&mut self, v: f32) {
+        match self.glass {
+            Glass::Clear => self.smoke = 0.6 * v,
+            Glass::Frosted => self.frost = v,
+            Glass::Liquid => self.liquid = v,
+            Glass::Deep => self.deep = v,
+            _ => self.tint = 0.3 + 0.65 * v,
+        }
+    }
     /// The colours for these settings.
     pub fn palette(&self, dark: bool, accent: Color) -> crate::color::Palette {
         let p = crate::color::Palette::new(dark, accent, self.tint);
@@ -568,6 +600,9 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
+            spacing: Bar::SPACING,
+            shade: None,
+            counts: true,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -630,6 +665,14 @@ impl Ai {
     }
 }
 impl Config {
+    /// The colours of the bar, which can be clearer or darker than the panels.
+    pub fn bar_palette(&self, dark: bool, accent: Color) -> crate::color::Palette {
+        let mut look = self.look.clone();
+        if let Some(v) = self.bar.shade {
+            look.set_much(v);
+        }
+        look.palette(dark, accent)
+    }
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
         let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
@@ -692,6 +735,8 @@ impl Config {
         self.look.deep = if self.look.deep.is_finite() { self.look.deep.clamp(0.0, 1.0) } else { 0.1 };
         self.look.frost = if self.look.frost.is_finite() { self.look.frost.clamp(0.0, 1.0) } else { 0.25 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.spacing = if self.bar.spacing.is_finite() { self.bar.spacing.clamp(Bar::SPACING_MIN, Bar::SPACING_MAX).round() } else { Bar::SPACING };
+        self.bar.shade = self.bar.shade.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -800,5 +845,28 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds, c.alerts.stay), (0.95, "", 2, true));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+        let bar = |t: &str| Config::parse(&format!("[bar]\n{t}")).bar;
+        assert_eq!((bar("").slot(), bar("").shade, bar("spacing = 99.0").spacing, bar("spacing = nan").spacing), (42.0, None, 30.0, 16.0));
+        assert_eq!((bar("shade = 7.0").shade, bar("shade = nan").shade), (Some(1.0), None));
+    }
+    #[test]
+    fn the_bar_can_have_a_shade_of_its_own() {
+        for glass in [Glass::Clear, Glass::Frosted, Glass::Liquid, Glass::Deep, Glass::Live] {
+            let mut c = Config::default();
+            c.look.glass = glass;
+            let accent = crate::color::rgb(0x4cc2ff);
+            assert!(c.bar_palette(true, accent) == c.look.palette(true, accent));
+            let was = c.look.much();
+            c.look.set_much(was);
+            assert!((c.look.much() - was).abs() < 1e-5, "{glass:?}");
+            for (shade, more) in [(0.0, false), (1.0, true)] {
+                c.bar.shade = Some(shade);
+                let (bar, panel) = (c.bar_palette(true, accent), c.look.palette(true, accent));
+                assert!((bar.tint.0.a > panel.tint.0.a) == more && bar.tint.0.a != panel.tint.0.a, "{glass:?} {shade}");
+                assert!((bar.text, bar.accent) == (panel.text, panel.accent));
+            }
+            let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
+            assert_eq!(again.bar.shade, Some(1.0));
+        }
     }
 }

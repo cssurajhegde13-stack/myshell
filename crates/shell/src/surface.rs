@@ -135,6 +135,9 @@ fn halo(cx: &Cx) -> Option<(Color, f32)> {
     cx.st.pal.halo.map(|c| (c, HALO * cx.scale))
 }
 
+/// Goes before the name of an app, for the number on its icon.
+pub const COUNT: &str = "count:";
+
 /// One of the clickable places of a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -459,6 +462,8 @@ pub struct Page {
     over: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
+    /// Whether it is an island of the bar.
+    bar: bool,
     pub out: Out,
     coming: Option<Coming>,
     rings: Rings,
@@ -494,6 +499,7 @@ impl Page {
             turned: false,
             over: false,
             held: None,
+            bar: false,
             out: Out::default(),
             coming: None,
             rings: None,
@@ -616,7 +622,7 @@ impl Page {
                     let a = p.area();
                     n.draw.paint(p, a)
                 })?;
-                layer.halo(cx.st.pal.halo.filter(|_| !n.under), HALO * k)?;
+                layer.halo(if self.bar { &cx.st.bar_pal } else { &cx.st.pal }.halo.filter(|_| !n.under), HALO * k)?;
                 glide(&layer.visual, at.x, at.y, None)?;
             }
             match old {
@@ -755,7 +761,8 @@ impl Page {
             }
         }
         // On a ground of its own nothing has to be lifted off what is behind the glass.
-        self.chrome.halo(cx.st.pal.halo.filter(|_| !views::player(w)), HALO * k)?;
+        self.chrome.halo(cx.st.ink(w).halo.filter(|_| !views::player(w)), HALO * k)?;
+        self.bar = matches!(w, What::Island(_));
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
@@ -982,7 +989,7 @@ impl Page {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                         }
                     }
-                    if self.held.as_deref() != Some(&s.key) {
+                    if self.held.as_deref() != Some(s.key.strip_prefix(COUNT).unwrap_or(&s.key)) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
                     if fresh && !first {
@@ -1010,9 +1017,13 @@ impl Page {
         self.out.sprites = list;
         Ok(())
     }
+    /// A picture and the number on it.
+    fn with_count(&self, key: &str) -> impl Iterator<Item = &Live> {
+        [self.sprites.get(key), self.sprites.get(&format!("{COUNT}{key}"))].into_iter().flatten()
+    }
     /// Put a held sprite under the pointer.
     pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
-        if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
+        for (l, s) in self.with_count(key).filter_map(|l| Some((l.pic.as_ref()?, &l.sprite))) {
             glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
         }
         Ok(())
@@ -1028,7 +1039,9 @@ impl Page {
     }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
-        let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
+        self.with_count(key).filter_map(|l| l.pic.as_ref()).try_for_each(|(_, l)| Self::feel(cx, l, p))
+    }
+    fn feel(cx: &Cx, l: &Layer, p: Poke) -> Result<()> {
         let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
         let v: Visual = l.visual.cast()?;
         match p {
@@ -1294,6 +1307,7 @@ impl Surface {
         }
         glass.high(!matches!(what, What::Island(_)))?;
         glass.style(style, &cx.st.pal)?;
+        glass.dye(cx.st.ink(what).tint, Duration::ZERO)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -1340,6 +1354,9 @@ impl Surface {
         let was_full = views::player(&self.what);
         self.what = what.clone();
         self.glass.high(!to_bar)?;
+        if from_bar != to_bar && cx.st.bar_pal.tint != cx.st.pal.tint {
+            self.glass.dye(cx.st.ink(what).tint, cx.motion.content_in())?;
+        }
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list is another one.
@@ -1402,6 +1419,7 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
+        self.glass.dye(cx.st.ink(&self.what).tint, Duration::ZERO)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

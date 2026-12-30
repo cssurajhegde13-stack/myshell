@@ -167,6 +167,8 @@ pub struct Glass {
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
+    /// The two colours of it, top and bottom.
+    stain: RefCell<Option<CompositionLinearGradientBrush>>,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -257,6 +259,7 @@ impl Glass {
             props,
             backdrop,
             tint,
+            stain: RefCell::new(None),
             shadow,
             rim,
             content,
@@ -378,6 +381,7 @@ impl Glass {
         } else {
             self.tint.SetBrush(&tint)?;
         }
+        self.stain.replace(Some(tint));
         let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
         line.SetStrokeThickness(if frosted { 1.5 * scale } else { 1.0 })?;
         let rim = if liquid.is_some() {
@@ -394,6 +398,25 @@ impl Glass {
         let drop = if clear || frosted || deep || liquid.is_some() { 0.0 } else { (r * 0.18).round() };
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {drop}, 0)")))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// Give it another tint than the one it was styled with. Everything else stays as it is.
+    pub fn dye(&self, tint: (Color, Color), time: Duration) -> Result<()> {
+        let stain = self.stain.borrow();
+        let Some(stops) = stain.as_ref().map(|b| b.ColorStops()).transpose()? else { return Ok(()) };
+        for (i, c) in [tint.0, tint.1].into_iter().enumerate() {
+            let stop = stops.GetAt(i as u32)?;
+            stop.StopAnimation(h!("Color"))?;
+            if time.is_zero() {
+                stop.SetColor(ui_color(c))?;
+                continue;
+            }
+            let a = self.gfx.compositor.CreateColorKeyFrameAnimation()?;
+            a.InsertKeyFrame(1.0, ui_color(c))?;
+            a.SetDuration(span(time))?;
+            stop.StartAnimation(h!("Color"), &a)?;
+        }
+        Ok(())
     }
 
     /// Liquid glass lies on a picture of what is behind the window, bent at the edge. It is kept while only the

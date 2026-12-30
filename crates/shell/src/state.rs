@@ -179,6 +179,8 @@ pub enum Slide {
     FolderTint,
     Picture,
     IconSize,
+    Spacing,
+    Shade,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,6 +626,8 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
+    /// The same for the bar, when that has a shade of its own.
+    pub bar_pal: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -771,6 +775,7 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: cfg.look.palette(true, accent),
+            bar_pal: cfg.bar_palette(true, accent),
             cfg,
             look,
             accent,
@@ -925,6 +930,28 @@ impl State {
         let told = self.told().filter(|t| t.message() && !self.notes.iter().any(|n| n.id == t.note.id && n.id != 0));
         let notes = self.notes.iter().map(|n| Toast { note: n.clone(), until: Instant::now(), to: To::Sender, full: String::new() });
         told.cloned().into_iter().chain(notes).filter(|t| app.is_none_or(|a| self.sender(&t.note) == a)).collect()
+    }
+    /// The colours of a piece of glass.
+    pub fn ink(&self, w: &What) -> &Palette {
+        if matches!(w, What::Island(_)) {
+            &self.bar_pal
+        } else {
+            &self.pal
+        }
+    }
+    /// How many messages wait in each app.
+    pub fn waiting(&self) -> HashMap<String, usize> {
+        // Two notifications of one chat may both say how many there are in it.
+        let mut chats: HashMap<(String, String), (usize, usize)> = HashMap::new();
+        for t in self.unread_of(None) {
+            let c = chats.entry((self.sender(&t.note), t.note.title.clone())).or_default();
+            *c = (c.0 + 1 + t.note.earlier.len(), c.1.max(t.note.unread as usize));
+        }
+        let mut out = HashMap::new();
+        for ((app, _), (seen, said)) in chats {
+            *out.entry(app).or_default() += seen.max(said);
+        }
+        out
     }
     /// What pointing at the pill or an app lists: the messages, and after them the answers that were just given.
     pub fn listed(&self, app: Option<&str>) -> Vec<Toast> {
@@ -1126,6 +1153,29 @@ mod tests {
         st.kept = None;
         assert_eq!(st.pill(), Pill::Timer);
         assert!(toast.message() && !Toast { note: os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), ..toast.note.clone() }, ..toast }.message());
+    }
+    #[test]
+    fn waiting_messages_are_counted_by_app() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let note = |id, from: &str, title: &str, earlier: usize, unread| os::notify::Note {
+            id,
+            app: from.into(),
+            aumid: from.into(),
+            title: title.into(),
+            body: "B".into(),
+            earlier: vec!["x".into(); earlier],
+            unread,
+            at: 0,
+            face: None,
+            link: None,
+            reply: None,
+        };
+        // One chat with three, and another that says itself how many there are, twice.
+        st.notes = vec![note(1, "chat", "Ada", 2, 0), note(2, "chat", "Bo", 0, 5), note(3, "chat", "Bo", 0, 5), note(4, "post", "Letter", 0, 0)];
+        let n = st.waiting();
+        assert_eq!((n.len(), n["chat"], n["post"]), (2, 8, 1));
+        st.notes.clear();
+        assert!(st.waiting().is_empty());
     }
     #[test]
     fn unread_messages_go_to_the_app_they_are_from() {

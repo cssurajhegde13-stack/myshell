@@ -23,17 +23,18 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
-    let sets = st.sets.iter().filter(|s| s.bar).count() as f32 * bar::SLOT;
+    let slot = st.cfg.bar.slot();
+    let sets = st.sets.iter().filter(|s| s.bar).count() as f32 * slot;
     // The search field gives way before anything has to go.
-    let all: f32 = items.iter().map(|i| i.w + GAP).sum::<f32>() - GAP + 10.0 + (1 + n) as f32 * bar::SLOT + sets;
+    let all: f32 = items.iter().map(|i| i.w + GAP).sum::<f32>() - GAP + 10.0 + (1 + n) as f32 * slot + sets;
     if let Some(i) = items.iter_mut().find(|i| i.kind == Island::Search) {
         i.w -= (all - (ctx.w - MARGIN * 2.0)).clamp(0.0, bar::FIND - bar::FIND_LEAST).ceil();
     }
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         // Next to them stand the sets that have a button.
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others - sets);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        let (least, room) = (10.0 + slot, ctx.w - MARGIN * 2.0 - others - sets);
+        ctx.apps = fit_apps(n, slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
