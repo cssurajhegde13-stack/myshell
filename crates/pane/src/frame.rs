@@ -3,7 +3,7 @@ use crate::{links, paint, say, shine, timed, toolbar, under};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -131,6 +131,7 @@ unsafe extern "system" fn ready(h: HWND, _: u32, _: usize, _: u32) {
 /// How windows that open from now on look. Everything they need is made ready.
 pub unsafe fn next(look: usize) {
     NEXT.store(look, Relaxed);
+    letters(look >> 34 & 1 == 1);
     if look != 0 {
         paint::begin();
         link();
@@ -161,6 +162,7 @@ unsafe extern "system" fn early(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
 /// This window is to look like this from now on.
 pub unsafe fn set(h: HWND, look: usize) {
     NEXT.store(look, Relaxed);
+    letters(look >> 34 & 1 == 1);
     timed("ALL", || now(h, look));
 }
 unsafe fn now(h: HWND, look: usize) {
@@ -219,6 +221,11 @@ unsafe fn now(h: HWND, look: usize) {
     let _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
+/// Whether these windows are written in the letters of MyShell, which Windows has to know then.
+pub static LETTERS: AtomicBool = AtomicBool::new(false);
+pub fn letters(on: bool) {
+    LETTERS.store(on, Relaxed);
+}
 fn frosted(look: usize) -> bool {
     look >> 32 & 1 == 1
 }

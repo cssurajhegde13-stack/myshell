@@ -6,6 +6,8 @@ use std::time::Duration;
 pub const FROSTED: usize = 1 << 32;
 /// Added to a tint for liquid glass.
 pub const LIQUID: usize = 1 << 33;
+/// Added when folder windows are written in our letters.
+pub const LETTERS: usize = 1 << 34;
 
 /// The strongest tint. Beyond it there would be no glass left to see.
 pub const DARKEST: f32 = 0.9;
@@ -34,12 +36,18 @@ pub fn most(l: &Look) -> f32 {
 pub fn look(l: &Look, dark: bool, transparent: bool) -> usize {
     // An alpha of 0 would mean something else to Windows.
     let black = |a: f32| ((a.clamp(0.0, DARKEST) * 255.0).round() as usize).max(1) << 24;
-    match l.folders {
+    let glass = match l.folders {
         _ if !dark || !transparent => 0,
         Folders::Off => 0,
         Folders::Clear => black(l.folders_clear),
         Folders::Frosted => FROSTED | black(l.folders_frosted),
         Folders::Liquid => LIQUID | black(smooth_shapes::color::veil(l.folders_liquid)),
+    };
+    // The letters come with the glass, or not at all.
+    if glass != 0 && l.folders_letters {
+        glass | LETTERS
+    } else {
+        glass
     }
 }
 
@@ -54,6 +62,11 @@ const SOON: Duration = Duration::from_secs(60);
 /// last crash was. Several windows that go down together are one.
 pub fn too_much(code: u32, had: Duration, before: Option<Duration>) -> bool {
     crashed(code, had) && (had < SOON || before.is_some_and(|b| b > Duration::from_secs(5) && b < Duration::from_secs(600)))
+}
+/// Whether the Settings of Windows have crashed so soon after they were changed that it is better left. Windows, and
+/// people who end them, use other codes.
+pub fn rooms_fell(code: u32, had: Duration) -> bool {
+    (0xc000_0000..0xd000_0000).contains(&code) && had < SOON
 }
 /// Whether that end is one to remember.
 pub fn counts(code: u32, had: Duration) -> bool {
@@ -79,6 +92,9 @@ mod tests {
         assert_eq!(look(&of(Folders::Frosted), true, true) & (FROSTED | LIQUID), FROSTED);
         assert_eq!(look(&of(Folders::Liquid), true, true) & (FROSTED | LIQUID), LIQUID);
         assert_eq!(look(&of(Folders::Liquid), false, true), 0);
+        let ours = |folders| look(&Look { folders, folders_letters: true, ..Default::default() }, true, true);
+        assert_eq!(ours(Folders::Off), 0);
+        assert_eq!(ours(Folders::Clear), look(&of(Folders::Clear), true, true) | LETTERS);
     }
     #[test]
     fn each_glass_has_a_tint_of_its_own() {
@@ -101,6 +117,12 @@ mod tests {
     }
     #[test]
     fn a_crash_is_told_from_an_end() {
+        assert!(
+            rooms_fell(0xc000_0005, Duration::from_secs(3))
+                && !rooms_fell(1, Duration::from_secs(3))
+                && !rooms_fell(u32::MAX, Duration::from_secs(3))
+                && !rooms_fell(0xc000_0005, Duration::from_secs(3000))
+        );
         let (soon, late) = (Duration::from_secs(5), Duration::from_secs(5000));
         assert!(crashed(0xc000_0005, late) && crashed(0xc000_0409, soon));
         assert!(!crashed(0, soon));

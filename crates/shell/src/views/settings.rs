@@ -249,6 +249,13 @@ fn rows(l: &mut List, p: Page) {
                     l.ui.slider(r, v / smooth_core::folders::DARKEST, None, "File Explorer tint", Slide::FolderTint);
                 }
             }
+            if cfg.look.folders != Folders::Off {
+                l.toggle("MyShell letters in File Explorer", "Lends Windows the font Inter while MyShell runs. For folders you open next", cfg.look.folders_letters, |c| {
+                    c.look.folders_letters ^= true
+                });
+            }
+            l.toggle("Windows Settings", "Black, round and in the letters of MyShell. From the next time they open", cfg.look.rooms, |c| c.look.rooms ^= true);
+            l.toggle("Black title bars", "In all apps that use the title bar of Windows", cfg.look.frames, |c| c.look.frames ^= true);
             l.toggle("Right-click menu", "On the desktop, files and folders. Hold Ctrl for Windows' own", cfg.look.menus, |c| c.look.menus ^= true);
             l.toggle("Question boxes", "Yes or No, short messages, and files being copied or deleted, in the style of MyShell", cfg.look.asks, |c| c.look.asks ^= true);
             accent(l);

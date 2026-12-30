@@ -1,5 +1,6 @@
 //! Painting of the folder list, the tree and the scroll bars. All of it is old: it paints colours without saying how
 //! transparent they are, and Windows takes black for clear. So backgrounds become black, and text gets its transparency here.
+use crate::letters::{self, Ours};
 use crate::links::{self, Link};
 use std::cell::{Cell, RefCell};
 use windows::core::*;
@@ -259,18 +260,27 @@ unsafe fn text(dc: HDC, x: i32, y: i32, o: u32, r: *const RECT, s: *const u16, n
     if align & TA_UPDATECP.0 != 0 {
         return None;
     }
+    // Letters that are given by their number are those of one font only.
+    let ours = letters::chosen(dc).filter(|_| o & ETO_GLYPH_INDEX.0 == 0).and_then(|f| letters::ours(dc, &f));
+    let was = ours.map(|o| SelectObject(dc, o.font.into()));
     let mut size = SIZE::default();
     let measured = if o & ETO_GLYPH_INDEX.0 != 0 {
         GetTextExtentPointI(dc, std::slice::from_raw_parts(s, n as usize), &mut size)
     } else {
         GetTextExtentPoint32W(dc, std::slice::from_raw_parts(s, n as usize), &mut size)
     };
+    if let Some(w) = was {
+        SelectObject(dc, w);
+    }
     if !measured.as_bool() {
         return None;
     }
+    // How far apart they are was found out for the other font.
+    let dx = if ours.is_some() { std::ptr::null() } else { dx };
     if !dx.is_null() && o & ETO_PDY.0 == 0 {
         size.cx = size.cx.max(std::slice::from_raw_parts(dx, n as usize).iter().sum());
     }
+    let y = y + ours.map_or(0, |o| if align & TA_BASELINE.0 == TA_BASELINE.0 { 0 } else { o.lower[if align & TA_BOTTOM.0 != 0 { 2 } else { 0 }] });
     let (mut l, mut t) = (x, y);
     if align & TA_BASELINE.0 == TA_BASELINE.0 {
         let mut m = TEXTMETRICW::default();
@@ -292,15 +302,15 @@ unsafe fn text(dc: HDC, x: i32, y: i32, o: u32, r: *const RECT, s: *const u16, n
             return Some(TRUE);
         }
     }
-    letters(dc, &area, GetTextColor(dc), |mem| plain_text(mem, x, y, o & !ETO_OPAQUE.0, r, s, n, dx).as_bool()).then_some(TRUE)
+    letters(dc, &area, GetTextColor(dc), ours, |mem| plain_text(mem, x, y, o & !ETO_OPAQUE.0, r, s, n, dx).as_bool()).then_some(TRUE)
 }
 /// Text with transparency: `draw` writes it in white on black, which tells how much of each pixel is covered.
-unsafe fn letters(dc: HDC, area: &RECT, col: COLORREF, draw: impl FnOnce(HDC) -> bool) -> bool {
+unsafe fn letters(dc: HDC, area: &RECT, col: COLORREF, ours: Option<Ours>, draw: impl FnOnce(HDC) -> bool) -> bool {
     pixels(
         dc,
         area,
         |mem| {
-            let font = SelectObject(mem, GetCurrentObject(dc, OBJ_FONT));
+            let font = SelectObject(mem, ours.map_or(GetCurrentObject(dc, OBJ_FONT), |o| o.font.into()));
             SetTextAlign(mem, TEXT_ALIGN_OPTIONS(GetTextAlign(dc).0));
             SetBkMode(mem, TRANSPARENT);
             SetTextColor(mem, COLORREF(0xffffff));
@@ -336,6 +346,19 @@ unsafe fn may_write(dc: HDC) -> bool {
 fn around(r: &RECT) -> RECT {
     RECT { left: r.left - REACH, top: r.top - REACH, right: r.right + REACH, bottom: r.bottom + REACH }
 }
+/// Write it in the letters of MyShell instead of the font `l`, if they are wanted. Tells how high it is.
+#[allow(clippy::too_many_arguments)]
+unsafe fn in_ours(dc: HDC, l: &LOGFONTW, theirs: Option<HFONT>, s: *mut u16, n: i32, r: &RECT, f: u32, col: COLORREF) -> Option<i32> {
+    let o = letters::ours(dc, l)?;
+    let q = letters::place(r, f, letters::sizes(dc, s, n, r, f, theirs, &o), o.lower)?;
+    let mut high = 0;
+    letters(dc, &around(&q), col, Some(o), |mem| {
+        let mut q = q;
+        high = DrawTextExWRaw(mem, s, n, &mut q, f, std::ptr::null());
+        high != 0
+    })
+    .then_some(high)
+}
 unsafe extern "system" fn draw_text(dc: HDC, s: *mut u16, n: i32, r: *mut RECT, f: u32) -> i32 {
     draw_text_ex(dc, s, n, r, f, std::ptr::null())
 }
@@ -344,8 +367,11 @@ unsafe extern "system" fn draw_text_ex(dc: HDC, s: *mut u16, n: i32, r: *mut REC
     let plain = |dc: HDC, r: *mut RECT| DrawTextExWRaw(dc, s, n, r, f, o);
     if !s.is_null() && tame(f) && may_write(dc) {
         if let Some(q) = r.as_ref().copied() {
+            if let Some(high) = letters::chosen(dc).and_then(|l| in_ours(dc, &l, None, s, n, &q, f, GetTextColor(dc))) {
+                return high;
+            }
             let mut high = 0;
-            let drawn = letters(dc, &around(&q), GetTextColor(dc), |mem| {
+            let drawn = letters(dc, &around(&q), GetTextColor(dc), None, |mem| {
                 let mut q = q;
                 high = plain(mem, &mut q);
                 high != 0
@@ -374,8 +400,20 @@ unsafe extern "system" fn theme_text_ex(t: HTHEME, dc: HDC, part: i32, state: i3
             None => GetThemeColor(t, part, state, TMT_TEXTCOLOR).ok(),
         };
         if let (Some(col), Some(q)) = (col, r.as_ref().copied()) {
+            let mut l = LOGFONTW::default();
+            let own = GetThemeFont(t, Some(dc), part, state, TMT_FONT.0 as i32, &mut l).is_ok().then_some(l);
+            if let Some(l) = own.or_else(|| letters::chosen(dc)) {
+                let theirs = own.map(|l| CreateFontIndirectW(&l));
+                let drawn = in_ours(dc, &l, theirs, s as _, n, &q, f, col);
+                if let Some(f) = theirs {
+                    let _ = DeleteObject(f.into());
+                }
+                if drawn.is_some() {
+                    return S_OK;
+                }
+            }
             let white = DTTOPTS { dwSize: size_of::<DTTOPTS>() as u32, dwFlags: DTT_TEXTCOLOR, crText: COLORREF(0xffffff), ..Default::default() };
-            let drawn = letters(dc, &around(&q), col, |mem| {
+            let drawn = letters(dc, &around(&q), col, None, |mem| {
                 let mut q = q;
                 DrawThemeTextExRaw(t, mem, part, state, s, n, f, &mut q, &white).is_ok()
             });

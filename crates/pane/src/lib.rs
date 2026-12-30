@@ -7,9 +7,11 @@
 //! Rules here: never panic, never wait for anybody, and hand everything that is not understood to Windows unchanged.
 #![allow(clippy::missing_safety_doc, non_snake_case)]
 mod frame;
+mod letters;
 mod links;
 mod menu;
 mod paint;
+mod rooms;
 mod shine;
 mod toolbar;
 mod under;
@@ -36,8 +38,9 @@ pub fn timed<T>(what: &str, f: impl FnOnce() -> T) -> T {
     static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let (zero, t) = (*FIRST.get_or_init(std::time::Instant::now), std::time::Instant::now());
     let r = f();
+    let took = t.elapsed();
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("myshell-pane-times.log")) {
-        let _ = writeln!(f, "{} {:?} at {} took {:.1} {what}", std::process::id(), std::thread::current().id(), (t - zero).as_millis(), t.elapsed().as_secs_f32() * 1000.0);
+        let _ = writeln!(f, "{} {:?} at {} took {:.3} {what}", std::process::id(), std::thread::current().id(), (t - zero).as_millis(), took.as_secs_f32() * 1000.0);
     }
     r
 }
@@ -67,6 +70,10 @@ unsafe extern "system" fn pane_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
             if m.message >= 0xc000 && m.message == RegisterWindowMessageW(w!("MyShellPane")) {
                 order(m.hwnd, m.wParam.0);
             }
+            if cfg!(any(feature = "log", feature = "times")) && m.message >= 0xc000 && m.message == RegisterWindowMessageW(w!("MyShellParts")) && stay() {
+                frame::letters(m.wParam.0 >> 34 & 1 == 1);
+                toolbar::begin();
+            }
             if m.message >= 0xc000 && m.message == RegisterWindowMessageW(w!("MyShellMenus")) && stay() {
                 menu::listen(m.hwnd, m.wParam.0 as isize);
             }
@@ -75,7 +82,8 @@ unsafe extern "system" fn pane_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
     CallNextHookEx(None, code, w, l)
 }
 
-/// `look`: 0 takes the glass away; else the tint as 0xAABBGGRR, whose alpha is at least 1, bit 32 for frosted and bit 33 for liquid glass.
+/// `look`: 0 takes the glass away; else the tint as 0xAABBGGRR, whose alpha is at least 1, bit 32 for frosted, bit 33 for liquid glass, and bit 34 for the letters
+/// of MyShell.
 unsafe fn order(h: HWND, look: usize) {
     if look != 0 && !stay() {
         return;

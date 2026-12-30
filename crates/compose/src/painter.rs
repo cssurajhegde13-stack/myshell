@@ -22,6 +22,10 @@ const LINES: &str = "lucide";
 /// The licences lie next to them.
 static OWN: [&[u8]; 2] = [include_bytes!("../fonts/Inter.ttf"), include_bytes!("../fonts/Lucide.ttf")];
 
+/// The font for words, for others who write in it.
+pub fn inter() -> &'static [u8] {
+    OWN[0]
+}
 /// What stands for a sign of the system in another set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sign {

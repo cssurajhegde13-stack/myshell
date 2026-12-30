@@ -1,5 +1,6 @@
 //! The upper part of a folder window is made with another toolkit, which can be asked for its parts the way developer
 //! tools do it. Parts that only paint a background are told to paint none.
+use crate::frame::LETTERS;
 use crate::say;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -12,7 +13,7 @@ use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Ole::{IObjectWithSite, IObjectWithSite_Impl};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
-type Handle = u64;
+pub type Handle = u64;
 #[repr(C)]
 pub struct Source {
     file: *const u16,
@@ -23,16 +24,16 @@ pub struct Source {
 }
 #[repr(C)]
 pub struct Relation {
-    parent: Handle,
+    pub parent: Handle,
     child: Handle,
     index: u32,
 }
 #[repr(C)]
 pub struct Element {
-    handle: Handle,
+    pub handle: Handle,
     source: Source,
-    kind: *const u16,
-    name: *const u16,
+    pub kind: *const u16,
+    pub name: *const u16,
     children: u32,
 }
 #[repr(C)]
@@ -58,11 +59,11 @@ struct Value {
 }
 
 #[interface("AA7A8931-80E4-4FEC-8F3B-553F87B4966E")]
-unsafe trait ICallback: IUnknown {
+pub unsafe trait ICallback: IUnknown {
     unsafe fn OnVisualTreeChange(&self, relation: Relation, element: Element, mutation: i32) -> HRESULT;
 }
 #[interface("BAD9EB88-AE77-4397-B948-5FA2DB0A19EA")]
-unsafe trait ICallback2: ICallback {
+pub unsafe trait ICallback2: ICallback {
     unsafe fn OnElementStateChanged(&self, element: Handle, state: i32, context: *const u16) -> HRESULT;
 }
 #[interface("A593B11A-D17F-48BB-8F66-83910731C8A5")]
@@ -88,7 +89,7 @@ struct Tree(ITree);
 unsafe impl Send for Tree {}
 static TREE: Mutex<Option<Tree>> = Mutex::new(None);
 
-fn text(s: *const u16) -> String {
+pub fn text(s: *const u16) -> String {
     if s.is_null() {
         String::new()
     } else {
@@ -109,6 +110,43 @@ fn page(kind: &str, name: &str) -> bool {
 struct Watcher {
     kinds: Mutex<HashMap<Handle, String>>,
 }
+/// Something about a part that is changed: about itself, or with `^` about what it is in. `a.b` is the b of its a.
+pub type Change = (&'static str, &'static str);
+const GONE: &[Change] = &[("Opacity", "0")];
+/// The shapes of MyShell: round, and without lines in between.
+fn shape(kind: &str, name: &str, parent: &str) -> &'static [Change] {
+    match (kind.rsplit('.').next().unwrap_or(kind), name) {
+        // The tab that is open is drawn as one with what is below it. Cut round it floats.
+        ("Grid", "TabContainer") => &[("^CornerRadius", "12")],
+        ("Path", "SelectedBackgroundPath") => &[("Fill.Color", "#2EFFFFFF")],
+        ("Path", "LeftRadiusRenderArc" | "RightRadiusRenderArc") => GONE,
+        ("Border", "BottomBorderLine" | "LeftBottomBorderLine" | "RightBottomBorderLine" | "TabSeparator") => GONE,
+        ("Button", "AddButton" | "CloseButton") => &[("CornerRadius", "12")],
+        ("Grid", "FileExplorerAddressBarGrid") => &[("CornerRadius", "16")],
+        ("Border", "BorderElement") => &[("CornerRadius", "16")],
+        ("Border", "AppBarButtonInnerBorder") => &[("CornerRadius", "14")],
+        ("Rectangle", "SeparatorRectangle") => &[("Opacity", "0.4")],
+        ("Grid", _) if parent.contains("CommandBarControl") => &[("BorderThickness", "0")],
+        ("TextBlock", "TextLabel") | ("TabViewItem", _) => &[("FontWeight", "SemiBold")],
+        // The names of the folders on the way here. What stands between them is a sign.
+        ("TextBlock", "") if parent.is_empty() || parent.ends_with("ItemContentPresenter") || parent.ends_with(".ContentPresenter#") => &[("FontWeight", "SemiBold")],
+        _ => &[],
+    }
+}
+/// Whether there are words in it, and whether that is sure. To look takes a while, and signs are letters of other fonts.
+fn written(kind: &str, name: &str, parent: &str) -> Option<bool> {
+    let sure = match (kind.rsplit('.').next().unwrap_or(kind), name) {
+        ("TextBox", _) | ("TextBlock", "TextLabel" | "OverflowTextLabel" | "KeyboardAcceleratorTextLabel") => true,
+        ("TextBlock", "") if parent.ends_with("PART_ItemContentPresenter") => true,
+        ("TextBlock", n) if n.contains("Chevron") || n.contains("Ellipsis") || parent.contains("Icon") => return None,
+        ("TextBlock", _) if parent.ends_with(".Grid#") => return None,
+        ("TextBlock", _) => false,
+        _ => return None,
+    };
+    Some(sure)
+}
+/// One that Windows did not know would leave the whole toolbar empty, so only the name of the font is given.
+pub const FONT: &str = "Inter Variable";
 impl ICallback_Impl for Watcher_Impl {
     unsafe fn OnVisualTreeChange(&self, r: Relation, e: Element, mutation: i32) -> HRESULT {
         let (kind, name) = (text(e.kind), text(e.name));
@@ -132,6 +170,20 @@ impl ICallback_Impl for Watcher_Impl {
                 p.push((e.handle, GetCurrentThreadId()));
             }
         }
+        if ON.load(Relaxed) {
+            crate::timed("shape", || {
+                for (what, value) in shape(&kind, &name, &parent) {
+                    let of = if what.starts_with('^') { r.parent } else { e.handle };
+                    let done = change(of, &kind, what, value, |_| true);
+                    say!("{kind}#{name} < {parent} {what} {value}: {done:?}");
+                }
+            });
+            if LETTERS.load(Relaxed) {
+                if let Some(sure) = written(&kind, &name, &parent) {
+                    crate::timed("letters", || change(e.handle, &kind, "FontFamily", FONT, |now| sure || now.starts_with("Segoe UI")));
+                }
+            }
+        }
         if hit && ON.load(Relaxed) {
             crate::timed("background", || background(e.handle, if page { TINT.load(Relaxed) } else { 0 }));
         }
@@ -144,6 +196,47 @@ impl ICallback2_Impl for Watcher_Impl {
     }
 }
 
+/// What Windows tells about one thing of a part: its number, of what kind it is, and what it is now.
+unsafe fn about(tree: &ITree, of: Handle, what: &str) -> Option<(u32, String, String)> {
+    let (mut n, mut from, mut m, mut values) = (0, std::ptr::null_mut(), 0, std::ptr::null_mut());
+    if tree.GetPropertyValuesChain(of, &mut n, &mut from, &mut m, &mut values).is_err() || values.is_null() {
+        return None;
+    }
+    let found = std::slice::from_raw_parts(values, m as usize).iter().find(|v| text(v.name) == what).map(|v| (v.index, text(v.kind), text(v.value)));
+    CoTaskMemFree(Some(from as _));
+    CoTaskMemFree(Some(values as _));
+    found
+}
+/// The numbers of what is changed, by the kind of the part, and of what kind each is. To ask for them takes a while.
+static NUMBERS: Mutex<Vec<(String, &'static str, u32, String)>> = Mutex::new(vec![]);
+/// Change this thing of a part to `value`, if what it is now is `fit` for that.
+pub unsafe fn change(mut of: Handle, on: &str, whole: &'static str, value: &str, fit: impl Fn(&str) -> bool) -> Option<()> {
+    let tree = TREE.try_lock().ok()?.as_ref()?.0.clone();
+    let mut what = whole.trim_start_matches('^');
+    if let Some((a, b)) = what.split_once('.') {
+        of = about(&tree, of, a)?.2.parse().ok().filter(|h| *h != 0)?;
+        what = b;
+    }
+    // Whether it fits is only seen by looking.
+    let known = if fit("") { NUMBERS.try_lock().ok().and_then(|n| n.iter().find(|n| n.0 == on && n.1 == whole).map(|n| (n.2, n.3.clone()))) } else { None };
+    let (index, kind) = match known {
+        Some(k) => k,
+        None => {
+            let (index, kind, now) = about(&tree, of, what)?;
+            if !fit(&now) {
+                return None;
+            }
+            if let Ok(mut n) = NUMBERS.try_lock() {
+                n.push((on.to_string(), whole, index, kind.clone()));
+            }
+            (index, kind)
+        }
+    };
+    // A colour is only one kind of brush.
+    let kind = if kind.ends_with(".Brush") { kind.replace(".Brush", ".SolidColorBrush") } else { kind };
+    let mut new = 0;
+    (tree.CreateInstance(BSTR::from(kind).as_ptr(), BSTR::from(value).as_ptr(), &mut new).is_ok() && tree.SetProperty(of, new, index).is_ok()).then_some(())
+}
 unsafe fn background(of: Handle, tint: u8) {
     let Some(tree) = TREE.try_lock().ok().and_then(|t| t.as_ref().map(|t| t.0.clone())) else { return };
     let (mut n, mut from, mut m, mut values) = (0, std::ptr::null_mut(), 0, std::ptr::null_mut());
@@ -171,10 +264,14 @@ impl IObjectWithSite_Impl for Site_Impl {
             *t = Some(Tree(tree.clone()));
         }
         let tree = Tree(tree);
+        let rooms = crate::rooms::here();
+        if !rooms && !ASKED.load(Relaxed) {
+            return Ok(());
+        }
         // On a thread of its own, or Explorer may wait for itself.
         let _ = std::thread::Builder::new().spawn(move || {
             let tree = tree;
-            let w: ICallback2 = Watcher { kinds: Mutex::default() }.into();
+            let w: ICallback2 = if rooms { crate::rooms::Watcher::new().into() } else { Watcher { kinds: Mutex::default() }.into() };
             let r = crate::timed("advise", || unsafe { tree.0.AdviseVisualTreeChange(w.as_raw()) });
             say!("advise {r:?}");
             // It is wanted as long as Explorer runs.

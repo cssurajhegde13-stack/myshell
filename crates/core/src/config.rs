@@ -218,6 +218,12 @@ pub struct Look {
     pub folders_clear: f32,
     pub folders_frosted: f32,
     pub folders_liquid: f32,
+    /// They are written in the font of this program, which Windows is lent for that.
+    pub folders_letters: bool,
+    /// The Settings of Windows look like those of this program.
+    pub rooms: bool,
+    /// Title bars of other programs are black.
+    pub frames: bool,
     /// Right-clicks on the desktop, on files and on folders open a menu of this program.
     pub menus: bool,
     /// Question boxes of Windows and of programs look like the panels of this one.
@@ -583,6 +589,9 @@ impl Default for Look {
             folders_clear: 0.3,
             folders_frosted: 0.25,
             folders_liquid: 0.4,
+            folders_letters: false,
+            rooms: false,
+            frames: false,
             menus: false,
             asks: true,
             cursor: Cursor::Windows,

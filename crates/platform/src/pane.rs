@@ -1,10 +1,12 @@
 //! Glass for the windows of File Explorer. The work is done by a library inside of it (`crates/pane`); here it is
 //! brought there and told what to do. Windows has a documented way for that, and nothing of Windows is changed on the disk.
-use crate::{util, Post};
+use crate::{rooms, util, Post};
 use smooth_core::folders;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -169,6 +171,8 @@ pub fn in_the_way() -> Option<String> {
 pub enum Event {
     /// An Explorer that had glass has ended, with this code and after this time.
     Ended(u32, Duration),
+    /// The Settings of Windows, which had been dressed, have ended.
+    RoomsEnded(u32, Duration),
     /// This mod does the same.
     Taken(String),
     Failed(String),
@@ -176,6 +180,9 @@ pub enum Event {
 enum Order {
     Look(usize),
     Menus(isize),
+    /// The Settings of Windows are to look like MyShell when they open.
+    Rooms,
+    Room(u32),
     Gone(u32),
     Leave(Sender<()>),
 }
@@ -187,7 +194,7 @@ impl Panes {
         let (tx, rx) = channel();
         let me = tx.clone();
         util::thread("folders", move || {
-            let mut w = Work { dir, dll: None, done: HashMap::new(), asked: HashMap::new(), seen: HashSet::new(), told: false, me, tell };
+            let mut w = Work { dir, dll: None, done: HashMap::new(), asked: HashMap::new(), seen: HashSet::new(), rooms: HashSet::new(), looking: Default::default(), told: false, me, tell };
             let mut next = None;
             while let Some(o) = next.take().or_else(|| rx.recv().ok()) {
                 match o {
@@ -205,7 +212,10 @@ impl Panes {
                         w.look(l);
                     }
                     Order::Menus(to) => w.menus(to),
+                    Order::Rooms => w.rooms(),
+                    Order::Room(p) => w.room(p),
                     Order::Gone(p) => {
+                        w.rooms.remove(&p);
                         w.seen.remove(&p);
                         w.done.retain(|k, _| k.1 != p);
                         w.asked.retain(|k, _| k.1 != p);
@@ -229,6 +239,10 @@ impl Panes {
     pub fn menus(&self, to: isize) {
         let _ = self.0.send(Order::Menus(to));
     }
+    /// Dress the Settings of Windows, if they are open.
+    pub fn rooms(&self) {
+        let _ = self.0.send(Order::Rooms);
+    }
     /// Give all windows their ordinary look, and wait for it, but not for long.
     pub fn leave(self) {
         let (tx, rx) = channel();
@@ -245,6 +259,10 @@ struct Work {
     asked: HashMap<(isize, u32), (isize, u8)>,
     /// Processes whose end is being waited for.
     seen: HashSet<u32>,
+    /// The Settings that were asked to load the library, by their processes.
+    rooms: HashSet<u32>,
+    /// Whether somebody waits for the inside of a frame.
+    looking: Arc<AtomicBool>,
     told: bool,
     me: Sender<Order>,
     tell: Post<Event>,
@@ -274,7 +292,7 @@ impl Work {
         let Some(dll) = self.library() else { return };
         for w in todo {
             if look != 0 {
-                self.watch(w.1);
+                self.watch(w.1, false);
             }
             let ok = set(&dll, w.0, look).is_ok();
             let d = self.done.entry(w).or_default();
@@ -309,14 +327,44 @@ impl Work {
         let Some(dll) = self.library() else { return };
         for w in todo {
             if to != 0 {
-                self.watch(w.1);
+                self.watch(w.1, false);
             }
             let ok = menus(&dll, w.0, to).is_ok();
             let d = self.asked.entry(w).or_default();
             *d = if ok { (to, 0) } else { (d.0, d.1 + 1) };
         }
     }
-    fn watch(&mut self, pid: u32) {
+    fn rooms(&mut self) {
+        let (all, empty) = rooms::framed();
+        all.iter().for_each(|p| self.room(*p));
+        // The frame comes first and is empty for a moment. That is the time to start, or their old look would be seen.
+        // Frames of other programs may stay empty, so nobody else has to wait for that.
+        if !empty || self.looking.swap(true, Relaxed) {
+            return;
+        }
+        let (looking, me) = (self.looking.clone(), self.me.clone());
+        util::thread("frames", move || {
+            for _ in 0..12 {
+                let now = rooms::running();
+                now.iter().for_each(|p| drop(me.send(Order::Room(*p))));
+                if !now.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            looking.store(false, Relaxed);
+        });
+    }
+    fn room(&mut self, pid: u32) {
+        if self.rooms.contains(&pid) || !rooms::is(pid) {
+            return;
+        }
+        let Some(dll) = self.library() else { return };
+        self.rooms.insert(pid);
+        self.watch(pid, true);
+        util::thread("rooms", move || drop(rooms::dress(pid, &dll)));
+    }
+    fn watch(&mut self, pid: u32, rooms: bool) {
         if self.seen.contains(&pid) {
             return;
         }
@@ -329,7 +377,7 @@ impl Work {
             let _ = GetExitCodeProcess(p, &mut code);
             let _ = CloseHandle(p);
             let _ = me.send(Order::Gone(pid));
-            tell(Event::Ended(code, since.elapsed()));
+            tell(if rooms { Event::RoomsEnded(code, since.elapsed()) } else { Event::Ended(code, since.elapsed()) });
         });
     }
 }
