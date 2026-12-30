@@ -1,0 +1,15 @@
+ui/
+art/
+home/
+clips/
+*.h264
+*.json
+*.mp4
+*.wav
+*.aac
+*.png
+*.webp
+*.jpg
+profile-*
+log-*
+Inter.ttf

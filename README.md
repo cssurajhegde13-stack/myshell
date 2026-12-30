@@ -1,5 +1,11 @@
 # MyShell
 
+**[See the page and the film](https://cssurajhegde13-stack.github.io/myshell/)**: what it does, in 100 seconds.
+
+[![The name MyShell under a drop of glass](docs/media/poster.jpg)](https://cssurajhegde13-stack.github.io/myshell/#film)
+
+There is no ready-made download yet; [below](#build) is how to build it.
+
 **This is a changed version of [Smooth](https://github.com/fursonek/smooth) 0.6.0 by fursonek and contributors.** Changes began on 29 December 2026.
 Like Smooth, it is free software under the [GNU GPL, version 3](LICENSE); `motion`, `shapes` and `compose` stay under MIT or Apache 2.0.
 
@@ -19,7 +25,7 @@ What is different so far:
 This is an exception to what is said about other programs below, and it is off until you switch it on. No file of Windows is changed. If Explorer crashes, it switches itself off.
 A big update of Windows may break it. How it is done was learnt from two [Windhawk mods](https://github.com/ramensoftware/windhawk-mods): *Windows 11 File Explorer Styler* by m417z (GPL-3.0) and *Translucent Windows* by Undisputed00x.
 
-`cargo build -p smooth-shell -p smooth-pane --profile fast` builds `target\fast\myshell.exe` and `target\fast\myshell_pane.dll`, which belongs next to it. The crates keep their names, so that changes to Smooth can be merged.
+<a id="build"></a>`cargo build -p smooth-shell -p smooth-pane --profile fast` builds `target\fast\myshell.exe` and `target\fast\myshell_pane.dll`, which belongs next to it. The crates keep their names, so that changes to Smooth can be merged.
 Everything below is the original description of Smooth.
 
 ---

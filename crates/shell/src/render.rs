@@ -44,7 +44,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| !matches!(a.as_str(), "light" | "dusk") && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -52,6 +52,9 @@ pub fn run(args: &[String]) -> Result<()> {
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
                 let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
+                if has("dusk") {
+                    dusk(&gfx, &mut st, !has("light"));
+                }
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
                     let tint = smooth_core::color::accent(&p.rgba());
@@ -67,13 +70,7 @@ pub fn run(args: &[String]) -> Result<()> {
             st.pal = st.cfg.look.palette(!has("light"), st.accent);
         }
         if has("dusk") {
-            if let Some(d) = smooth_core::dress::ALL.iter().find(|d| d.0 == "Dusk") {
-                smooth_core::dress::wear(&mut st.cfg.look, d);
-            }
-            st.accent = rgb(0x4cc2ff);
-            st.pal = st.cfg.look.palette(!has("light"), st.accent);
-            gfx.shared.set_family(&st.cfg.look.font);
-            gfx.shared.set_signs(Some(crate::lines::sign));
+            dusk(&gfx, &mut st, !has("light"));
         }
         let Some(list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
@@ -99,6 +96,17 @@ pub fn run(args: &[String]) -> Result<()> {
             None => Ok(()),
         }
     }
+}
+
+/// The look "Dusk" with its own letters and signs.
+fn dusk(gfx: &Gfx, st: &mut State, dark: bool) {
+    if let Some(d) = smooth_core::dress::ALL.iter().find(|d| d.0 == "Dusk") {
+        smooth_core::dress::wear(&mut st.cfg.look, d);
+    }
+    st.accent = rgb(0x4cc2ff);
+    st.pal = st.cfg.look.palette(dark, st.accent);
+    gfx.shared.set_family(&st.cfg.look.font);
+    gfx.shared.set_signs(Some(crate::lines::sign));
 }
 
 /// Frames around the parts in which a page comes in, and how many pixels of it would be missing meanwhile.
@@ -518,6 +526,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     }])
 }
 
+/// One of the pictures that come with Windows, or for a film the one of that name in another folder.
+fn web(name: &str) -> String {
+    match std::env::var("MYSHELL_PICTURES") {
+        Ok(dir) => format!(r"{dir}\{}.jpg", name.rsplit('\\').next().unwrap_or(name)),
+        _ => format!(r"C:\Windows\Web\{name}.jpg"),
+    }
+}
+
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
 fn copy(st: &mut State) {
     let utc = os::util::now();
@@ -538,7 +554,7 @@ fn copy(st: &mut State) {
     .into_iter()
     .enumerate()
     {
-        let path = format!("C:\\Windows\\Web\\{name}.jpg");
+        let path = web(name);
         if let Ok(Pixels { w, h, .. }) = os::image::load(&path, 4096) {
             let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
             put(StashKind::Image(path), at, Some(Picture { w, h, bytes, shot: i % 2 == 1 }));
@@ -561,7 +577,7 @@ fn copy(st: &mut State) {
 /// A picture with one of everything on it.
 fn sketch(st: &mut State, hide: bool) {
     use smooth_core::sketch::Tool;
-    let path = r"C:\Windows\Web\Screen\img104.jpg".to_string();
+    let path = web(r"Screen\img104");
     let Ok(p) = os::image::load(&path, 1920) else { return };
     let mut d = Drawing::new(path, &p);
     let s = &mut d.sketch;
@@ -621,6 +637,18 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 st.drafts.insert(Field::Search, TextBox::new(value));
                 st.results = crate::search::results(&st, value);
                 st.selected = 0;
+            }
+            // What is typed on the bar, and what is found meanwhile.
+            ("find" | "find-bar", _) if !value.is_empty() => {
+                st.now = os::util::local_now();
+                st.drafts.insert(Field::Search, TextBox::new(value));
+                st.results = crate::search::results(&st, value);
+                st.selected = 0;
+            }
+            ("reply", _) if !value.is_empty() => drop(st.drafts.insert(Field::Reply, TextBox::new(value))),
+            // Without the words, for a film that sings them itself.
+            ("tool-music-timed", Some(_)) => {
+                st.lyrics.now = smooth_core::lyrics::Lyrics::Timed(vec![smooth_core::lyrics::Line { at: 0.0, text: " ".into(), ..Default::default() }]);
             }
             _ => {}
         }

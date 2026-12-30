@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyShell for Windows 11</title>
+<meta name="description" content="MyShell puts one floating bar of glass in place of the Windows 11 taskbar, with a pill that grows into whatever you need. Free and open source.">
+<meta property="og:title" content="MyShell for Windows 11">
+<meta property="og:description" content="Your desktop, made of glass. One floating bar, and one pill that grows into whatever you need.">
+<meta property="og:image" content="https://cssurajhegde13-stack.github.io/myshell/media/poster.jpg">
+<meta name="theme-color" content="#0b1236">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='%234cc2ff'%3E%3Crect x='3' y='3' width='12' height='12' rx='4'/%3E%3Crect x='17' y='3' width='12' height='12' rx='4' fill='%239fdcff'/%3E%3Crect x='3' y='17' width='12' height='12' rx='4' fill='%232f7fe0'/%3E%3Crect x='17' y='17' width='12' height='12' rx='4'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+@font-face{font-family:Inter;src:url(media/Inter.ttf);font-weight:100 900;font-display:swap}
+:root{color-scheme:dark;--ink:#f6f7fc;--soft:#c9d0e6;--sky:#4cc2ff;--dusk:#0b1236;--sea:#052a3d;--ember:#32101f;--violet:#1e1148;--forest:#07281f}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--dusk);color:var(--ink);font:17px/1.6 Inter,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+a{color:var(--sky)}
+img,video{display:block;max-width:100%}
+h1,h2{line-height:1.05;letter-spacing:-.03em;margin:0;text-wrap:balance}
+h1{font-size:clamp(40px,5.4vw,68px);font-weight:750}
+h2{font-size:clamp(32px,3.8vw,50px);font-weight:720}
+h3{font-size:18px;margin:0 0 4px;letter-spacing:-.01em}
+p{margin:0;max-width:62ch;text-wrap:pretty}
+:focus-visible{outline:3px solid var(--sky);outline-offset:3px;border-radius:8px}
+header{position:relative;min-height:min(100svh,1080px);display:flex;flex-direction:column;isolation:isolate;overflow:hidden}
+header picture,header picture img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 100%;z-index:-1}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px 26px;padding:20px max(5vw,20px)}
+nav a{color:var(--ink);text-decoration:none;font-weight:600;font-size:16px;padding:10px 0}
+nav a:hover{text-decoration:underline;text-underline-offset:5px}
+nav a:first-child{margin-right:auto;display:flex;align-items:center;gap:11px;font-size:19px;font-weight:750;letter-spacing:-.02em}
+nav svg{width:24px}
+.lead{margin:auto;padding:24px max(5vw,20px) 22vh;text-align:center;display:grid;justify-items:center;gap:22px}
+.lead p{font-size:clamp(18px,1.6vw,22px);line-height:1.5;color:#eef1fb;max-width:40em}
+.go{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:6px}
+.go a{padding:14px 26px;border-radius:99px;font-weight:650;text-decoration:none;color:#04121d;background:var(--sky)}
+.go a+a{color:var(--ink);background:#0006;box-shadow:inset 0 0 0 1px #fff5;backdrop-filter:blur(14px)}
+.go a:hover{filter:brightness(1.12)}
+.band{padding:clamp(56px,7vw,112px) max(5vw,20px)}
+.in{max-width:1320px;margin:auto}
+#film{background:#050817}
+#film video{width:100%;aspect-ratio:16/9;border-radius:clamp(12px,1.6vw,24px);background:#000}
+#film .in{display:grid;gap:28px}
+.note{font-size:15px;color:var(--soft)}
+.show .in{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:clamp(28px,4.5vw,72px);align-items:center}
+.show .say{display:grid;gap:18px}
+.show p{color:var(--soft)}
+.show:nth-of-type(even) .say{order:2}
+.show:nth-of-type(even) .in{grid-template-columns:minmax(0,8fr) minmax(0,5fr)}
+.show video{width:100%;aspect-ratio:16/9;border-radius:clamp(12px,1.6vw,22px)}
+.show .two{display:grid;gap:18px}
+.dusk{background:var(--dusk)}.sea{background:var(--sea)}.ember{background:var(--ember)}.violet{background:var(--violet)}.forest{background:var(--forest)}
+.more{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:30px 44px;margin:44px 0 0;padding:0;list-style:none}
+.more p{font-size:16px;color:var(--soft)}
+.get .in{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:clamp(36px,5vw,80px)}
+.get .in>div{display:grid;gap:18px;align-content:start}
+.get p,.get li{color:var(--soft)}
+.get ul{margin:0;padding-left:20px;display:grid;gap:12px}
+.get b{color:var(--ink)}
+pre{margin:0;overflow-x:auto;background:#04091d;border-radius:14px;padding:18px 20px;font:14.5px/1.75 Consolas,"Cascadia Mono",monospace}
+code{font-family:Consolas,"Cascadia Mono",monospace;font-size:.94em}
+footer{background:#050817;color:var(--soft);font-size:15px}
+footer .in{display:grid;gap:14px}
+footer p{max-width:86ch}
+@media(max-width:860px){.show .in,.show:nth-of-type(even) .in{grid-template-columns:minmax(0,1fr)}.show:nth-of-type(even) .say{order:0}.lead{padding-bottom:30vh}nav a:not(:first-child){font-size:14.5px}nav{column-gap:12px;padding-inline:max(4vw,16px)}nav a:first-child{font-size:17px;gap:8px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header>
+ <picture><source media="(max-width:860px)" srcset="media/hero-small.webp"><img src="media/hero.webp" alt="A desktop with folds of blue, violet and coral satin. Along the foot runs the bar: islands of glass with the search field, processor, memory, weather, clock, music and apps." width="1920" height="1080"></picture>
+ <nav aria-label="On this page">
+  <a href="#"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="#4cc2ff"><rect x="3" y="3" width="12" height="12" rx="4"/><rect x="17" y="3" width="12" height="12" rx="4" fill="#9fdcff"/><rect x="3" y="17" width="12" height="12" rx="4" fill="#5aa0f0"/><rect x="17" y="17" width="12" height="12" rx="4"/></g></svg>MyShell</a>
+  <a href="#film">Film</a><a href="#features">Features</a><a href="#get">Get it</a><a href="https://github.com/cssurajhegde13-stack/myshell">Source</a>
+ </nav>
+ <div class="lead">
+  <h1>Your desktop, made of glass</h1>
+  <p>MyShell puts one floating bar in place of the Windows 11 taskbar, and one pill in the middle that grows into whatever you need.</p>
+  <div class="go"><a href="#film">Watch the film</a><a href="#get">Get MyShell</a></div>
+ </div>
+</header>
+<main>
+<section id="film" class="band"><div class="in">
+ <h2>MyShell in 100 seconds</h2>
+ <video controls preload="none" playsinline poster="media/poster.jpg"><source src="media/myshell.mp4" type="video/mp4">Your browser does not play this film. <a href="media/myshell.mp4">Download it</a> instead.</video>
+ <p class="note">The panels are the real ones, painted by the program itself and filled with made-up data. The camera, the windows, the messages and the song are staged, and the drops, the ripples and the dancing light are effects of the film.</p>
+</div></section>
+
+<section id="features" class="band show dusk"><div class="in">
+ <div class="say"><h2>One pill for what matters now</h2><p>The song that plays, a volume change, the timer, the next appointment, a call, a download, a sign-in code to copy. Each of them shows in the same place and makes room for the next.</p></div>
+ <video data-clip="pill" aria-label="The pill turns from music into volume, brightness, a timer, an appointment, a call, a download and a code"></video>
+</div></section>
+
+<section class="band show sea"><div class="in">
+ <div class="say"><h2>Click it, and it opens</h2><p>Home has the player, the last things you copied, to-dos, notifications and the calendar. One row of buttons leads on to notes, a calculator, alarms, workspaces, mail, downloads and the task manager. Nothing opens a window of its own.</p></div>
+ <video data-clip="home" aria-label="The pill grows into Home, notes, the calculator, the clock, the calendar and workspaces"></video>
+</div></section>
+
+<section class="band show ember"><div class="in">
+ <div class="say"><h2>Answer right there</h2><p>The latest message waits in the pill until you deal with it. Point at it to read all of it, and answer without opening the app, wherever the app lets Windows take a reply. Mail from a connected mailbox works the same way.</p></div>
+ <video data-clip="reply" aria-label="A message arrives in the pill, a reply is typed and sent"></video>
+</div></section>
+
+<section class="band show violet"><div class="in">
+ <div class="say"><h2>Ask the bar anything</h2><p>Sums, units, money, the time and the weather anywhere. Then apps, settings and every file on the computer. Only what the computer doesn’t know is looked up online, and you can switch that off.</p></div>
+ <video data-clip="search" aria-label="A sum, a conversion from miles and a question about the Eiffel Tower are typed into the bar and answered above it"></video>
+</div></section>
+
+<section class="band show forest"><div class="in">
+ <div class="say"><h2>Every word, in time</h2><p>A music player with the cover, the volume and the lyrics, which light up as they are sung when the timing is known. It follows whatever is playing, in any player that tells Windows about it.</p></div>
+ <video data-clip="music" aria-label="The player opens and the words of a song light up one after another"></video>
+</div></section>
+
+<section class="band show sea"><div class="in">
+ <div class="say"><h2>Glass that bends the light</h2><p>Choose liquid, deep, frosted or clear glass, and set how strongly it is tinted. The edge works like a lens over whatever is behind it. If you like, the folders of File Explorer can be made of the same glass.</p></div>
+ <div class="two"><video data-clip="glass" aria-label="A large lens of glass moves over the words Liquid glass while a slider makes it clear or tinted"></video><video data-clip="folder" aria-label="A File Explorer window made of glass"></video></div>
+</div></section>
+
+<section class="band show ember"><div class="in">
+ <div class="say"><h2>Windows in their place</h2><p>Alt+Tab deals your windows like a deck of cards, or in one of five other styles. Windows can also share the screen by themselves, edge to edge, and nothing shifts when a message comes in.</p></div>
+ <div class="two"><video data-clip="deck" aria-label="Alt and Tab move through five windows like cards"></video><video data-clip="tiles" aria-label="Four windows share the screen without gaps while a message arrives in the pill"></video></div>
+</div></section>
+
+<section class="band dusk"><div class="in">
+ <h2>And a lot more</h2>
+ <ul class="more">
+  <li><h3>Task manager</h3><p>What runs, what it uses, and what starts with Windows.</p></li>
+  <li><h3>Screenshots</h3><p>Draw on them, hide what nobody should see, copy the words out of them.</p></li>
+  <li><h3>Clipboard</h3><p>Texts, links, colours, files and pictures, with search.</p></li>
+  <li><h3>Quick settings</h3><p>Wi-Fi, Bluetooth, sound for each app, brightness, night light.</p></li>
+  <li><h3>AI limits</h3><p>How much of your Claude and ChatGPT plans is left, for five hours and for the week.</p></li>
+  <li><h3>Workspaces</h3><p>Sets of apps and pages that open together, each in its place.</p></li>
+  <li><h3>Stay awake</h3><p>For an hour, for four, or until you switch it off.</p></li>
+  <li><h3>Mail</h3><p>Gmail, iCloud and other mailboxes. The password stays in the Windows vault.</p></li>
+  <li><h3>Your own look</h3><p>17 ready-made looks, accent colours and mouse pointers.</p></li>
+ </ul>
+</div></section>
+
+<section id="get" class="band get violet"><div class="in">
+ <div>
+  <h2>Get MyShell</h2>
+  <p>MyShell is young, so expect rough edges. There is no ready-made download yet, but you can build it yourself. You need Windows 11 (x64), <a href="https://rustup.rs">Rust</a> and the Visual Studio C++ build tools.</p>
+  <pre tabindex="0" aria-label="Commands to build MyShell"><code>git clone https://github.com/cssurajhegde13-stack/myshell.git
+cd myshell
+cargo build --profile fast -p smooth-shell -p smooth-pane
+target\fast\myshell.exe --try</code></pre>
+  <p><code>--try</code> starts it next to the normal taskbar, which stays where it is. Without it, MyShell takes the taskbar’s place.</p>
+ </div>
+ <div>
+  <h2>Careful with your PC</h2>
+  <ul>
+   <li><b>Your taskbar comes back.</b> A second tiny process brings it back when MyShell quits or crashes.</li>
+   <li><b>No account, no administrator rights.</b> No file of Windows is changed.</li>
+   <li><b>Only what you ask for goes online.</b> That means the weather, exchange rates, news, lyrics, your mail, and questions the computer can’t answer. What looks like a password, a number or an address isn’t sent from the search field.</li>
+   <li><b>One exception you switch on yourself.</b> The glass in File Explorer loads a small library into Explorer. It is off at first, and a big Windows update may break it.</li>
+  </ul>
+ </div>
+</div></section>
+</main>
+<footer class="band"><div class="in">
+ <p>MyShell is a changed version of <a href="https://github.com/fursonek/smooth">Smooth</a> 0.6.0 by fursonek and contributors. Like Smooth, it is free software under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License, version 3</a>.</p>
+ <p>Several tools were inspired by <a href="https://github.com/JunnDung/pilune">Pilune</a>. How the glass in File Explorer is done was learnt from two <a href="https://github.com/ramensoftware/windhawk-mods">Windhawk mods</a>, by m417z and Undisputed00x. The letters are <a href="https://github.com/rsms/inter">Inter</a>, the icons <a href="https://github.com/lucide-icons/lucide">Lucide</a>.</p>
+ <p>Windows is a trademark of Microsoft. MyShell is not made by Microsoft or by any other company whose apps appear here.</p>
+</div></footer>
+<script>
+{
+ // The short clips are only fetched and played while they are in view.
+ const still = matchMedia('(prefers-reduced-motion: reduce)');
+ const seen = new IntersectionObserver(list => {
+  for (const { target: v, isIntersecting: on } of list) {
+   if (!on || still.matches) { v.pause(); continue; }
+   if (!v.src) v.src = `media/${v.dataset.clip}.mp4`;
+   v.play().catch(() => {});
+  }
+ }, { rootMargin: '120px 0px' });
+ for (const v of document.querySelectorAll('video[data-clip]')) {
+  v.poster = `media/${v.dataset.clip}.webp`;
+  v.muted = v.loop = v.playsInline = true;
+  v.preload = 'none';
+  seen.observe(v);
+ }
+}
+</script>
+</body>
+</html>

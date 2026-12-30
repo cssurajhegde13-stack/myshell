@@ -1,0 +1,21 @@
+<script type=module>
+import {WALL,PAL} from './wall.js';
+const save=(n,c,t='image/jpeg',q=.93)=>new Promise(r=>c.toBlob(async b=>{await fetch('/save?name='+n,{method:'POST',body:b});r()},t,q));
+const g=document.createElement('canvas').getContext('webgl2',{preserveDrawingBuffer:true});
+const sh=(t,s)=>{const o=g.createShader(t);g.shaderSource(o,s);g.compileShader(o);if(!g.getShaderParameter(o,g.COMPILE_STATUS))console.error('FAIL '+g.getShaderInfoLog(o));return o};
+const P=g.createProgram();g.attachShader(P,sh(g.VERTEX_SHADER,`#version 300 es
+void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1)*4.-1.;gl_Position=vec4(p,0,1);}`));
+g.attachShader(P,sh(g.FRAGMENT_SHADER,`#version 300 es
+precision highp float;out vec4 o;uniform vec2 res;uniform vec3 at;${WALL}
+void main(){vec2 u=vec2(gl_FragCoord.x,res.y-gl_FragCoord.y)/res.y;vec3 c=vec3(0);for(int i=0;i<4;i++){c+=wall((u+vec2(i&1,i>>1)*.5/res.y)*at.z+at.xy);}o=vec4(pow(c/4.,vec3(.96)),1);}`));g.linkProgram(P);g.useProgram(P);
+const U=n=>g.getUniformLocation(P,n);
+function pic(w,h,pal,t,x=0,y=0,z=1){g.canvas.width=w;g.canvas.height=h;g.viewport(0,0,w,h);g.uniform3fv(U('pal'),PAL[pal]);g.uniform1f(U('wt'),t);g.uniform2f(U('res'),w,h);g.uniform3f(U('at'),x,y,z);g.drawArrays(g.TRIANGLES,0,3);const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(g.canvas,0,0);return c}
+for(const [n,p,t] of [['dusk','dusk',8],['sea','sea',20],['ember','ember',31],['violet','violet',44],['forest','forest',12],['night','night',3]])await save(`art/w_${n}.jpg`,pic(1920,1080,p,t));
+let i=0;for(const [n,p] of [['img104','sea'],['img105','violet'],['img25','ember'],['img30','forest'],['img33','dusk'],['img21','sea'],['img19','ember'],['img101','violet']])await save(`art/web/${n}.jpg`,pic(1920,1200,p,60+7*i++,i*.4,0,1.2));
+{const c=pic(640,640,'forest',5,.2,.1,.9),x=c.getContext('2d');let q=x.createLinearGradient(0,0,0,640);q.addColorStop(0,'#0a1030cc');q.addColorStop(.6,'#0a103000');x.fillStyle=q;x.fillRect(0,0,640,640);
+ x.fillStyle='#fff';let r=7;const rn=()=>(r=(r*16807)%2147483647)/2147483647;for(let k=0;k<70;k++){x.globalAlpha=rn()*.8;x.beginPath();x.arc(rn()*640,rn()*330,rn()*1.8+.4,0,7);x.fill()}x.globalAlpha=1;
+ for(const [b,col] of [[430,'#0c3a3f'],[500,'#082a30'],[575,'#041519']]){x.fillStyle=col;x.beginPath();x.moveTo(0,640);for(let k=0;k<=640;k+=8)x.lineTo(k,b+40*Math.sin(k*.008+b)+22*Math.sin(k*.021+b*2));x.lineTo(640,640);x.fill()}await save('art/cover.png',c,'image/png')}
+{const c=pic(256,256,'ember',2,0,0,.5),x=c.getContext('2d');x.fillStyle='#ffe3cf';x.fillStyle='#5b2333';x.beginPath();x.ellipse(128,112,58,66,0,0,7);x.fill();x.fillStyle='#ffd2b3';x.beginPath();x.ellipse(128,118,42,50,0,0,7);x.fill();x.fillStyle='#5b2333';x.beginPath();x.ellipse(116,80,52,28,-.35,0,7);x.fill();x.fillStyle='#ffd2b3';x.fillRect(112,155,32,40);x.fillStyle='#2f55c9';x.beginPath();x.ellipse(128,262,88,76,0,0,7);x.fill();await save('art/face.png',c,'image/png')}
+{const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');const q=x.createLinearGradient(0,0,0,256);q.addColorStop(0,'#ffd86b');q.addColorStop(1,'#ff9f3e');x.fillStyle=q;x.beginPath();x.roundRect(20,20,216,216,52);x.fill();x.fillStyle='#fff';x.beginPath();x.roundRect(66,72,124,16,8);x.roundRect(66,112,124,16,8);x.roundRect(66,152,80,16,8);x.fill();await save('art/icon.png',c,'image/png')}
+await fetch('/save?name=art/done',{method:'POST',body:'1'});
+</script>

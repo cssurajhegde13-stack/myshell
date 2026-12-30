@@ -1,0 +1,7 @@
+<script type=module>
+try{const q=new URLSearchParams(location.search),b=await (await fetch(q.get('in'))).arrayBuffer(),d=new Int16Array(b,44),n=d.length/2,m={sizes:[]},parts=[];
+const e=new AudioEncoder({error:x=>console.error('FAIL '+x),output:(c,i)=>{if(i?.decoderConfig?.description&&!m.desc)m.desc=btoa(String.fromCharCode(...new Uint8Array(i.decoderConfig.description)));const u=new Uint8Array(c.byteLength);c.copyTo(u);parts.push(u);m.sizes.push(u.length)}});
+e.configure({codec:'mp4a.40.2',sampleRate:48000,numberOfChannels:2,bitrate:192000});
+for(let i=0;i<n;i+=4800){const k=Math.min(4800,n-i),a=new AudioData({format:'s16',sampleRate:48000,numberOfFrames:k,numberOfChannels:2,timestamp:Math.round(i/48000*1e6),data:d.subarray(i*2,(i+k)*2)});e.encode(a);a.close()}
+await e.flush();await fetch('/save?name=music.aac',{method:'POST',body:new Blob(parts)});await fetch('/save?name=music.json',{method:'POST',body:JSON.stringify(m)})}catch(x){console.error('FAIL '+x)}
+</script>
