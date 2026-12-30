@@ -196,6 +196,11 @@ unsafe fn now(h: HWND, look: usize) {
         // Where nothing is painted yet, glass is a hole as well.
         let dark = || cover(h, (look >> 24) as u8);
         dark();
+        // What an open window shows has colours without depth. On glass they would be added to what is behind, a flash of
+        // grey, so they give way to ours before there is any.
+        if IsWindowVisible(h).as_bool() {
+            let _ = timed("before", || RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW));
+        }
         timed("glass", || glass(h, look));
         dark();
         let _ = timed("redraw", || RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW));
@@ -244,6 +249,8 @@ unsafe fn glass(h: HWND, look: usize) {
     say(DWMWA_SYSTEMBACKDROP_TYPE, if frosted(look) { DWMSBT_TRANSIENTWINDOW.0 } else { DWMSBT_NONE.0 });
     say(DWMWA_USE_HOSTBACKDROPBRUSH, 1);
     say(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
+    // Nor the thin line of Windows around it.
+    say(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE as i32);
     // Without this the frame, which now is everywhere, would be seen instead of what is behind the window.
     let r = CreateRectRgn(0, 0, -1, -1);
     let _ = DwmEnableBlurBehindWindow(h, &DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION, fEnable: TRUE, hRgnBlur: r, ..Default::default() });
@@ -271,8 +278,21 @@ unsafe fn plain(h: HWND) {
     let _ = DwmSetWindowAttribute(h, DWMWA_SYSTEMBACKDROP_TYPE, &tabbed as *const _ as _, 4);
     let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
     let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, 4);
+    let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_DEFAULT as *const _ as _, 4);
     SendMessageW(h, WM_NCACTIVATE, Some(WPARAM((GetForegroundWindow() == h) as usize)), None);
     SendMessageW(h, WM_DWMCOMPOSITIONCHANGED, None, None);
+}
+/// Whether no other window of this program is made of glass.
+fn last(h: HWND) -> bool {
+    GLASS.lock().is_ok_and(|mut g| {
+        g.get_or_insert_default().retain(|o, _| *o != h.0 as isize && unsafe { IsWindow(Some(HWND(*o as _))) }.as_bool());
+        g.as_ref().is_none_or(|g| g.is_empty())
+    })
+}
+/// Whether this is the Explorer that has the desktop, which never ends.
+unsafe fn home() -> bool {
+    let mut p = 0;
+    FindWindowW(w!("Progman"), None).is_ok_and(|d| GetWindowThreadProcessId(d, Some(&mut p)) != 0) && p == std::process::id()
 }
 /// Listens to a window made of glass.
 unsafe extern "system" fn watch(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -282,6 +302,11 @@ unsafe extern "system" fn watch(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize,
             under::take(h);
             shine::take(h);
             let _ = RemoveWindowSubclass(h, Some(watch), 1);
+            let r = DefSubclassProc(h, m, w, l);
+            if last(h) && !home() {
+                toolbar::end();
+            }
+            return r;
         }
         _ => {}
     }

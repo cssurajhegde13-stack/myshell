@@ -88,6 +88,10 @@ struct Tree(ITree);
 // The service takes calls from the threads it calls us on.
 unsafe impl Send for Tree {}
 static TREE: Mutex<Option<Tree>> = Mutex::new(None);
+/// Who listens to it, and where.
+struct Ear(ITree, ICallback2);
+unsafe impl Send for Ear {}
+static EAR: Mutex<Option<Ear>> = Mutex::new(None);
 
 pub fn text(s: *const u16) -> String {
     if s.is_null() {
@@ -302,8 +306,11 @@ impl IObjectWithSite_Impl for Site_Impl {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
-            // It is wanted as long as Explorer runs.
-            std::mem::forget(w);
+            // It is wanted until `end`.
+            match EAR.lock() {
+                Ok(mut e) => std::mem::forget(e.replace(Ear(tree.0.clone(), w))),
+                Err(_) => std::mem::forget(w),
+            }
         });
         Ok(())
     }
@@ -371,6 +378,23 @@ pub unsafe fn enter() -> bool {
     });
     ASKED.store(done, Relaxed);
     done
+}
+/// The last folder of an Explorer that has nothing else to do is closed. While somebody listens to its parts it would
+/// never end, and every folder would leave its hundred megabytes behind.
+pub fn end() {
+    let _ = std::thread::Builder::new().spawn(|| {
+        let ear = EAR.lock().ok().and_then(|mut e| e.take());
+        let tree = TREE.lock().ok().and_then(|mut t| t.take());
+        if let Some(e) = ear {
+            let r = unsafe { e.0.UnadviseVisualTreeChange(e.1.as_raw()) };
+            say!("unadvise {r:?}");
+        }
+        drop(tree);
+        if let Ok(mut p) = PAGES.lock() {
+            p.clear();
+        }
+        ASKED.store(false, Relaxed);
+    });
 }
 /// Nobody came, though a door was open: the next `enter` asks once more.
 pub fn not_yet() {

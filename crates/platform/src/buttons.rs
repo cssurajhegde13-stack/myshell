@@ -771,7 +771,9 @@ fn picture(k: &Look, hot: [f32; 3], rows: &[[u8; 3]]) -> Vec<u32> {
                 over(if which == 2 && on > 0.5 { [255.0; 3] } else { ink }, sharp(d) * strong);
             }
             let b = |v: f32| v.round().clamp(0.0, 255.0) as u32;
-            out.push(b(c[3] * 255.0) << 24 | b(c[0]) << 16 | b(c[1]) << 8 | b(c[2]));
+            // The mouse falls through a place with nothing in it, and around the round buttons the square ones would light up.
+            let least = if k.bar == Bar::Glass { 1 } else { 0 };
+            out.push(b(c[3] * 255.0).max(least) << 24 | b(c[0]) << 16 | b(c[1]) << 8 | b(c[2]));
         }
     }
     out
@@ -799,9 +801,8 @@ mod tests {
         let k = look(Bar::Glass);
         let p = picture(&k, [1.0; 3], &[]);
         let at = |x: i32, y: i32| p[(y * k.w + x) as usize];
-        assert_eq!(at(0, 15), 0);
-        // Around the round ones there is nothing.
-        assert_eq!((at(46, 15), at(92, 4)), (0, 0));
+        // Around the round ones there is nothing to see, but enough for the mouse.
+        assert_eq!((at(0, 15), at(46, 15), at(92, 4)), (0x0100_0000, 0x0100_0000, 0x0100_0000));
         let c = at(115, 6);
         assert!(c >> 24 == 255 && (c >> 16 & 255) > 200 && (c & 255) < 90);
         // Never lighter than their part allows, or Windows paints nonsense.

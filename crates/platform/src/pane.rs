@@ -415,14 +415,24 @@ impl Work {
         let Ok(p) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else { return };
         self.seen.insert(pid);
         let (p, me, tell, since) = (p.0 as isize, self.me.clone(), self.tell.clone(), Instant::now());
+        let desktop = unsafe { FindWindowW(w!("Progman"), None) }.is_ok_and(|d| process(d.0 as isize) == pid);
         util::thread("explorer", move || unsafe {
             let (p, mut code) = (HANDLE(p as _), 0);
             WaitForSingleObject(p, INFINITE);
             let _ = GetExitCodeProcess(p, &mut code);
             let _ = CloseHandle(p);
             let _ = me.send(Order::Gone(pid));
+            code = ended(code, desktop);
             tell(if who == Who::Explorer { Event::Ended(code, since.elapsed()) } else { Event::RoomsEnded(who, code, since.elapsed()) });
         });
+    }
+}
+/// An Explorer without the desktop always ends with 1, about a minute after its last folder is closed. That is no crash.
+fn ended(code: u32, desktop: bool) -> u32 {
+    if code == 1 && !desktop {
+        0
+    } else {
+        code
     }
 }
 fn process(h: isize) -> u32 {
@@ -657,6 +667,11 @@ mod menu_tests {
 mod tests {
     use super::*;
     /// Wants the number of a window in `MYSHELL_WINDOW` and the library in `MYSHELL_DLL`, and how long to wait in `MYSHELL_SECONDS`.
+    #[test]
+    fn a_closed_folder_is_no_crash() {
+        assert_eq!((ended(1, false), ended(1, true)), (0, 1));
+        assert_eq!((ended(0xc000_0005, false), ended(0, false)), (0xc000_0005, 0));
+    }
     #[test]
     #[ignore]
     fn dress_a_window() {
