@@ -1,8 +1,8 @@
 # MyShell
 
-**[See the page and the film](https://cssurajhegde13-stack.github.io/myshell/)**: what it does, in 100 seconds.
+**[See the page and the film](https://cssurajhegde13-stack.github.io/myshell/)**: what it does, in 72 seconds.
 
-[![The name MyShell under a drop of glass](docs/media/poster.jpg)](https://cssurajhegde13-stack.github.io/myshell/#film)
+[![The name MyShell above its floating bar of glass](docs/media/poster.jpg)](https://cssurajhegde13-stack.github.io/myshell/#film)
 
 **[Download MyShell.zip](https://github.com/cssurajhegde13-stack/myshell/releases/latest/download/MyShell.zip)** for Windows 11 (64-bit), unpack it and double-click `myshell.exe`.
 Windows may warn you, because MyShell is not signed with a paid certificate: *More info*, then *Run anyway*. You can also [build it yourself](#build).

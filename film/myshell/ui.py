@@ -7,6 +7,7 @@ Q=['18% of 2400','5 miles in km','how tall is the eiffel tower']
 J={
  'bar':(3,['bar']),
  'pills':(3,['pill-idle','pill-music','pill-music-near','pill-toast','pill-timer:1112','pill-next','pill-code','pill-call','pill-download','pill-reply','kept','pill-light','pill-call','pill-toast']+[f'pill-volume:{i/100:.2f}' for i in range(20,63,3)]),
+ 'big':(6,['bar','pill-music','pill-timer:1112','pill-next','pill-code','pill-call','pill-download','pill-light']+[f'pill-volume:{i/100:.2f}' for i in range(20,63,3)]),
  'pages':(2,['home','start','quick','mixer','power','weather','call','shot','month']),
  'tools':(2,['tool-workspaces-open','tool-notes-open','tool-calculator','tool-clock','tool-calendar','tool-music-timed:1','tool-music-timed','tool-music','tool-downloads','tool-mail-list','tool-tasks','tool-tasks-numbers','tool-terminal']),
  'more':(2,['settings-look','settings-general','settings-tools','sketch','clips','quick-awake','widget-ai','unread','peek','glance','find','find-question','wifi']),

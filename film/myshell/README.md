@@ -1,10 +1,10 @@
 # The film about MyShell
 
-100 seconds, 1920 × 1080, 60 pictures a second. Everything is drawn and played by code: MyShell paints its own panels
-(`myshell --render layers`), `engine.js` puts them behind a camera and on glass that bends the light, `film.js` says what happens when,
+72 seconds, 1920 × 1080, 60 pictures a second. Everything is drawn and played by code: MyShell paints its own panels
+(`myshell --render layers`), `engine.js` puts them behind a camera and on glass that bends the light, `film.js` says what happens when (`clips.js` does the same for the short ones on the page),
 and `music.py` works out every sound, and how loud it is, for the light that dances to it. Nothing is sampled, and there is no music by anybody else in it.
 
-Times in `film.js` and `music.py` are those of the script; the film goes by `SPEED` times faster. Every picture is drawn several times while
+Times in `film.js` and `music.py` are seconds of the film; `clips.js` goes by `SPEED` times faster than its own times. Every picture is drawn several times while
 a shutter is open, the more often the further things move, which gives the soft blur of a camera.
 
 You need Git Bash, Python with `numpy`, Chrome and a graphics card that encodes H.264. ffmpeg is not needed.
@@ -23,4 +23,4 @@ bash clips.sh                                                         # the shor
 
 A look at single moments takes seconds: `film.html?stills=3,5.4,33&out=a.png`.
 
-What is staged: the camera, the windows and the File Explorer window, the messages, their sender, the song, and effects such as drops, ripples and light. The panels are the real ones with made-up data.
+What is staged: the camera, the windows and the File Explorer window, the messages, their sender, the song, and effects such as the lens and the light. The panels are the real ones with made-up data.
