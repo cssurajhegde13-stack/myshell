@@ -830,35 +830,34 @@ fn senders(f: &mut Flow, st: &State) {
     if all.is_empty() {
         return;
     }
-    const S: f32 = 26.0;
-    f.gap(13.0);
-    // A last place for the rest is worth it only when there is more than one of them.
-    let fits = if all.len() > SENDERS + 1 { SENDERS } else { all.len() };
-    // They lie on each other, the latest on top. Of those below as much shows as their number needs.
-    let mut at = vec![0.0f32];
-    for (_, n) in &all[1..fits] {
-        let number = if *n > 0 && st.cfg.bar.counts { f.sh.measure(&crate::ui::said(*n), 10.0, 700, None).0.ceil() + 10.0 } else { 0.0 };
-        at.push(at[at.len() - 1] + number.max(17.0));
-    }
-    f.add(at[fits - 1] + S, |ui, r| {
-        for (i, (t, n)) in all.iter().take(fits).enumerate().rev() {
-            let q = rect(r.x + at[i], r.cy() - S / 2.0, S, S);
+    // Of an icon below another one so much shows, and a little of the glass between them.
+    const S: f32 = 24.0;
+    const STEP: f32 = 17.0;
+    const EDGE: f32 = 1.0;
+    let fits = all.len().min(SENDERS);
+    f.gap(12.0);
+    f.add(S + STEP * (fits - 1) as f32, |ui, r| {
+        for (i, (t, _)) in all.iter().take(fits).enumerate().rev() {
+            let q = rect(r.x + STEP * i as f32, r.cy() - S / 2.0, S, S);
             let icon = match t.to {
                 To::Mail(_) => IconRef::Glyph(g::MAIL),
                 _ if t.note.aumid.is_empty() => IconRef::Glyph(g::BELL),
                 _ => IconRef::App(st.sender(&t.note)),
             };
+            // The latest is on top.
+            let above = if i > 0 { S - STEP + EDGE } else { 0.0 };
+            ui.p.clip(rect(q.x + above, q.y, S - above, S));
             ui.picture(&icon, q);
-            if *n > 0 && st.cfg.bar.counts {
-                crate::ui::draw_sprite(ui.p, &ui.c, &Drawn::Count(*n), crate::ui::over_icon(q));
-            }
+            ui.p.unclip();
         }
     });
-    if all.len() > fits {
-        f.gap(10.0);
-        f.text(&format!("+{}", all.len() - fits), 12.5, 600, c.dim);
+    // One number for all of them can be read at a glance; the list says how many each app has.
+    let n = st.count();
+    if n > 0 {
+        f.gap(8.0);
+        f.text(&crate::ui::said(n), 14.0, 600, c.text);
     }
-    f.gap(14.0);
+    f.gap(15.0);
 }
 /// The picture of whoever it is from, and on it how many messages wait: altogether, or from that app if each has its own icon.
 fn counted(ui: &mut Ui, t: &Toast, s: f32, r: Rect) {
