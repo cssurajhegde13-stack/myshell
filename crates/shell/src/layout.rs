@@ -352,7 +352,7 @@ mod tests {
             // As an icon it is small, but a new one can be read for a while.
             st.cfg.alerts.icons = true;
             let small = place(&at(&st, None), Island::News).unwrap();
-            assert!(small.w < 70.0 && small.h == bar::PILL_H, "{small:?}");
+            assert!(small.w < 76.0 && small.h == bar::PILL_H, "{small:?}");
             st.toast = Some(toast.clone());
             let new = place(&at(&st, None), Island::News).unwrap();
             assert!(new.w > 200.0 && new.h > bar::PILL_H, "{new:?}");

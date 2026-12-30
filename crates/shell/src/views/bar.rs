@@ -830,25 +830,20 @@ fn senders(f: &mut Flow, st: &State) {
     if all.is_empty() {
         return;
     }
-    // Of an icon below another one so much shows, and a little of the glass between them.
-    const S: f32 = 24.0;
-    const STEP: f32 = 17.0;
-    const EDGE: f32 = 1.0;
+    // Coins that lie on each other, the latest on top. All are round, whatever the icon looks like.
+    const S: f32 = 28.0;
+    const STEP: f32 = 19.0;
+    const RIM: f32 = 2.0;
     let fits = all.len().min(SENDERS);
-    f.gap(12.0);
+    f.gap(10.0);
     f.add(S + STEP * (fits - 1) as f32, |ui, r| {
         for (i, (t, _)) in all.iter().take(fits).enumerate().rev() {
             let q = rect(r.x + STEP * i as f32, r.cy() - S / 2.0, S, S);
-            let icon = match t.to {
-                To::Mail(_) => IconRef::Glyph(g::MAIL),
-                _ if t.note.aumid.is_empty() => IconRef::Glyph(g::BELL),
-                _ => IconRef::App(st.sender(&t.note)),
-            };
-            // The latest is on top.
-            let above = if i > 0 { S - STEP + EDGE } else { 0.0 };
-            ui.p.clip(rect(q.x + above, q.y, S - above, S));
-            ui.picture(&icon, q);
-            ui.p.unclip();
+            if i + 1 < fits {
+                // It keeps the ones below apart from it.
+                ui.p.fill(q.inset(-RIM, -RIM), S, c.solid);
+            }
+            coin(ui, st, t, q);
         }
     });
     // One number for all of them can be read at a glance; the list says how many each app has.
@@ -858,6 +853,20 @@ fn senders(f: &mut Flow, st: &State) {
         f.text(&crate::ui::said(n), 14.0, 600, c.text);
     }
     f.gap(15.0);
+}
+/// The app of a message as a round picture: its icon if that fills a circle, or else on a plate.
+fn coin(ui: &mut Ui, st: &State, t: &Toast, q: Rect) {
+    let app = (!matches!(t.to, To::Mail(_)) && !t.note.aumid.is_empty()).then(|| st.sender(&t.note));
+    let icon = app.as_ref().and_then(|a| st.icon(a));
+    if let Some((b, k)) = icon.and_then(|b| Some((b.clone(), b.round()?))) {
+        return ui.p.image_zoomed(&b, q, q.h / 2.0, 1.0, 1.0 / k);
+    }
+    ui.p.fill(q, q.h / 2.0, ui.c.solid.mix(ui.c.text, 0.16));
+    let small = q.center(q.w * 0.68, q.h * 0.68);
+    match app {
+        Some(a) => ui.picture(&IconRef::App(a), small),
+        None => ui.p.icon(if matches!(t.to, To::Mail(_)) { g::MAIL } else { g::BELL }, q, 14.0, ui.c.text),
+    }
 }
 /// The picture of whoever it is from, and on it how many messages wait: altogether, or from that app if each has its own icon.
 fn counted(ui: &mut Ui, t: &Toast, s: f32, r: Rect) {

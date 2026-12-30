@@ -341,6 +341,22 @@ impl Bitmap {
         assert_eq!(bgra.len(), (w * h * 4) as usize);
         Rc::new(Bitmap { w, h, bgra, gpu: RefCell::new(None) })
     }
+    /// The largest circle around the middle that the picture fills without a hole at its rim, as a part of its size;
+    /// nothing if it has a shape of its own.
+    pub fn round(&self) -> Option<f32> {
+        let half = self.w.min(self.h) as f32 / 2.0;
+        let full = |x: f32, y: f32| {
+            let at = |v: f32, n: u32| (v.max(0.0) as u32).min(n.saturating_sub(1));
+            self.bgra.get(((at(y, self.h) * self.w + at(x, self.w)) * 4 + 3) as usize).is_some_and(|a| *a > 230)
+        };
+        let whole = |k: f32| {
+            (0..48).all(|i| {
+                let (sin, cos) = (i as f32 * std::f32::consts::TAU / 48.0).sin_cos();
+                full(self.w as f32 / 2.0 + cos * half * k, self.h as f32 / 2.0 + sin * half * k)
+            })
+        };
+        (0..12).map(|i| 0.98 - i as f32 * 0.02).find(|k| whole(*k))
+    }
 }
 
 pub struct Painter<'a> {
@@ -707,12 +723,16 @@ impl<'a> Painter<'a> {
     }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+        self.image_zoomed(b, a, radius, opacity, 1.0);
+    }
+    /// The same, with only the middle of the image to be seen when `zoom` is above 1.
+    pub fn image_zoomed(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32, zoom: f32) {
         if !self.sees(a) {
             return;
         }
         let Some(img) = self.upload(b) else { return };
         self.mark(a);
-        let k = (a.w / b.w as f32).max(a.h / b.h as f32);
+        let k = (a.w / b.w as f32).max(a.h / b.h as f32) * zoom;
         let (w, h) = (b.w as f32 * k, b.h as f32 * k);
         let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: a.cx() - w / 2.0, M32: a.cy() - h / 2.0 };
         unsafe {
@@ -788,6 +808,17 @@ impl Drop for Painter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn icons_that_fill_a_circle_are_told_from_shapes() {
+        let picture = |inside: &dyn Fn(f32, f32) -> bool| {
+            let at = |i: u32| (i as f32 + 0.5) / 32.0 - 1.0;
+            Bitmap::new(64, 64, (0..64 * 64).flat_map(|i| [if inside(at(i % 64), at(i / 64)) { 255 } else { 0 }; 4]).collect()).round()
+        };
+        assert_eq!((picture(&|_, _| true), picture(&|_, _| false)), (Some(0.98), None));
+        // A disc with a little air around it, and a bar.
+        assert!(picture(&|x, y| x.hypot(y) < 0.9).is_some_and(|k| (0.8..0.92).contains(&k)));
+        assert_eq!(picture(&|x, _| x.abs() < 0.4), None);
+    }
     #[test]
     fn bolder_headings_still_stand_out_and_the_width_follows() {
         assert!(heavier(400) > 400 && heavier(600) > heavier(400));

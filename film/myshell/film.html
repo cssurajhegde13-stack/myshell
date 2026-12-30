@@ -1,6 +1,6 @@
 <script type=module>
 import * as E from './engine.js';
-const q=new URLSearchParams(location.search),F=await import(q.get('plain')?'./clips.js':'./film.js'),post=(n,b,add)=>fetch('/save?name='+n+(add?'&add=1':''),{method:'POST',body:b});
+const q=new URLSearchParams(location.search),F=await import('./film.js'),post=(n,b,add)=>fetch('/save?name='+n+(add?'&add=1':''),{method:'POST',body:b});
 try{
  const k=+(q.get('k')||1);E.start(k);await F.ready();
  if(q.get('stills')){const ts=q.get('stills').split(',').map(Number),cols=+(q.get('cols')||4),w=+(q.get('w')||480),h=w*9/16,c=document.createElement('canvas');c.width=cols*w;c.height=Math.ceil(ts.length/cols)*h;const x=c.getContext('2d');x.imageSmoothingQuality='high';

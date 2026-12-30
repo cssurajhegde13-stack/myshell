@@ -1,4 +1,2 @@
-# look.sh: 64 pictures of the film in four sheets, to look at
-f(){ timeout 60 bash chrome.sh "http://127.0.0.1:8377/film.html?cols=4&w=480&stills=$1&out=$2.png" 45 $2.png; }
-rm -f s1.png s2.png s3.png s4.png
-f 1.5,2.9,3.25,4.1,4.4,5.2,6.3,7.5,8.7,9.3,9.8,11.2,12.7,13.4,14.3,15.5 s1 & f 16.5,17.5,18.3,19.5,21,22.3,24,25.2,25.9,27.3,28.7,29.6,30.2,31.2,32.2,33.3 s2 & f 33.9,35,36.3,37.3,37.8,38.4,40.2,41.5,43,45.2,47.4,49.2,50.3,51.4,53,54.1 s3 & f 54.7,55.7,56.4,57.6,58.2,58.9,60.4,61.1,61.8,63.2,64.2,65,66.7,69,71.2,71.7 s4 & wait
+# look.sh name times [cols] [width]: moments of the film on one sheet
+bash chrome.sh "http://127.0.0.1:8377/film.html?cols=${3:-4}&w=${4:-480}&stills=$2&out=$1.png" 50 $1.png

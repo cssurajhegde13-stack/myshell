@@ -1,4 +1,4 @@
-import {WALL,PAL} from './wall.js';
+import {WALL,PAL,MESH} from './wall.js';
 export const W=1920,H=1080;
 export const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), mix=(a,b,t)=>a+(b-a)*t, ss=(a,b,x)=>{x=clamp((x-a)/(b-a));return x*x*(3-2*x)};
 // The springs of the program: how far something has come after t seconds.
@@ -25,6 +25,14 @@ const FS={
 wall:`uniform float K,dim,zz;uniform vec2 pan;uniform vec4 side,ring;uniform vec3 palA[6],palB[6];${WALL.replace('uniform vec3 pal[6];','vec3 pal[6];')}
 void main(){vec2 u=gl_FragCoord.xy/(1080.*K);u.y=1.-u.y;vec2 s=(u-vec2(.8889,.5));vec2 q=s/zz+vec2(.8889,.5)+pan;vec2 R=u-ring.xy;float D=length(R)+1e-4,e=exp(-pow((D-ring.z)/.13,2.))*ring.w;q-=R/D*e*.13;float k=smoothstep(ring.z+.07,ring.z-.07,D);for(int i=0;i<6;i++)pal[i]=mix(palA[i],palB[i],k);vec3 c=wall(q);c+=pal[4]*e*.38;
  c*=mix(1.,dim,1.);c*=mix(1.,side.z,smoothstep(side.y,side.x,u.x*1080.));o=vec4(c,1);}`,
+mesh:`uniform float K,dim,zz,t,cnt;uniform vec2 pan;uniform vec4 side;uniform vec3 P[24];uniform vec4 R[3];
+vec3 mesh(vec2 p,int k){float s=t+float(k)*7.;vec2 q=p;q+=.17*vec2(sin(p.y*2.3+s*.31),cos(p.x*1.9-s*.27));q+=.07*vec2(sin(q.y*5.1-s*.40),cos(q.x*4.3+s*.36));vec3 c=vec3(0);float w=0.;
+ for(int i=0;i<5;i++){float f=float(i);vec2 m=vec2(.889+.84*cos(s*(.10+.03*f)+f*1.257+1.),.5+.54*sin(s*(.12+.025*f)+f*2.5));float e=exp(-dot(q-m,q-m)*5.2)+.0015;vec3 h=P[k*6+i];c+=e*h*h;w+=e;}c/=w;
+ c*=1.+.15*sin(q.x*3.1+q.y*5.3+s*.35);vec3 h=P[k*6+5];c=mix(c,h*h,.42*smoothstep(.1,1.15,q.y));return sqrt(max(c,0.));}
+void main(){vec2 u=gl_FragCoord.xy/(1080.*K);u.y=1.-u.y;vec2 q=(u-vec2(.8889,.5))/zz+vec2(.8889,.5)+pan;vec3 glow=vec3(0);vec2 off=vec2(0);
+ for(int i=0;i<3;i++){if(float(i)+1.>=cnt)break;vec2 r=u-R[i].xy;float D=length(r)+1e-4,e=exp(-pow((D-R[i].z)/.09,2.))*R[i].w;off+=r/D*e*.15;glow+=P[(i+1)*6]*e*.42;}q-=off;vec3 c=mesh(q,0);
+ for(int i=0;i<3;i++){if(float(i)+1.>=cnt)break;float D=length(u-R[i].xy),k=smoothstep(R[i].z+.03,R[i].z-.03,D);if(k>0.)c=mix(c,mesh(q,i+1),k);}
+ c+=glow;c*=dim;c*=mix(1.,side.z,smoothstep(side.y,side.x,u.x*1080.));o=vec4(c,1);}`,
 copy:`uniform sampler2D a;void main(){o=texture(a,uv);}`,
 blur:`uniform sampler2D a;uniform vec2 d;void main(){vec2 u=gl_FragCoord.xy/vec2(textureSize(a,0));vec4 c=vec4(0);float w=0.;for(int i=-12;i<=12;i++){float k=exp(-float(i*i)/50.);c+=k*textureLod(a,u+d*float(i),0.);w+=k;}o=c/w;}`,
 glass:`uniform sampler2D C,B1,B2;uniform vec4 box;uniform vec3 cam;uniform float K,r,a,tint,blur,lens,edge,rim,sat,shadow,glow;uniform vec3 tc;uniform float cnt,goo;uniform vec4 bs[16],rs[16];
@@ -59,6 +67,8 @@ const FULL={box:[0,0,W,H],cam:[960,540,1],pad:0,ang:0,hom:[1,0,0,0,1,0,0,0,1]};
 const to=f=>{g.bindFramebuffer(g.FRAMEBUFFER,f?f.f:null);g.viewport(0,0,f?f.w:W*K,f?f.h:H*K)};
 export function begin(fr){frame=fr;to(fb.S);cam.x=960;cam.y=540;cam.z=1;tilt()}
 export function wall({a='dusk',b='dusk',ring=[0,0,-1,0],wt=0,dim=1,zoom=1,pan=[0,0],side=[0,1,1,0]}){const A=PAL[a],B=PAL[b];g.disable(g.BLEND);use('wall',{...FULL,K,dim,zz:zoom,pan,side,wt,ring,palA:A,palB:B});g.enable(g.BLEND)}
+// Running colours. Up to three rings carry further palettes over the first: {x, y, r, s}.
+export function mesh(pals,t,{rings=[],dim=1,zoom=1,pan=[0,0],side=[0,1,1,0]}={}){const P=new Float32Array(72),R=new Float32Array(12);pals.slice(0,4).forEach((p,i)=>P.set(MESH[p],i*18));rings.slice(0,3).forEach((r,i)=>R.set([r.x/1080,r.y/1080,r.r,r.s??0],i*4));g.disable(g.BLEND);use('mesh',{...FULL,K,dim,zz:zoom,pan,side,t,cnt:Math.min(pals.length,4),P,R});g.enable(g.BLEND)}
 // Remember what has been drawn: that is what the glass from here on looks at.
 export function snap(){g.disable(g.BLEND);g.bindFramebuffer(g.READ_FRAMEBUFFER,fb.S.f);g.bindFramebuffer(g.DRAW_FRAMEBUFFER,fb.C.f);g.blitFramebuffer(0,0,W*K,H*K,0,0,W*K,H*K,g.COLOR_BUFFER_BIT,g.NEAREST);g.bindTexture(g.TEXTURE_2D,fb.C.t);g.generateMipmap(g.TEXTURE_2D);
  const down=(s,f)=>{to(f);use('copy',{...FULL},{a:s.t})};
@@ -67,7 +77,7 @@ export function snap(){g.disable(g.BLEND);g.bindFramebuffer(g.READ_FRAMEBUFFER,f
 const V=s=>s?[960,540,1]:[cam.x,cam.y,cam.z];
 export function glass(b,o={}){if((o.a??1)<=.002||b.w<1||b.h<1)return;if(!o.cnt)note(b,b.w,b.h,o.screen);use('glass',{box:[b.x,b.y,b.w,b.h],cam:V(o.screen),pad:46,ang:0,hom,K,r:b.r??20,a:1,tint:.5,tc:[0,0,0],blur:.62,lens:26,edge:20,rim:.75,sat:1.25,shadow:.42,glow:1,cnt:0,goo:1,...o},{C:fb.C.t,B1:fb.a1.t,B2:fb.a2.t})}
 export function drops(list,goo,o={}){list=list.filter(b=>b.w>1&&b.h>1).slice(0,16);if(!list.length)return;const x0=Math.min(...list.map(b=>b.x))-goo,y0=Math.min(...list.map(b=>b.y))-goo,x1=Math.max(...list.map(b=>b.x+b.w))+goo,y1=Math.max(...list.map(b=>b.y+b.h))+goo,cx=(x0+x1)/2,cy=(y0+y1)/2;list.forEach(b=>note(b,b.w,b.h,o.screen));const A=new Float32Array(64),R=new Float32Array(64);list.forEach((b,i)=>{A.set([b.x+b.w/2-cx,b.y+b.h/2-cy,b.w/2,b.h/2],i*4);R[i*4]=b.r??Math.min(b.w,b.h)/2});glass({x:x0,y:y0,w:x1-x0,h:y1-y0},{...o,cnt:list.length,goo:Math.max(goo,.01),bs:A,rs:R})}
-export function rect(b,o={}){if((o.a??1)<=.002)return;if((o.a??1)>.04)note(b,b.w,b.h,o.screen);const c=o.col??[1,1,1,1],d=o.col2??c,a=o.a??1;use('rect',{box:[b.x,b.y,b.w,b.h],cam:V(o.screen),pad:1,ang:0,hom,r:b.r??0,line:o.line??0,col:[c[0],c[1],c[2],(c[3]??1)*a],col2:[d[0],d[1],d[2],(d[3]??1)*a]})}
+export function rect(b,o={}){if((o.a??1)<=.002)return;if((o.a??1)>.04)note(b,b.w,b.h,o.screen);const c=o.col??[1,1,1,1],d=o.col2??c,a=o.a??1;use('rect',{box:[b.x,b.y,b.w,b.h],cam:V(o.screen),pad:1,ang:o.ang??0,hom,r:b.r??0,line:o.line??0,col:[c[0],c[1],c[2],(c[3]??1)*a],col2:[d[0],d[1],d[2],(d[3]??1)*a]})}
 // t: {bmp,tex,w,h}
 const live=new Set();
 function tex(t){if(!t.tex){t.tex=g.createTexture();g.bindTexture(g.TEXTURE_2D,t.tex);g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL,!(t.bmp instanceof ImageBitmap));const w=t.bmp.width,h=t.bmp.height;g.texStorage2D(g.TEXTURE_2D,Math.floor(Math.log2(Math.max(w,h)))+1,g.RGBA8,w,h);g.texSubImage2D(g.TEXTURE_2D,0,0,0,g.RGBA,g.UNSIGNED_BYTE,t.bmp);g.generateMipmap(g.TEXTURE_2D);par(1);live.add(t)}t.used=frame;return t.tex}

@@ -1,6 +1,10 @@
-cd "$(dirname "$0")"; M=../../docs/media; mkdir -p clips
-one(){ n=$1;a=$2;b=$3; bash chrome.sh "http://127.0.0.1:8377/film.html?plain=1&k=0.6666666667&from=$a&to=$b&out=clips/$n&rate=${4:-2400000}" 60 clips/$n.json && python mux.py $M/$n.mp4 0 clips/$n; }
-( one pill 975 1442; one reply 2242 2700; one glass 4025 4367; one deck 4704 5079 ) & ( one home 1508 2171; one search 2900 3492; one music 3550 3967; one folder 4421 4662; one tiles 5112 5367 ) & 
-( still(){ bash chrome.sh "http://127.0.0.1:8377/film.html?clean=1&cols=1&type=$5&q=.9&w=$4&stills=$2&out=st-$1$3" 40 "st-$1"; }
- for s in "hero 10.3 1920 image/webp webp" "poster 5.2 1920 image/jpeg jpg" "hero-small 20.2 1920 image/webp webp"; do set -- $s; p="&plain=1&hero=1"; [ $1 = poster ] && p=""; bash chrome.sh "http://127.0.0.1:8377/film.html?clean=1$p&cols=1&type=$4&q=.9&w=$3&stills=$2&out=st-$1.$5" 40 st-$1.$5; cp st-$1.$5 $M/$1.$5; done
- for s in "pill 19.9" "home 33" "reply 51.6" "search 68" "music 75.8" "glass 82.6" "folder 90.5" "deck 98.9" "tiles 106"; do set -- $s; bash chrome.sh "http://127.0.0.1:8377/film.html?clean=1&plain=1&cols=1&type=image/webp&q=.86&w=1280&stills=$2&out=st-$1.webp" 40 st-$1.webp; cp st-$1.webp $M/$1.webp; done ) & wait
+# clips.sh [folder] : the short clips and still pictures for the page, out of the same film but without its words
+cd "$(dirname "$0")"; M=${1:-../../docs/media}; mkdir -p clips
+U=http://127.0.0.1:8377/film.html
+seg(){ bash chrome.sh "$U?plain=1&k=0.6666666667&from=$2&to=$3&out=clips/$1&rate=${4:-2600000}" 70 clips/$1.json; }
+one(){ seg $1 $2 $3 $4 && python mux.py "$M/$1.mp4" 0 clips/$1; }
+still(){ bash chrome.sh "$U?clean=1&cols=1&type=$3&q=.88&w=$4$5&stills=$2&out=clips/$1" 40 clips/$1; cp clips/$1 "$M/$1"; }
+( one pill 780 1134; one reply 1755 2034; one glass 3125 3522; one deck 4080 4288; one all 4500 4884 3200000 ) &
+( one home 1141 1679; seg s1 2160 2242; seg s2 2295 2374; seg s3 2412 2578; python mux.py "$M/search.mp4" 0 clips/s1 clips/s2 clips/s3; one music 2700 3112; one folder 3600 4044; one tiles 4292 4486 ) & wait
+still poster.jpg 6.4 image/jpeg 1920
+for s in "pill 17.3" "home 20.6" "reply 32.5" "search 39.3" "music 48.2" "glass 56" "folder 63.4" "deck 68.9" "tiles 74.2" "all 79"; do set -- $s; still $1.webp $2 image/webp 1280 "&plain=1"; done

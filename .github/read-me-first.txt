@@ -18,8 +18,9 @@ REMOVE IT AGAIN: Settings of Windows > Apps > Installed apps > MyShell. Without 
 Your settings are in %LOCALAPPDATA%\MyShell.
 
 This is an early version, so expect rough edges.
-myshell_pane.dll is only used if you switch on the glass in File Explorer. Keep it next to myshell.exe.
+myshell_pane.dll is only used if you switch on the MyShell look for File Explorer, Settings or other apps of Windows. Keep it next to myshell.exe.
 
-MyShell is a changed version of Smooth by fursonek and contributors, and free software under the GNU GPL, version 3.
+MyShell is built on top of Smooth by fursonek and contributors (https://github.com/fursonek/smooth), with new
+features, and is free software under the GNU GPL, version 3.
 It comes without any warranty. The code this was built from:
 https://github.com/cssurajhegde13-stack/myshell/tree/COMMIT

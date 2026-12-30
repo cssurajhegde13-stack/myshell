@@ -23,3 +23,15 @@ export const PAL=Object.fromEntries(Object.entries({
  forest:['#04140f','#0b4035','#13806a','#4fc08d','#c3e88d','#fdffe0'],
  night:['#02030a','#080f2a','#14265e','#2c4aa3','#6e86dd','#d5dcff'],
 }).map(([k,v])=>[k,v.map(hx).flat()]));
+// Running colours: five that move, and one that waits at the foot of the picture.
+export const MESH=Object.fromEntries(Object.entries({
+ night:['#1a0f4a','#0d1c5c','#2a1070','#0a2a66','#3d1468','#070720'],
+ candy:['#ff2f7d','#ff7a35','#c02bff','#ff4a63','#ff9a2e','#8a1fd8'],
+ ocean:['#0091ff','#1f4dff','#00c2c7','#5a46ff','#00a3e8','#0a2fb8'],
+ grape:['#7a2cff','#e0189f','#4b38ff','#ff4fa8','#9d4bff','#3716a8'],
+ lime:['#00b75c','#5fc92e','#00a99a','#9ed01f','#00c08a','#046a63'],
+ sunset:['#ff4a3a','#ff8a1f','#e01f7c','#ffa53a','#ff5a8f','#a3177a'],
+ sky:['#2d7bff','#16b6ff','#8a5cff','#00c8e0','#5b6bff','#1b3fd0'],
+ berry:['#e3145f','#ff5b4a','#8d1fe0','#ff2f94','#ff7d52','#4a0f8f'],
+ aurora:['#00a887','#1f6bff','#00c47a','#7a3cff','#12b5c9','#0a2b6e'],
+}).map(([k,v])=>[k,v.map(hx).flat()]));

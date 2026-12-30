@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MyShell for Windows 11</title>
-<meta name="description" content="MyShell puts one floating bar of glass in place of the Windows 11 taskbar, with a pill that grows into whatever you need. Free and open source.">
+<meta name="description" content="MyShell puts one floating bar of glass in place of the Windows 11 taskbar, with a pill that grows into whatever you need. Free, open source, and built on Smooth.">
 <meta property="og:title" content="MyShell for Windows 11">
 <meta property="og:description" content="Your desktop, made of glass. One floating bar, and one pill that grows into whatever you need.">
 <meta property="og:image" content="https://cssurajhegde13-stack.github.io/myshell/media/poster.jpg">
@@ -33,6 +33,8 @@ nav a:first-child{margin-right:auto;display:flex;align-items:center;gap:11px;fon
 nav svg{width:24px}
 .lead{margin:auto;padding:24px max(5vw,20px) 22vh;text-align:center;display:grid;justify-items:center;gap:22px}
 .lead p{font-size:clamp(18px,1.6vw,22px);line-height:1.5;color:#eef1fb;max-width:40em}
+.lead .on{font-size:16px;font-weight:600}
+.on a{color:inherit;text-underline-offset:4px}
 .go{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:6px}
 .go a{padding:14px 26px;border-radius:99px;font-weight:650;text-decoration:none;color:#04121d;background:var(--sky)}
 .go a+a{color:var(--ink);background:#0006;box-shadow:inset 0 0 0 1px #fff5;backdrop-filter:blur(14px)}
@@ -51,8 +53,13 @@ nav svg{width:24px}
 .show video{width:100%;aspect-ratio:16/9;border-radius:clamp(12px,1.6vw,22px)}
 .show .two{display:grid;gap:18px}
 .dusk{background:var(--dusk)}.sea{background:var(--sea)}.ember{background:var(--ember)}.violet{background:var(--violet)}.forest{background:var(--forest)}
+.wide{width:100%;aspect-ratio:16/9;border-radius:clamp(12px,1.6vw,22px);margin-top:36px}
 .more{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:30px 44px;margin:44px 0 0;padding:0;list-style:none}
 .more p{font-size:16px;color:var(--soft)}
+.credit{display:grid;gap:20px;justify-items:start}
+.credit p{font-size:19px;color:#f0dfe6}
+.credit b{color:var(--ink)}
+.credit .go{justify-content:flex-start}
 .get .in{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:clamp(36px,5vw,80px)}
 .get .in>div{display:grid;gap:18px;align-content:start}
 .get p,.get li{color:var(--soft)}
@@ -66,7 +73,7 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:.94em}
 footer{background:#050817;color:var(--soft);font-size:15px}
 footer .in{display:grid;gap:14px}
 footer p{max-width:86ch}
-@media(max-width:860px){.show .in,.show:nth-of-type(even) .in{grid-template-columns:minmax(0,1fr)}.show:nth-of-type(even) .say{order:0}.lead{padding-bottom:30vh}nav a:not(:first-child){font-size:14.5px}nav{column-gap:12px;padding-inline:max(4vw,16px)}nav a:first-child{font-size:17px;gap:8px}}
+@media(max-width:860px){.show .in,.show:nth-of-type(even) .in{grid-template-columns:minmax(0,1fr)}.show:nth-of-type(even) .say{order:0}.lead{padding-bottom:30vh}nav a:not(:first-child){font-size:14.5px}nav a[href="#smooth"]{display:none}nav{column-gap:12px;padding-inline:max(4vw,16px)}nav a:first-child{font-size:17px;gap:8px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -75,19 +82,20 @@ footer p{max-width:86ch}
  <picture><source media="(max-width:860px)" srcset="media/hero-small.webp"><img src="media/hero.webp" alt="A desktop with folds of blue, violet and coral satin. Along the foot runs the bar: islands of glass with the search field, processor, memory, weather, clock, music and apps." width="1920" height="1080"></picture>
  <nav aria-label="On this page">
   <a href="#"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="#4cc2ff"><rect x="3" y="3" width="12" height="12" rx="4"/><rect x="17" y="3" width="12" height="12" rx="4" fill="#9fdcff"/><rect x="3" y="17" width="12" height="12" rx="4" fill="#5aa0f0"/><rect x="17" y="17" width="12" height="12" rx="4"/></g></svg>MyShell</a>
-  <a href="#film">Film</a><a href="#features">Features</a><a href="#get">Download</a><a href="https://github.com/cssurajhegde13-stack/myshell">Source</a>
+  <a href="#film">Film</a><a href="#features">Features</a><a href="#smooth">Built on Smooth</a><a href="#get">Download</a><a href="https://github.com/cssurajhegde13-stack/myshell">Source</a>
  </nav>
  <div class="lead">
   <h1>Your desktop, made of glass</h1>
   <p>MyShell puts one floating bar in place of the Windows 11 taskbar, and one pill in the middle that grows into whatever you need.</p>
   <div class="go"><a href="#get">Download</a><a href="#film">Watch the film</a></div>
+  <p class="on">Built on top of <a href="https://github.com/fursonek/smooth">Smooth</a> by fursonek and contributors, with new features.</p>
  </div>
 </header>
 <main>
 <section id="film" class="band"><div class="in">
- <h2>MyShell in 72 seconds</h2>
+ <h2>MyShell in 92 seconds</h2>
  <video controls preload="none" playsinline poster="media/poster.jpg"><source src="media/myshell.mp4" type="video/mp4">Your browser does not play this film. <a href="media/myshell.mp4">Download it</a> instead.</video>
- <p class="note">The panels are the real ones, painted by the program itself and filled with made-up data. The camera, the windows, the messages and the song are staged, and the lens and the dancing light are effects of the film.</p>
+ <p class="note">The panels are the real ones, painted by the program itself and filled with made-up data. The camera, the windows, the messages and the song are staged, and the lens and the dancing light are effects of the film. Every sound was made for it, too.</p>
 </div></section>
 
 <section id="features" class="band show dusk"><div class="in">
@@ -101,7 +109,7 @@ footer p{max-width:86ch}
 </div></section>
 
 <section class="band show ember"><div class="in">
- <div class="say"><h2>Answer right there</h2><p>The latest message waits in the pill until you deal with it. Point at it to read all of it, and answer without opening the app, wherever the app lets Windows take a reply. Mail from a connected mailbox works the same way.</p></div>
+ <div class="say"><h2>Answer right there</h2><p>A new message opens in a pill of its own, next to the music, and later rests there as a small icon with the number of messages. Point at it to read all of it, and answer without opening the app, wherever the app lets Windows take a reply. Mail from a connected mailbox works the same way.</p></div>
  <video data-clip="reply" aria-label="A message arrives in the pill, a reply is typed and sent"></video>
 </div></section>
 
@@ -116,8 +124,13 @@ footer p{max-width:86ch}
 </div></section>
 
 <section class="band show sea"><div class="in">
- <div class="say"><h2>Glass that bends the light</h2><p>Choose liquid, deep, frosted or clear glass, and set how strongly it is tinted. The edge works like a lens over whatever is behind it. If you like, the folders of File Explorer can be made of the same glass.</p></div>
- <div class="two"><video data-clip="glass" aria-label="A large lens of glass moves over the words Liquid glass while a slider makes it clear or tinted"></video><video data-clip="folder" aria-label="A File Explorer window made of glass"></video></div>
+ <div class="say"><h2>Glass that bends the light</h2><p>Choose liquid, deep, frosted or clear glass, and set how strongly it is tinted. The edge works like a lens over whatever is behind it, and one slider goes from clear to tinted.</p></div>
+ <video data-clip="glass" aria-label="A large lens of glass moves over the words Liquid glass while a slider makes it clear or tinted"></video>
+</div></section>
+
+<section class="band show violet"><div class="in">
+ <div class="say"><h2>And now, everywhere</h2><p>File Explorer in the same glass. Windows Settings, Notepad, Paint, Photos and older boxes in the same black, with the same letters. Round window buttons, a right-click menu, and questions and copying shown as panels. Each of these has its own switch.</p></div>
+ <video data-clip="folder" aria-label="A File Explorer window made of glass, its right-click menu, the panel that shows files being copied, and round window buttons"></video>
 </div></section>
 
 <section class="band show ember"><div class="in">
@@ -127,17 +140,27 @@ footer p{max-width:86ch}
 
 <section class="band dusk"><div class="in">
  <h2>And a lot more</h2>
+ <video class="wide" data-clip="all" aria-label="A wall of panels: quick settings, weather, screenshots, AI limits, clipboard, Bluetooth, mail, task manager, calls, Start and looks"></video>
  <ul class="more">
   <li><h3>Task manager</h3><p>What runs, what it uses, and what starts with Windows.</p></li>
   <li><h3>Screenshots</h3><p>Draw on them, hide what nobody should see, copy the words out of them.</p></li>
   <li><h3>Clipboard</h3><p>Texts, links, colours, files and pictures, with search.</p></li>
-  <li><h3>Quick settings</h3><p>Wi-Fi, Bluetooth, sound for each app, brightness, night light.</p></li>
+  <li><h3>Quick settings</h3><p>Wi-Fi, Bluetooth devices that connect with a click, sound for each app, brightness, night light.</p></li>
+  <li><h3>Counts on the apps</h3><p>Each icon shows how many messages wait. Point at it to read them.</p></li>
   <li><h3>AI limits</h3><p>How much of your Claude and ChatGPT plans is left, for five hours and for the week.</p></li>
   <li><h3>Workspaces</h3><p>Sets of apps and pages that open together, each in its place.</p></li>
   <li><h3>Stay awake</h3><p>For an hour, for four, or until you switch it off.</p></li>
   <li><h3>Mail</h3><p>Gmail, iCloud and other mailboxes. The password stays in the Windows vault.</p></li>
   <li><h3>Your own look</h3><p>17 ready-made looks, accent colours and mouse pointers.</p></li>
  </ul>
+</div></section>
+
+<section id="smooth" class="band ember"><div class="in credit">
+ <h2>Built on Smooth</h2>
+ <p>MyShell stands on the work of others. <a href="https://github.com/fursonek/smooth">Smooth</a> is an open-source shell for Windows 11 by <a href="https://github.com/fursonek">fursonek</a> and <a href="https://github.com/fursonek/smooth/graphs/contributors">its contributors</a>. The bar of glass islands, the pill and its home panel, Start, Alt+Tab, the glass itself, the springs behind every movement and the guard that brings your taskbar back all began there.</p>
+ <p>MyShell adds the tools inside the pill, answers and questions on the bar, lyrics, liquid glass, tiling, and one look for File Explorer and the other parts of Windows.</p>
+ <p><b>Thank you, fursonek and everyone who builds Smooth.</b></p>
+ <div class="go"><a href="https://github.com/fursonek/smooth">Smooth on GitHub</a><a href="https://github.com/cssurajhegde13-stack/myshell#what-myshell-adds">What MyShell adds</a></div>
 </div></section>
 
 <section id="get" class="band get violet"><div class="in">
@@ -166,13 +189,13 @@ target\fast\myshell.exe --try</code></pre>
    <li><b>Your taskbar comes back.</b> A second tiny process brings it back when MyShell quits or crashes.</li>
    <li><b>No account, no administrator rights.</b> No file of Windows is changed.</li>
    <li><b>Only what you ask for goes online.</b> That means the weather, exchange rates, news, lyrics, your mail, and questions the computer can’t answer. What looks like a password, a number or an address isn’t sent from the search field.</li>
-   <li><b>One exception you switch on yourself.</b> The glass in File Explorer loads a small library into Explorer. It is off at first, and a big Windows update may break it.</li>
+   <li><b>One exception you switch on yourself.</b> To change the look of File Explorer, Settings and the other apps of Windows, a small library is loaded into them. It is off at first, and a big Windows update may break it.</li>
   </ul>
  </div>
 </div></section>
 </main>
 <footer class="band"><div class="in">
- <p>MyShell is a changed version of <a href="https://github.com/fursonek/smooth">Smooth</a> 0.6.0 by fursonek and contributors. Like Smooth, it is free software under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License, version 3</a>.</p>
+ <p>MyShell is a modified version of <a href="https://github.com/fursonek/smooth">Smooth</a> 0.6.0 by fursonek and contributors. Like Smooth, it is free software under the <a href="https://www.gnu.org/licenses/gpl-3.0.html">GNU General Public License, version 3</a>.</p>
  <p>Several tools were inspired by <a href="https://github.com/JunnDung/pilune">Pilune</a>. How the glass in File Explorer is done was learnt from two <a href="https://github.com/ramensoftware/windhawk-mods">Windhawk mods</a>, by m417z and Undisputed00x. The letters are <a href="https://github.com/rsms/inter">Inter</a>, the icons <a href="https://github.com/lucide-icons/lucide">Lucide</a>.</p>
  <p>Windows is a trademark of Microsoft. MyShell is not made by Microsoft or by any other company whose apps appear here.</p>
 </div></footer>
