@@ -56,7 +56,10 @@ nav svg{width:24px}
 .get .in{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:clamp(36px,5vw,80px)}
 .get .in>div{display:grid;gap:18px;align-content:start}
 .get p,.get li{color:var(--soft)}
-.get ul{margin:0;padding-left:20px;display:grid;gap:12px}
+.get ul,.get ol{margin:0;padding-left:22px;display:grid;gap:12px}
+.get .go{justify-content:flex-start;margin:0}
+summary{cursor:pointer;font-weight:650;padding:8px 0}
+details>*+*{margin-top:14px}
 .get b{color:var(--ink)}
 pre{margin:0;overflow-x:auto;background:#04091d;border-radius:14px;padding:18px 20px;font:14.5px/1.75 Consolas,"Cascadia Mono",monospace}
 code{font-family:Consolas,"Cascadia Mono",monospace;font-size:.94em}
@@ -72,12 +75,12 @@ footer p{max-width:86ch}
  <picture><source media="(max-width:860px)" srcset="media/hero-small.webp"><img src="media/hero.webp" alt="A desktop with folds of blue, violet and coral satin. Along the foot runs the bar: islands of glass with the search field, processor, memory, weather, clock, music and apps." width="1920" height="1080"></picture>
  <nav aria-label="On this page">
   <a href="#"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="#4cc2ff"><rect x="3" y="3" width="12" height="12" rx="4"/><rect x="17" y="3" width="12" height="12" rx="4" fill="#9fdcff"/><rect x="3" y="17" width="12" height="12" rx="4" fill="#5aa0f0"/><rect x="17" y="17" width="12" height="12" rx="4"/></g></svg>MyShell</a>
-  <a href="#film">Film</a><a href="#features">Features</a><a href="#get">Get it</a><a href="https://github.com/cssurajhegde13-stack/myshell">Source</a>
+  <a href="#film">Film</a><a href="#features">Features</a><a href="#get">Download</a><a href="https://github.com/cssurajhegde13-stack/myshell">Source</a>
  </nav>
  <div class="lead">
   <h1>Your desktop, made of glass</h1>
   <p>MyShell puts one floating bar in place of the Windows 11 taskbar, and one pill in the middle that grows into whatever you need.</p>
-  <div class="go"><a href="#film">Watch the film</a><a href="#get">Get MyShell</a></div>
+  <div class="go"><a href="#get">Download</a><a href="#film">Watch the film</a></div>
  </div>
 </header>
 <main>
@@ -140,12 +143,22 @@ footer p{max-width:86ch}
 <section id="get" class="band get violet"><div class="in">
  <div>
   <h2>Get MyShell</h2>
-  <p>MyShell is young, so expect rough edges. There is no ready-made download yet, but you can build it yourself. You need Windows 11 (x64), <a href="https://rustup.rs">Rust</a> and the Visual Studio C++ build tools.</p>
+  <p>For Windows 11 on a 64-bit Intel or AMD computer. MyShell is young, so expect rough edges.</p>
+  <div class="go"><a href="https://github.com/cssurajhegde13-stack/myshell/releases/latest/download/MyShell.zip">Download MyShell.zip</a><a href="https://github.com/cssurajhegde13-stack/myshell/releases">All versions</a></div>
+  <ol>
+   <li><b>Unpack it.</b> Right-click the file and choose <i>Extract All</i>.</li>
+   <li><b>Double-click myshell.exe.</b> MyShell takes the taskbar’s place.</li>
+   <li><b>To stop,</b> right-click the bar and choose <i>Quit</i>. Your taskbar comes back at once.</li>
+  </ol>
+  <p><b>Windows may warn you</b> with “Windows protected your PC”, because MyShell isn’t signed with a paid certificate. If you trust it, choose <i>More info</i>, then <i>Run anyway</i>. The file is about 4 MB, and GitHub built it from the public code.</p>
+  <details><summary>Build it yourself instead</summary>
+  <p>You need <a href="https://rustup.rs">Rust</a> and the Visual Studio C++ build tools.</p>
   <pre tabindex="0" aria-label="Commands to build MyShell"><code>git clone https://github.com/cssurajhegde13-stack/myshell.git
 cd myshell
 cargo build --profile fast -p smooth-shell -p smooth-pane
 target\fast\myshell.exe --try</code></pre>
   <p><code>--try</code> starts it next to the normal taskbar, which stays where it is. Without it, MyShell takes the taskbar’s place.</p>
+  </details>
  </div>
  <div>
   <h2>Careful with your PC</h2>

@@ -4,7 +4,8 @@
 
 [![The name MyShell under a drop of glass](docs/media/poster.jpg)](https://cssurajhegde13-stack.github.io/myshell/#film)
 
-There is no ready-made download yet; [below](#build) is how to build it.
+**[Download MyShell.zip](https://github.com/cssurajhegde13-stack/myshell/releases/latest/download/MyShell.zip)** for Windows 11 (64-bit), unpack it and double-click `myshell.exe`.
+Windows may warn you, because MyShell is not signed with a paid certificate: *More info*, then *Run anyway*. You can also [build it yourself](#build).
 
 **This is a changed version of [Smooth](https://github.com/fursonek/smooth) 0.6.0 by fursonek and contributors.** Changes began on 29 December 2026.
 Like Smooth, it is free software under the [GNU GPL, version 3](LICENSE); `motion`, `shapes` and `compose` stay under MIT or Apache 2.0.
