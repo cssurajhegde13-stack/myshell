@@ -834,32 +834,37 @@ fn senders(f: &mut Flow, st: &State) {
     f.gap(13.0);
     // A last place for the rest is worth it only when there is more than one of them.
     let fits = if all.len() > SENDERS + 1 { SENDERS } else { all.len() };
-    for (i, (t, n)) in all.iter().take(fits).enumerate() {
-        if i > 0 {
-            f.gap(12.0);
-        }
-        f.add(S, |ui, r| {
+    // They lie on each other, the latest on top. Of those below as much shows as their number needs.
+    let mut at = vec![0.0f32];
+    for (_, n) in &all[1..fits] {
+        let number = if *n > 0 && st.cfg.bar.counts { f.sh.measure(&crate::ui::said(*n), 10.0, 700, None).0.ceil() + 10.0 } else { 0.0 };
+        at.push(at[at.len() - 1] + number.max(17.0));
+    }
+    f.add(at[fits - 1] + S, |ui, r| {
+        for (i, (t, n)) in all.iter().take(fits).enumerate().rev() {
+            let q = rect(r.x + at[i], r.cy() - S / 2.0, S, S);
             let icon = match t.to {
                 To::Mail(_) => IconRef::Glyph(g::MAIL),
                 _ if t.note.aumid.is_empty() => IconRef::Glyph(g::BELL),
                 _ => IconRef::App(st.sender(&t.note)),
             };
-            ui.picture(&icon, r.center(S, S));
+            ui.picture(&icon, q);
             if *n > 0 && st.cfg.bar.counts {
-                crate::ui::draw_sprite(ui.p, &ui.c, &Drawn::Count(*n), crate::ui::over_icon(r.center(S, S)));
+                crate::ui::draw_sprite(ui.p, &ui.c, &Drawn::Count(*n), crate::ui::over_icon(q));
             }
-        });
-    }
+        }
+    });
     if all.len() > fits {
         f.gap(10.0);
         f.text(&format!("+{}", all.len() - fits), 12.5, 600, c.dim);
     }
     f.gap(14.0);
 }
-/// The picture of whoever it is from, and on it how many messages wait altogether.
+/// The picture of whoever it is from, and on it how many messages wait: altogether, or from that app if each has its own icon.
 fn counted(ui: &mut Ui, t: &Toast, s: f32, r: Rect) {
     face(ui, t, s, r);
-    let n = ui.st.count();
+    let st = ui.st;
+    let n = if st.cfg.alerts.icons && st.cfg.bar.counts { st.waiting().get(&st.sender(&t.note)).copied().unwrap_or(0) } else { st.count() };
     if n > 0 && t.message() {
         crate::ui::draw_sprite(ui.p, &ui.c, &Drawn::Count(n), crate::ui::over_icon(r.center(s, s)));
     }

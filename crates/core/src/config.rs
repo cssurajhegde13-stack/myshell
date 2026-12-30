@@ -658,7 +658,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, only_here: true, codes: true, seconds: 6, stay: true, icons: true, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, only_here: true, codes: true, seconds: 10, stay: true, icons: true, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

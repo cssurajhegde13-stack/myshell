@@ -374,10 +374,10 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle("Hide the pop-ups of Windows", "While MyShell runs. Calls, alarms and reminders still show theirs", cfg.alerts.only_here, |c| c.alerts.only_here ^= true);
             }
             l.toggle("Keep the latest one there", "Until you open, answer or close it, or something newer begins", cfg.alerts.stay, |c| c.alerts.stay ^= true);
-            l.toggle("Only icons", "A small pill with the apps that have messages. Click it, or point at it, to read them", cfg.alerts.icons, |c| c.alerts.icons ^= true);
+            l.toggle("Then only icons", "The apps that have messages, stacked, each with its number. Click them, or point at them, to read", cfg.alerts.icons, |c| c.alerts.icons ^= true);
             l.pick(
                 tr("For how long"),
-                if cfg.alerts.stay && !cfg.alerts.icons { "At full size, then it gets smaller" } else { "" },
+                if cfg.alerts.stay || cfg.alerts.icons { "At full size, then it gets smaller" } else { "" },
                 picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20),
             );
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);

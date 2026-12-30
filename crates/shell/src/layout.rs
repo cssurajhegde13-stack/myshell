@@ -349,11 +349,13 @@ mod tests {
             st.kept = Some(Kept { toast: toast.clone() });
             let stays = place(&at(&st, None), Island::News).unwrap();
             assert!(few.w < 90.0 && stays.w > few.w && stays.h == bar::PILL_H);
-            // As icons it stays small, new or not.
+            // As an icon it is small, but a new one can be read for a while.
             st.cfg.alerts.icons = true;
-            st.toast = Some(toast.clone());
             let small = place(&at(&st, None), Island::News).unwrap();
             assert!(small.w < 70.0 && small.h == bar::PILL_H, "{small:?}");
+            st.toast = Some(toast.clone());
+            let new = place(&at(&st, None), Island::News).unwrap();
+            assert!(new.w > 200.0 && new.h > bar::PILL_H, "{new:?}");
             st.cfg.alerts.icons = false;
             st.toast = Some(toast);
             let v = at(&st, None);

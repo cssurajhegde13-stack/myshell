@@ -358,6 +358,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.look.picture = r"C:\Windows\Web\Wallpaper\Windows\img0.jpg".into();
             What::Home
         }
+        "bar-stack" => {
+            (st.code, st.shot, st.toast) = (None, None, None);
+            let n = st.notes[0].clone();
+            let ids: Vec<_> = st.tasks.iter().map(|t| t.id.clone()).take(6).collect();
+            st.notes = ids.iter().zip([1, 27, 9, 128, 3, 4]).enumerate().map(|(i, (a, u))| os::notify::Note { id: i as u32, app: a.clone(), aumid: a.clone(), unread: u, ..n.clone() }).collect();
+            return Some(vec![]);
+        }
         "unread" | "handed" | "windows-unread" | "closed-unread" | "bar-unread" | "bar-news" | "bar-kept" | "bar-card" => {
             (st.code, st.shot) = (None, None);
             st.notes[0].reply = Some(smooth_core::toast::Reply { input: "box".into(), hint: "Type a reply".into(), arguments: String::new() });

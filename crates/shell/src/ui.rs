@@ -581,8 +581,15 @@ const OVER: (f32, f32) = (7.0, 5.0);
 pub fn over_icon(icon: Rect) -> Rect {
     rect(icon.x - OVER.0, icon.y - OVER.1, icon.w + 2.0 * OVER.0, icon.h + OVER.1)
 }
+pub fn said(n: usize) -> String {
+    if n > 99 {
+        "99+".into()
+    } else {
+        n.to_string()
+    }
+}
 fn count(p: &Painter, c: &Palette, n: usize, r: Rect) {
-    let t = if n > 99 { "99+".into() } else { n.to_string() };
+    let t = said(n);
     let h = 15.0;
     let w = (p.measure(&t, 10.0, 700) + 8.0).clamp(h, r.w);
     let q = rect(r.right() - w, r.y, w, h);

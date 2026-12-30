@@ -1099,11 +1099,15 @@ impl State {
     }
     /// Does the message have a place of its own, next to the pill?
     pub fn apart(&self) -> bool {
-        self.beside || self.telling() && (self.busy() || self.small())
+        self.beside || self.telling() && (self.busy() || self.stacked())
     }
-    /// Are messages only the icons of their apps? Whatever else there is to tell needs its words.
-    pub fn small(&self) -> bool {
+    /// Do messages end up as the icons of their apps? Whatever else there is to tell needs its words.
+    fn stacked(&self) -> bool {
         self.cfg.alerts.icons && self.told().is_none_or(Toast::message)
+    }
+    /// Are they only icons now? A new one is there in full first.
+    pub fn small(&self) -> bool {
+        self.stacked() && self.news().is_none()
     }
     /// The apps with messages, the latest first, each with its latest message and how many there are.
     pub fn senders(&self) -> Vec<(Toast, usize)> {
@@ -1249,6 +1253,10 @@ mod tests {
         // The latest comes first, wherever it stands in the list, and the pill keeps what it has.
         st.toast = Some(toast(&st.notes[1], To::Sender));
         assert_eq!((st.pill() == Pill::Idle, st.apart(), from(&st)), (true, true, vec![(2, 1), (1, 2)]));
+        // It is there with its words first, and then only as an icon like the others.
+        assert!(!st.small());
+        st.kept = Some(Kept { toast: st.toast.take().unwrap() });
+        assert_eq!((st.small(), st.apart(), st.pill() == Pill::Idle, from(&st)), (true, true, true, vec![(2, 1), (1, 2)]));
         // An alarm has to be read.
         st.toast = Some(toast(&note(0, "clock"), To::Alarm));
         assert!(!st.small() && !st.apart() && st.pill() == Pill::Toast);
