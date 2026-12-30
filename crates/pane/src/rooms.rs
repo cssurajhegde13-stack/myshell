@@ -34,6 +34,10 @@ static DONE: AtomicBool = AtomicBool::new(false);
 pub fn begun() -> bool {
     DONE.load(Relaxed)
 }
+/// It may come once more.
+pub fn over() {
+    DONE.store(false, Relaxed);
+}
 /// The same, if it is not dressed yet.
 pub fn here() -> Option<Room> {
     which().filter(|_| !DONE.swap(true, Relaxed))
@@ -51,6 +55,13 @@ impl Watcher {
     pub fn new(room: Room) -> Watcher {
         Watcher { room, all: Mutex::default(), words: Mutex::default() }
     }
+}
+
+/// The picture of the desktop on the page for the background. Windows cannot lay it out for the first time while anybody is
+/// connected to the parts of the program, not even one who only looks: the Settings end with an error. When such a page is
+/// made, the picture comes before what it is in.
+fn fragile(name: &str, known: bool) -> bool {
+    name == "BackgroundPreviewGrid" && !known
 }
 
 pub const BLACK: &str = "#FF0B0C10";
@@ -107,6 +118,9 @@ impl ICallback_Impl for Watcher_Impl {
         }
         let (whole, name) = (text(e.kind), text(e.name));
         let kind = whole.rsplit('.').next().unwrap_or(&whole);
+        if self.room == Room::Settings && fragile(&name, all.contains_key(&r.parent)) {
+            crate::toolbar::apart();
+        }
         all.insert(e.handle, (format!("{kind}#{name}"), r.parent));
         let (mut up, mut h) = (String::new(), r.parent);
         for _ in 0..6 {
@@ -170,6 +184,12 @@ impl ICallback2_Impl for Watcher_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_new_picture_of_the_desktop_is_fragile() {
+        assert!(fragile("BackgroundPreviewGrid", false));
+        // It stands already, or it is something else.
+        assert!(!fragile("BackgroundPreviewGrid", true) && !fragile("LayoutRoot", false));
+    }
     #[test]
     fn signs_and_rows_stay_as_they_are() {
         assert!(signs("Press \u{e782} + Shift + S") && !signs("Gr\u{f6}\u{df}e \u{2013} 100 %") && !signs("\u{939}\u{93f}"));

@@ -396,6 +396,32 @@ pub fn end() {
         ASKED.store(false, Relaxed);
     });
 }
+/// How long a new page is left alone.
+const APART: std::time::Duration = std::time::Duration::from_millis(600);
+/// Let go of the Settings entirely, and come back a little later. To stop listening is not enough, nothing may be held.
+pub fn apart() {
+    static AWAY: AtomicBool = AtomicBool::new(false);
+    if AWAY.swap(true, Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new().spawn(|| {
+        let ear = EAR.lock().ok().and_then(|mut e| e.take());
+        let tree = TREE.lock().ok().and_then(|mut t| t.take());
+        if let Some(e) = &ear {
+            let r = unsafe { e.0.UnadviseVisualTreeChange(e.1.as_raw()) };
+            say!("apart {r:?}");
+        }
+        drop((ear, tree));
+        std::thread::sleep(APART);
+        AWAY.store(false, Relaxed);
+        crate::rooms::over();
+        let f = unsafe { GetModuleHandleW(w!("Windows.UI.Xaml.dll")).ok().and_then(|m| GetProcAddress(m, s!("InitializeXamlDiagnosticsEx"))) };
+        if let Some(f) = f {
+            let r = unsafe { ask(std::mem::transmute::<unsafe extern "system" fn() -> isize, Start>(f), "VisualDiagConnection", 8) };
+            say!("back {r:?}");
+        }
+    });
+}
 /// Nobody came, though a door was open: the next `enter` asks once more.
 pub fn not_yet() {
     ASKED.store(false, Relaxed);
