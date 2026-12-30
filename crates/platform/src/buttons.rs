@@ -1,8 +1,9 @@
 //! Round buttons to minimise, maximise and close windows of other programs. Windows paints its own, and there is no way to
-//! give those another shape. So a small window lies exactly above them. The mouse goes through it to the real buttons, so
-//! everything they can do stays. Where the title bar is glass it takes the clicks itself, or the square light of the real
-//! ones would be seen through it. Programs that paint their own title bar are asked where their buttons are, as Windows
+//! give those another shape. So a small window lies exactly above them. It takes the clicks itself, or the square light of
+//! the real ones would be seen when the window goes. Only to the one in the middle the mouse goes through, as Windows offers
+//! places for the window there, but not where the title bar is glass and would show it. Programs that paint their own title bar are asked where their buttons are, as Windows
 //! asks them when the mouse is above, and the small window has the colour of their bar.
+use crate::last::Last;
 use crate::util;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -133,6 +134,28 @@ fn spots(line: &[u8]) -> Option<(i32, i32, usize)> {
         _ => None,
     }
 }
+/// A line of places, with as few questions as possible: wide steps, and small ones only where something else begins.
+fn probe(n: usize, ask: impl Fn(usize) -> Option<u8>) -> Option<Vec<u8>> {
+    const WIDE: usize = 8;
+    let mut line = vec![ask(0)?];
+    while line.len() < n {
+        let (at, last) = (line.len(), line[line.len() - 1]);
+        let far = ask(at + WIDE - 1)?;
+        if far == last {
+            line.extend([last; WIDE]);
+            continue;
+        }
+        for i in (0..WIDE).step_by(2) {
+            let v = ask(at + i)?;
+            line.extend([v, v]);
+        }
+    }
+    Some(line)
+}
+/// So long a program may take for all answers together.
+const PATIENCE: Duration = Duration::from_millis(150);
+/// Windows needs so long to let one fade away.
+const HAZE: Duration = Duration::from_millis(300);
 /// The windows within this one at that place.
 fn inside(h: HWND, at: POINT) -> Vec<HWND> {
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
@@ -150,8 +173,13 @@ fn inside(h: HWND, at: POINT) -> Vec<HWND> {
 /// Ask the program. One that does not answer at once is not asked any further.
 fn ask(h: HWND, seen: &RECT, dpi: u32) -> Option<Spot> {
     let px = |v: i32| v * dpi as i32 / 96;
+    let until = Instant::now() + PATIENCE;
     unsafe {
         let hit = |to: HWND, x: i32, y: i32| -> Option<u8> {
+            // All other buttons wait as well.
+            if Instant::now() > until {
+                return None;
+            }
             let mut v = 0usize;
             let at = LPARAM(((y as u32 & 0xffff) << 16 | (x as u32 & 0xffff)) as isize);
             if SendMessageTimeoutW(to, WM_NCHITTEST, WPARAM(0), at, SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, Some(&mut v)).0 == 0 {
@@ -168,11 +196,7 @@ fn ask(h: HWND, seen: &RECT, dpi: u32) -> Option<Spot> {
         // Some have a window of its own there, just for this.
         let mid = POINT { x: seen.right - px(20), y: seen.top + px(14) };
         let to = std::iter::once(h).chain(inside(h, mid)).find(|w| hit(*w, mid.x, mid.y) == Some(3))?;
-        let mut line = Vec::with_capacity(px(200) as usize);
-        while (line.len() as i32) < px(200) {
-            let v = hit(to, seen.right - 1 - line.len() as i32, mid.y)?;
-            line.extend([v, v]);
-        }
+        let line = probe(px(200) as usize, |i| hit(to, seen.right - 1 - i as i32, mid.y))?;
         let (right, each, n) = spots(&line)?;
         let x = seen.right - right - each / 2;
         // Some answer by how far it is from the right alone.
@@ -246,6 +270,28 @@ struct Known {
     spot: Option<Spot>,
     rows: Vec<[u8; 3]>,
     tone: u32,
+    /// The window has another size since it was asked, and whether it shall be asked now.
+    late: bool,
+    now: bool,
+    /// How often it took too long to answer, and until when it is left alone.
+    slow: u32,
+    rest: Option<Instant>,
+}
+impl Known {
+    fn ask(&mut self, h: HWND, seen: &RECT, dpi: u32) -> Option<Spot> {
+        if self.rest.is_some_and(|r| Instant::now() < r) {
+            return None;
+        }
+        let from = Instant::now();
+        let spot = ask(h, seen, dpi);
+        self.answered(spot.is_some(), from.elapsed());
+        spot
+    }
+    /// All others wait while one is asked. So a slow one has its peace, each time for longer.
+    fn answered(&mut self, well: bool, took: Duration) {
+        self.slow = if well || took < PATIENCE / 2 { 0 } else { self.slow + 1 };
+        self.rest = (self.slow > 0).then(|| Instant::now() + Duration::from_millis(500 << self.slow.min(5)));
+    }
 }
 /// Whether the button to close this window is grey. Its menu must not be asked for: it would be made for us, and when we
 /// quit, Windows takes it away from the window, which then cannot be closed any more.
@@ -276,10 +322,16 @@ fn real(h: isize, bar: Bar, known: &mut Known, pulled: bool) -> Option<Real> {
         let (size, large) = ((seen.right - seen.left, seen.bottom - seen.top), IsZoomed(h).as_bool());
         if bar == Bar::Own {
             let key = Some((size, large, dpi));
-            // It is not asked again and again while somebody makes it larger: they stay at the right.
-            if known.spot.is_none() || known.key != key && !pulled {
-                (known.key, known.spot) = (key, ask(h, &seen, dpi));
+            // It is not asked again and again while somebody makes it larger: they stay at the right. With only another
+            // size it is asked a little later, as it is busy right now, and its own would be seen until it answers.
+            let fresh = known.key != key && !pulled;
+            let other = known.key.is_none_or(|k| (k.1, k.2) != (large, dpi));
+            if known.spot.is_none() || fresh && (other || known.now) {
+                (known.key, known.spot, known.late) = (key, known.ask(h, &seen, dpi), false);
+            } else if fresh {
+                known.late = true;
             }
+            known.now = false;
             let s = known.spot?;
             let right = seen.right - s.right;
             let pad = px(2);
@@ -297,6 +349,23 @@ fn real(h: isize, bar: Bar, known: &mut Known, pulled: bool) -> Option<Real> {
         }
         // A window that fills the screen reaches beyond it.
         (at[1], at[2]) = (at[1].max(seen.top), at[2].min(seen.right));
+        // On a full screen the last dots belong to it too: that is where the mouse ends up.
+        if large && seen.right - at[2] <= px(4) {
+            at[2] = seen.right;
+        }
+        if large {
+            // What Windows says of the height is without the part beyond the screen, though a folder window has all of it.
+            let key = Some((size, large, dpi));
+            if known.key != key || known.now {
+                (known.key, known.spot) = (key, known.ask(h, &seen, dpi));
+                // It may be busy with its new size.
+                known.late = known.spot.is_none();
+            }
+            known.now = false;
+            if let Some(s) = known.spot.filter(|s| s.top == 0) {
+                at[3] = at[3].max(at[1] + s.h);
+            }
+        }
         at[0] = at[2] - px(46) * n as i32;
         let off = [!style.contains(WS_MINIMIZEBOX), !style.contains(WS_MAXIMIZEBOX), !framed && stays(h)];
         let look = Look { w: at[2] - at[0], h: at[3] - at[1], dpi, n, off, large, active: GetForegroundWindow() == h, bar, tone: 0, pad: 0 };
@@ -314,6 +383,10 @@ struct Cover {
     much: f32,
     /// Something about its window is new, and whether somebody pulls at it. There may be a thousand such messages in a second.
     stale: Option<bool>,
+    haze: Option<Instant>,
+    /// The mouse goes through, and whether its program takes a message from us.
+    open: bool,
+    near: bool,
     /// The mouse is above, and which button it holds.
     inside: bool,
     held: Option<usize>,
@@ -327,11 +400,15 @@ struct State {
     all: HashMap<isize, Cover>,
     /// Somebody pulls at this window.
     pulled: isize,
+    /// A window is fading away until then, and would be in the colours that are taken from the screen.
+    haze: Option<Instant>,
+    /// The picture of one that is being closed.
+    last: Option<Last>,
     /// Threads whose windows are followed.
     threads: HashMap<u32, HWINEVENTHOOK>,
 }
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State { all: HashMap::new(), pulled: 0, threads: HashMap::new() });
+    static STATE: RefCell<State> = RefCell::new(State { all: HashMap::new(), pulled: 0, haze: None, last: None, threads: HashMap::new() });
 }
 thread_local! {
     /// What was heard since the last time.
@@ -362,7 +439,7 @@ fn run(want: Arc<Mutex<Vec<(isize, Bar)>>>, ready: std::sync::mpsc::Sender<u32>)
         .collect();
         let _ = ready.send(GetCurrentThreadId());
         'all: loop {
-            let busy = STATE.with(|s| s.try_borrow().is_ok_and(|s| s.all.values().any(Cover::busy)));
+            let busy = STATE.with(|s| s.try_borrow().is_ok_and(|s| s.last.as_ref().is_some_and(Last::waits) || s.all.values().any(Cover::busy)));
             if !busy && !GetMessageW(&mut m, None, 0, 0).as_bool() {
                 break;
             }
@@ -386,8 +463,10 @@ fn run(want: Arc<Mutex<Vec<(isize, Bar)>>>, ready: std::sync::mpsc::Sender<u32>)
             let news = NEWS.with(|n| n.try_borrow_mut().map(|mut n| std::mem::take(&mut *n)).unwrap_or_default());
             with(|s| {
                 news.into_iter().for_each(|(ev, h)| s.hear(ev, h));
+                let waits = s.waits();
                 for (h, c) in &mut s.all {
-                    if let Some(pulled) = c.stale.take() {
+                    // Not in between, as it may have to wait for an answer.
+                    if let Some(pulled) = c.stale.take_if(|_| !waits) {
                         c.place(*h, pulled);
                     }
                     c.step(*h);
@@ -427,13 +506,41 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, ev: u32, h: HWND, object: i32,
     }
 }
 impl State {
+    /// Whether a window that is being closed is still there. When it goes, all that belongs to it goes in the same moment.
+    fn waits(&mut self) -> bool {
+        let Some(l) = self.last.as_mut().filter(|l| l.waits()) else { return false };
+        l.look();
+        let (waits, of) = (l.waits(), l.of);
+        if !waits {
+            self.hazy();
+            if let Some(c) = self.all.get_mut(&of) {
+                c.away();
+            }
+        }
+        waits
+    }
+    fn hazy(&mut self) {
+        self.haze = Some(Instant::now() + HAZE);
+        self.all.values_mut().for_each(|c| c.haze = self.haze);
+    }
     fn hear(&mut self, ev: u32, id: isize) {
+        if let Some(l) = &mut self.last {
+            match ev {
+                EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY | EVENT_OBJECT_CLOAKED | EVENT_SYSTEM_MINIMIZESTART if l.of == id => l.go(),
+                // It has a question first.
+                _ if l.asks() => self.last = None,
+                _ => {}
+            }
+        }
         match ev {
             // Another window came to the front, or the order of the windows is new.
             EVENT_OBJECT_REORDER => return self.all.values_mut().for_each(|c| _ = c.stale.get_or_insert(false)),
             EVENT_SYSTEM_MOVESIZESTART => self.pulled = id,
             EVENT_SYSTEM_MOVESIZEEND => self.pulled = 0,
             _ => {}
+        }
+        if matches!(ev, EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY | EVENT_OBJECT_CLOAKED | EVENT_SYSTEM_MINIMIZESTART) && self.all.contains_key(&id) {
+            self.hazy();
         }
         let pulled = self.pulled == id;
         let Some(c) = self.all.get_mut(&id) else { return };
@@ -456,7 +563,24 @@ impl State {
                 let Ok(me) = make() else { continue };
                 self.all.insert(
                     *h,
-                    Cover { me, bar: *bar, real: None, from: Instant::now(), much: 0.0, stale: None, inside: false, held: None, hot: [0.0; 3], drawn: None, known: Known::default(), tries: 0 },
+                    Cover {
+                        me,
+                        bar: *bar,
+                        real: None,
+                        from: Instant::now(),
+                        much: 0.0,
+                        stale: None,
+                        haze: self.haze,
+
+                        open: false,
+                        near: near(*h),
+                        inside: false,
+                        held: None,
+                        hot: [0.0; 3],
+                        drawn: None,
+                        known: Known::default(),
+                        tries: 0,
+                    },
                 );
                 if *bar == Bar::Own {
                     unsafe { SetTimer(Some(me), LOOK, SOON, None) };
@@ -479,6 +603,16 @@ impl State {
         self.all.iter_mut().for_each(|(h, c)| c.place(*h, false));
     }
 }
+/// Whether we may send something to this window. Programs with the rights of an administrator hear nothing from us.
+fn near(h: isize) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(h as _), Some(&mut pid)) };
+    !crate::wins::elevated(pid)
+}
+/// The picture of a closed window has done its work, or that window stays.
+pub(crate) fn over() {
+    with(|s| s.last = None);
+}
 fn make() -> Result<HWND> {
     unsafe {
         let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
@@ -494,16 +628,23 @@ impl Cover {
         if self.real.take().is_some() {
             unsafe { _ = ShowWindow(self.me, SW_HIDE) };
         }
+        // Also when the mouse is above right now: it would never be noticed again.
+        self.through(false);
         (self.much, self.inside, self.held, self.hot) = (0.0, false, None, [0.0; 3]);
         self.from = Instant::now() + SETTLE;
     }
     /// The window has moved, or what lies above it has.
     fn place(&mut self, of: isize, pulled: bool) {
+        let was = self.known.late;
         let Some(mut r) = real(of, self.bar, &mut self.known, pulled) else { return self.away() };
+        if self.known.late && !was {
+            self.soon();
+        }
         if self.bar == Bar::Own && !self.tone(of, &mut r) {
             return self.away();
         }
-        if self.real.is_some_and(|was| was.size != r.size) && !pulled {
+        // Windows shows its own picture of it for a moment when it fills the screen or stops that. With any other size it is just there.
+        if self.real.is_some_and(|was| was.look.large != r.look.large) && !pulled {
             self.away();
         }
         let moved = self.real.is_none_or(|was| was.at != r.at);
@@ -531,9 +672,19 @@ impl Cover {
         }
         self.draw();
     }
+    fn soon(&mut self) {
+        if self.tries >= 12 || self.bar != Bar::Own {
+            unsafe { SetTimer(Some(self.me), LOOK, SOON, None) };
+        }
+        self.tries = 0;
+    }
     /// The colour of its bar, if it can be seen now. Without any there is nothing to show.
     fn tone(&mut self, of: isize, r: &mut Real) -> bool {
-        if let Some(rows) = ground(of, &r.at, r.look.dpi as i32) {
+        let known = self.known.rows.len() == r.look.h as usize;
+        if known && self.haze.is_some_and(|h| Instant::now() < h) {
+            // It looks again soon after.
+            self.soon();
+        } else if let Some(rows) = ground(of, &r.at, r.look.dpi as i32) {
             if rows != self.known.rows {
                 self.known.rows = rows;
                 self.known.tone += 1;
@@ -547,6 +698,17 @@ impl Cover {
         self.tries += 1;
         if self.tries == 12 {
             unsafe { SetTimer(Some(self.me), LOOK, SELDOM, None) };
+        }
+        if self.known.late && !self.haze.is_some_and(|h| Instant::now() < h) {
+            self.known.now = true;
+            self.place(of, false);
+        }
+        if self.bar != Bar::Own {
+            // Its colour is known. It is only asked for as long as there is no answer.
+            if !self.known.late || self.tries >= 12 {
+                unsafe { _ = KillTimer(Some(self.me), LOOK) };
+            }
+            return;
         }
         let Some(mut r) = self.real else {
             if self.tries < 40 {
@@ -582,9 +744,9 @@ impl Cover {
                 w == self.me || GetAncestor(w, GA_ROOT).0 as isize == of
             };
             on = slot(&r, (p.x, p.y)).filter(|_| over);
-            if on.is_none() && self.held.is_none() {
-                self.inside = false;
-                self.through(false);
+            if self.held.is_none() {
+                self.inside = on.is_some();
+                self.through(on.is_some_and(|i| self.passes(&r, i, (p.x, p.y))));
             }
         }
         for (i, h) in self.hot.iter_mut().enumerate() {
@@ -593,9 +755,16 @@ impl Cover {
         }
         self.draw();
     }
-    /// Whether the mouse goes through.
-    fn through(&self, on: bool) {
-        if self.bar != Bar::Glass {
+    /// Whether the real button gets the mouse. Only the one in the middle does, as Windows offers places for the window
+    /// there. The others would light up below ours, and be seen when the window goes.
+    fn passes(&self, r: &Real, on: usize, p: (i32, i32)) -> bool {
+        let px = |v: i32| v * r.look.dpi as i32 / 96;
+        // At the corner of a window its size is changed.
+        let edge = !r.look.large && (p.1 - r.at[1] < px(5) || r.at[2] - p.0 <= px(6));
+        self.bar != Bar::Glass && (on == 1 || !self.near || r.look.off[on] || edge)
+    }
+    fn through(&mut self, on: bool) {
+        if std::mem::replace(&mut self.open, on) != on {
             unsafe {
                 let ex = GetWindowLongW(self.me, GWL_EXSTYLE) as u32;
                 SetWindowLongW(self.me, GWL_EXSTYLE, (if on { ex | WS_EX_TRANSPARENT.0 } else { ex & !WS_EX_TRANSPARENT.0 }) as i32);
@@ -663,7 +832,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => mine(&mut |_, c| {
             if !std::mem::replace(&mut c.inside, true) {
-                c.through(true);
+                let to = c.real.is_some_and(|r| slot(&r, at()).is_some_and(|i| c.passes(&r, i, at())));
+                c.through(to);
             }
         }),
         // Where the mouse goes through, only a click comes here that was faster than that.
@@ -680,6 +850,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let _ = ReleaseCapture();
             if let Some((of, i, large)) = act {
                 let what = [SC_MINIMIZE, if large { SC_RESTORE } else { SC_MAXIMIZE }, SC_CLOSE][i];
+                if i == 2 {
+                    // First the picture: one that was not active comes in front of our buttons with the next line.
+                    let last = Last::new(of);
+                    with(|s| s.last = last);
+                    // As a click on it does: it may have a question first.
+                    let _ = SetForegroundWindow(HWND(of as _));
+                }
                 let _ = PostMessageW(Some(HWND(of as _)), WM_SYSCOMMAND, WPARAM(what as usize), LPARAM(0));
             }
         }
@@ -840,6 +1017,114 @@ mod tests {
         assert_eq!([slot(&r, (101, 60)), slot(&r, (160, 60)), slot(&r, (237, 79)), slot(&r, (238, 60)), slot(&r, (120, 80))], [Some(0), Some(1), Some(2), None, None]);
         let one = Real { look: Look { n: 1, ..r.look }, ..r };
         assert_eq!(slot(&one, (101, 60)), Some(2));
+    }
+    fn cover(bar: Bar) -> (HWND, Cover) {
+        let of = unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, WS_OVERLAPPEDWINDOW, 0, 0, 300, 200, None, None, None, None) }.unwrap();
+        let me = unsafe { CreateWindowExW(WS_EX_LAYERED, w!("STATIC"), None, WS_POPUP, 0, 0, 1, 1, None, None, None, None) }.unwrap();
+        let real = Real { at: [100, 50, 238, 80], size: (238, 300), look: look(bar) };
+        let c = Cover {
+            me,
+            bar,
+            real: Some(real),
+            from: Instant::now(),
+            much: 1.0,
+            stale: None,
+            haze: None,
+
+            open: false,
+            near: true,
+            inside: true,
+            held: None,
+            hot: [0.0; 3],
+            drawn: None,
+            known: Known::default(),
+            tries: 0,
+        };
+        (of, c)
+    }
+    fn open(c: &Cover) -> bool {
+        unsafe { GetWindowLongW(c.me, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 }
+    }
+    #[test]
+    fn the_mouse_is_noticed_again_after_another_size() {
+        let (_, mut c) = cover(Bar::Own);
+        c.through(true);
+        assert!(open(&c));
+        // As after a click on the button that makes the window large, with the mouse still above.
+        c.away();
+        assert!(!open(&c) && !c.inside && c.real.is_none());
+    }
+    #[test]
+    fn only_the_real_button_in_the_middle_gets_the_mouse() {
+        let (_, mut c) = cover(Bar::Own);
+        let r = c.real.unwrap();
+        assert!(!c.passes(&r, 0, (110, 65)) && c.passes(&r, 1, (160, 65)) && !c.passes(&r, 2, (215, 65)));
+        // The corner is for the size of the window, unless it fills the screen.
+        assert!(c.passes(&r, 2, (237, 65)) && c.passes(&r, 2, (215, 51)));
+        let large = Real { look: Look { large: true, ..r.look }, ..r };
+        assert!(!c.passes(&large, 2, (237, 50)));
+        // A program that hears nothing from us, and a grey button.
+        c.near = false;
+        assert!(c.passes(&r, 2, (215, 65)));
+        c.near = true;
+        assert!(c.passes(&Real { look: Look { off: [false, false, true], ..r.look }, ..r }, 2, (215, 65)));
+        assert!(!cover(Bar::Glass).1.passes(&r, 0, (110, 65)));
+    }
+    #[test]
+    fn all_is_covered_on_every_screen() {
+        for dpi in [96u32, 120, 144, 168, 192, 240, 288] {
+            let px = |v: i32| v * dpi as i32 / 96;
+            for (bar, w, h) in [(Bar::Own, px(140), px(32)), (Bar::Own, px(110), px(24)), (Bar::Black, px(138), px(30)), (Bar::Black, px(138), px(22)), (Bar::Own, px(140), px(44))] {
+                for large in [false, true] {
+                    let k = Look { w, h, dpi, large, pad: if bar == Bar::Own { px(2) } else { 0 }, ..look(bar) };
+                    let rows = vec![[30u8, 30, 30]; h as usize];
+                    let p = picture(&k, [0.0, 0.0, 1.0], &rows);
+                    assert_eq!(p.len(), (w * h) as usize);
+                    // Of the real button, which may be lit in red, only the outermost corner of the window is left.
+                    let open = p.iter().enumerate().filter(|(_, c)| **c >> 24 < 255).map(|(i, _)| (w - 1 - i as i32 % w, i as i32 / w));
+                    let far = open.map(|(x, y)| x.max(y)).max();
+                    assert!(if large { far.is_none() } else { far.is_none_or(|f| f <= px(3)) }, "{dpi} {bar:?} {large} {far:?}");
+                    // The round one is whole: its colour does not touch the edge of the picture.
+                    let red = |c: u32| (c >> 16 & 255) > 200 && (c >> 8 & 255) < 90;
+                    assert!(p[..w as usize].iter().chain(&p[(w * (h - 1)) as usize..]).all(|c| !red(*c)), "{dpi} {bar:?}");
+                    assert!(p.iter().any(|c| red(*c)));
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_slow_program_has_its_peace() {
+        let mut k = Known::default();
+        let mut waits = vec![];
+        for _ in 0..8 {
+            k.answered(false, PATIENCE);
+            waits.push(k.rest.unwrap().duration_since(Instant::now()).as_millis());
+        }
+        assert!(waits[0] > 900 && waits[1] > 1900 && waits[7] < 17_000 && waits.is_sorted_by(|a, b| *a <= *b + 5), "{waits:?}");
+        // Nothing is asked meanwhile, and one that is quick again starts anew. One without buttons is no slow one.
+        assert_eq!(k.ask(HWND::default(), &RECT::default(), 96), None);
+        assert_eq!(k.slow, 8);
+        k.answered(true, PATIENCE);
+        assert!(k.rest.is_none() && k.slow == 0);
+        k.answered(false, Duration::from_millis(3));
+        assert!(k.rest.is_none());
+    }
+    #[test]
+    fn a_program_is_not_asked_too_often() {
+        for bar in [vec![(4u8, 6usize), (3, 42), (2, 46), (1, 46), (0, 80)], vec![(3, 36), (2, 36), (1, 36), (0, 100)], vec![(0, 10), (3, 24), (2, 24), (1, 24), (0, 130)]] {
+            let real: Vec<u8> = bar.iter().flat_map(|(v, n)| vec![*v; *n]).collect();
+            let n = std::cell::Cell::new(0);
+            let seen = probe(200, |i| {
+                n.set(n.get() + 1);
+                real.get(i).copied().or(Some(0))
+            })
+            .unwrap();
+            assert!(n.get() < 50, "{}", n.get());
+            assert_eq!(spots(&seen).unwrap().2, 3);
+            // Not further off than one dot, as with questions about every second place.
+            assert!(real.iter().zip(&seen).filter(|(a, b)| a != b).count() <= bar.len());
+        }
+        assert_eq!(probe(200, |i| (i < 90).then_some(0)), None);
     }
     #[test]
     fn own_buttons_are_found_from_the_right() {

@@ -19,6 +19,7 @@ mod hush;
 pub mod image;
 pub mod joins;
 pub mod keys;
+mod last;
 pub mod letters;
 pub mod mail;
 pub mod media;
