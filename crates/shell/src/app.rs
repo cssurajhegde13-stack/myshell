@@ -27,7 +27,7 @@ use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::stats::Sort;
 use smooth_platform::{audio, keys, media, net, notify, popups, power, taskbar, tray, util, wins};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -287,7 +287,10 @@ pub struct App {
     /// There only when folder windows are, or have been, made of glass.
     pub folders: Option<smooth_platform::pane::Panes>,
     /// Windows of others whose title bars are black.
-    pub framed: HashSet<isize>,
+    /// `false` for those that did not take it.
+    pub framed: HashMap<isize, bool>,
+    /// The round buttons on them.
+    pub buttons: Option<smooth_platform::buttons::Buttons>,
     /// Whether Windows was told our letters, once that is known.
     pub lettered: Option<bool>,
     /// When Explorer crashed the last time.
@@ -417,7 +420,8 @@ impl App {
             spaces: Default::default(),
             tiles: Default::default(),
             folders: None,
-            framed: HashSet::new(),
+            framed: HashMap::new(),
+            buttons: None,
             lettered: None,
             fell: None,
             wish: Default::default(),

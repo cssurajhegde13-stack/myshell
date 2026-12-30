@@ -168,11 +168,18 @@ pub fn in_the_way() -> Option<String> {
     })
 }
 
+/// The programs whose end is waited for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Who {
+    Explorer,
+    Settings,
+    Apps,
+}
 pub enum Event {
     /// An Explorer that had glass has ended, with this code and after this time.
     Ended(u32, Duration),
-    /// The Settings of Windows, which had been dressed, have ended.
-    RoomsEnded(u32, Duration),
+    /// The Settings of Windows, or another program of it, which had been dressed, have ended.
+    RoomsEnded(Who, u32, Duration),
     /// This mod does the same.
     Taken(String),
     Failed(String),
@@ -183,6 +190,8 @@ enum Order {
     /// The Settings of Windows are to look like MyShell when they open.
     Rooms,
     Room(u32),
+    /// Notepad, Paint and the like as well.
+    Notes,
     Gone(u32),
     Leave(Sender<()>),
 }
@@ -194,7 +203,19 @@ impl Panes {
         let (tx, rx) = channel();
         let me = tx.clone();
         util::thread("folders", move || {
-            let mut w = Work { dir, dll: None, done: HashMap::new(), asked: HashMap::new(), seen: HashSet::new(), rooms: HashSet::new(), looking: Default::default(), told: false, me, tell };
+            let mut w = Work {
+                dir,
+                dll: None,
+                done: HashMap::new(),
+                asked: HashMap::new(),
+                seen: HashSet::new(),
+                rooms: HashSet::new(),
+                notes: HashMap::new(),
+                looking: Default::default(),
+                told: false,
+                me,
+                tell,
+            };
             let mut next = None;
             while let Some(o) = next.take().or_else(|| rx.recv().ok()) {
                 match o {
@@ -214,8 +235,10 @@ impl Panes {
                     Order::Menus(to) => w.menus(to),
                     Order::Rooms => w.rooms(),
                     Order::Room(p) => w.room(p),
+                    Order::Notes => w.notes(),
                     Order::Gone(p) => {
                         w.rooms.remove(&p);
+                        w.notes.retain(|k, _| k.1 != p);
                         w.seen.remove(&p);
                         w.done.retain(|k, _| k.1 != p);
                         w.asked.retain(|k, _| k.1 != p);
@@ -243,6 +266,10 @@ impl Panes {
     pub fn rooms(&self) {
         let _ = self.0.send(Order::Rooms);
     }
+    /// Dress all windows of Notepad, Paint and the like.
+    pub fn notes(&self) {
+        let _ = self.0.send(Order::Notes);
+    }
     /// Give all windows their ordinary look, and wait for it, but not for long.
     pub fn leave(self) {
         let (tx, rx) = channel();
@@ -261,6 +288,8 @@ struct Work {
     seen: HashSet<u32>,
     /// The Settings that were asked to load the library, by their processes.
     rooms: HashSet<u32>,
+    /// Windows of Notepad and the like, and how often they were asked in vain; more than enough once they have answered.
+    notes: HashMap<(isize, u32), u8>,
     /// Whether somebody waits for the inside of a frame.
     looking: Arc<AtomicBool>,
     told: bool,
@@ -292,7 +321,7 @@ impl Work {
         let Some(dll) = self.library() else { return };
         for w in todo {
             if look != 0 {
-                self.watch(w.1, false);
+                self.watch(w.1, Who::Explorer);
             }
             let ok = set(&dll, w.0, look).is_ok();
             let d = self.done.entry(w).or_default();
@@ -327,7 +356,7 @@ impl Work {
         let Some(dll) = self.library() else { return };
         for w in todo {
             if to != 0 {
-                self.watch(w.1, false);
+                self.watch(w.1, Who::Explorer);
             }
             let ok = menus(&dll, w.0, to).is_ok();
             let d = self.asked.entry(w).or_default();
@@ -361,10 +390,25 @@ impl Work {
         }
         let Some(dll) = self.library() else { return };
         self.rooms.insert(pid);
-        self.watch(pid, true);
+        self.watch(pid, Who::Settings);
         util::thread("rooms", move || drop(rooms::dress(pid, &dll)));
     }
-    fn watch(&mut self, pid: u32, rooms: bool) {
+    fn notes(&mut self) {
+        self.notes.retain(|k, _| unsafe { IsWindow(Some(HWND(k.0 as _))).as_bool() });
+        let todo: Vec<_> =
+            rooms::apps().into_iter().chain(if util::dark_apps() { rooms::olds() } else { vec![] }).map(|h| (h, process(h))).filter(|w| w.1 != 0 && self.notes.get(w).is_none_or(|n| *n < 3)).collect();
+        if todo.is_empty() {
+            return;
+        }
+        let Some(dll) = self.library() else { return };
+        for w in todo {
+            let explorer = util::process_path(w.1).is_some_and(|p| util::file_stem(&p).eq_ignore_ascii_case("explorer"));
+            self.watch(w.1, if explorer { Who::Explorer } else { Who::Apps });
+            let ok = order(&dll, w.0, w!("MyShellRoom"), 1).is_ok();
+            *self.notes.entry(w).or_default() += if ok { 100 } else { 1 };
+        }
+    }
+    fn watch(&mut self, pid: u32, who: Who) {
         if self.seen.contains(&pid) {
             return;
         }
@@ -377,7 +421,7 @@ impl Work {
             let _ = GetExitCodeProcess(p, &mut code);
             let _ = CloseHandle(p);
             let _ = me.send(Order::Gone(pid));
-            tell(if rooms { Event::RoomsEnded(code, since.elapsed()) } else { Event::Ended(code, since.elapsed()) });
+            tell(if who == Who::Explorer { Event::Ended(code, since.elapsed()) } else { Event::RoomsEnded(who, code, since.elapsed()) });
         });
     }
 }
@@ -606,5 +650,24 @@ mod menu_tests {
             turn(700);
             menus(&dll, h, 0).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Wants the number of a window in `MYSHELL_WINDOW` and the library in `MYSHELL_DLL`, and how long to wait in `MYSHELL_SECONDS`.
+    #[test]
+    #[ignore]
+    fn dress_a_window() {
+        let get = |n: &str| std::env::var(n).unwrap();
+        // Or the first window of a class, as early as there is one.
+        let h = get("MYSHELL_WINDOW").parse().unwrap_or_else(|_| loop {
+            if let Ok(h) = unsafe { FindWindowExW(None, None, &HSTRING::from(get("MYSHELL_WINDOW")), None) } {
+                break h.0 as isize;
+            }
+        });
+        assert!(h != 0 && process(h) != 0);
+        println!("dressed: {:?}", order(Path::new(&get("MYSHELL_DLL")), h, w!("MyShellRoom"), 1));
     }
 }

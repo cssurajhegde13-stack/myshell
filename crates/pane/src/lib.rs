@@ -6,10 +6,13 @@
 //!
 //! Rules here: never panic, never wait for anybody, and hand everything that is not understood to Windows unchanged.
 #![allow(clippy::missing_safety_doc, non_snake_case)]
+mod apps;
+mod classic;
 mod frame;
 mod letters;
 mod links;
 mod menu;
+mod notepad;
 mod paint;
 mod rooms;
 mod shine;
@@ -74,6 +77,14 @@ unsafe extern "system" fn pane_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT 
                 frame::letters(m.wParam.0 >> 34 & 1 == 1);
                 toolbar::begin();
             }
+            if m.message >= 0xc000 && m.message == RegisterWindowMessageW(w!("MyShellRoom")) && stay() {
+                match rooms::which() {
+                    Some(rooms::Room::Notepad) => notepad::begin(m.hwnd),
+                    Some(rooms::Room::App) => apps::begin(m.hwnd),
+                    _ if classic::here() => classic::begin(m.hwnd),
+                    _ => {}
+                }
+            }
             if m.message >= 0xc000 && m.message == RegisterWindowMessageW(w!("MyShellMenus")) && stay() {
                 menu::listen(m.hwnd, m.wParam.0 as isize);
             }
@@ -94,7 +105,7 @@ unsafe fn order(h: HWND, look: usize) {
         frame::next(look);
     }
 }
-fn class(h: HWND) -> String {
+pub fn class(h: HWND) -> String {
     let mut name = [0u16; 32];
     let n = unsafe { GetClassNameW(h, &mut name) } as usize;
     String::from_utf16_lossy(name.get(..n).unwrap_or(&[]))

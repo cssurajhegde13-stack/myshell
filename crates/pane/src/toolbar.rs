@@ -237,6 +237,23 @@ pub unsafe fn change(mut of: Handle, on: &str, whole: &'static str, value: &str,
     let mut new = 0;
     (tree.CreateInstance(BSTR::from(kind).as_ptr(), BSTR::from(value).as_ptr(), &mut new).is_ok() && tree.SetProperty(of, new, index).is_ok()).then_some(())
 }
+/// What this thing of a part is now.
+pub unsafe fn now(of: Handle, what: &str) -> Option<String> {
+    let tree = TREE.try_lock().ok()?.as_ref()?.0.clone();
+    about(&tree, of, what).map(|a| a.2)
+}
+/// Whether its colours are light. One toolkit says it in words, the other as a number.
+pub unsafe fn light(of: Handle) -> Option<bool> {
+    Some(matches!(now(of, "ActualTheme")?.as_str(), "Light" | "1"))
+}
+/// Let it be again what it was before `change`.
+pub unsafe fn forget(of: Handle, on: &str, what: &str) {
+    let Some(tree) = TREE.try_lock().ok().and_then(|t| t.as_ref().map(|t| t.0.clone())) else { return };
+    let index = NUMBERS.try_lock().ok().and_then(|n| n.iter().find(|n| n.0 == on && n.1 == what).map(|n| n.2));
+    if let Some(i) = index {
+        let _ = tree.ClearProperty(of, i);
+    }
+}
 unsafe fn background(of: Handle, tint: u8) {
     let Some(tree) = TREE.try_lock().ok().and_then(|t| t.as_ref().map(|t| t.0.clone())) else { return };
     let (mut n, mut from, mut m, mut values) = (0, std::ptr::null_mut(), 0, std::ptr::null_mut());
@@ -260,20 +277,31 @@ impl IObjectWithSite_Impl for Site_Impl {
     fn SetSite(&self, site: Ref<IUnknown>) -> Result<()> {
         let Some(site) = site.as_ref() else { return Ok(()) };
         let tree: ITree = site.cast()?;
+        let rooms = crate::rooms::here();
+        // A second answer is of no use: the parts of the first are not known to it.
+        if rooms.is_none() && crate::rooms::which().is_some() {
+            return Ok(());
+        }
         if let Ok(mut t) = TREE.lock() {
             *t = Some(Tree(tree.clone()));
         }
         let tree = Tree(tree);
-        let rooms = crate::rooms::here();
-        if !rooms && !ASKED.load(Relaxed) {
+        if rooms.is_none() && !ASKED.load(Relaxed) {
             return Ok(());
         }
         // On a thread of its own, or Explorer may wait for itself.
         let _ = std::thread::Builder::new().spawn(move || {
             let tree = tree;
-            let w: ICallback2 = if rooms { crate::rooms::Watcher::new().into() } else { Watcher { kinds: Mutex::default() }.into() };
-            let r = crate::timed("advise", || unsafe { tree.0.AdviseVisualTreeChange(w.as_raw()) });
-            say!("advise {r:?}");
+            let w: ICallback2 = if let Some(r) = rooms { crate::rooms::Watcher::new(r).into() } else { Watcher { kinds: Mutex::default() }.into() };
+            // A program that is only starting may have come to us, but has no parts yet.
+            for _ in 0..if rooms.is_some() { 300 } else { 1 } {
+                let r = crate::timed("advise", || unsafe { tree.0.AdviseVisualTreeChange(w.as_raw()) });
+                say!("advise {r:?}");
+                if r.is_ok() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
             // It is wanted as long as Explorer runs.
             std::mem::forget(w);
         });
@@ -318,29 +346,54 @@ pub unsafe fn begin() {
     if ASKED.swap(true, Relaxed) {
         return;
     }
-    type Start = unsafe extern "system" fn(PCWSTR, u32, PCWSTR, PCWSTR, GUID, PCWSTR) -> HRESULT;
     let Some(f) = GetModuleHandleW(w!("Microsoft.Internal.FrameworkUdk.dll")).ok().and_then(|m| GetProcAddress(m, s!("InitializeXamlDiagnosticsEx"))) else {
         ASKED.store(false, Relaxed);
         return;
     };
-    let f: Start = std::mem::transmute(f);
+    ON.store(true, Relaxed);
+    let r = ask(std::mem::transmute::<unsafe extern "system" fn() -> isize, Start>(f), "WinUIVisualDiagConnection", 10_000);
+    say!("toolbar {r:?}");
+}
+type Start = unsafe extern "system" fn(PCWSTR, u32, PCWSTR, PCWSTR, GUID, PCWSTR) -> HRESULT;
+/// The same for a program that may only be starting: whether that is done.
+pub unsafe fn enter() -> bool {
+    if ASKED.load(Relaxed) {
+        return true;
+    }
+    // The older toolkit lies in Windows itself.
+    let ways = [(w!("Microsoft.Internal.FrameworkUdk.dll"), "WinUIVisualDiagConnection"), (w!("Windows.UI.Xaml.dll"), "VisualDiagConnection")];
+    // Some have both, and it is not known which of them paints their windows.
+    let done = ways.into_iter().any(|(m, door)| {
+        let Some(f) = GetModuleHandleW(m).ok().and_then(|m| GetProcAddress(m, s!("InitializeXamlDiagnosticsEx"))) else { return false };
+        let r = ask(std::mem::transmute::<unsafe extern "system" fn() -> isize, Start>(f), door, 3);
+        say!("enter {door} {r:?}");
+        r != ERROR_NOT_FOUND.to_hresult()
+    });
+    ASKED.store(done, Relaxed);
+    done
+}
+/// Nobody came, though a door was open: the next `enter` asks once more.
+pub fn not_yet() {
+    ASKED.store(false, Relaxed);
+}
+/// Knock at so many doors.
+unsafe fn ask(f: Start, name: &str, doors: u32) -> HRESULT {
     let mut path = [0u16; 512];
     let n = GetModuleFileNameW(Some(HMODULE(crate::SELF.load(Relaxed) as _)), &mut path) as usize;
     if n == 0 || n >= path.len() {
-        return;
+        return E_FAIL;
     }
-    ON.store(true, Relaxed);
     let pid = std::process::id();
     // Which of the doors is open is not known.
     let mut r = S_OK;
-    for i in 1..=10_000 {
-        let door = HSTRING::from(format!("WinUIVisualDiagConnection{i}"));
+    for i in 1..=doors {
+        let door = HSTRING::from(format!("{name}{i}"));
         r = f(PCWSTR(door.as_ptr()), pid, w!(""), PCWSTR(path.as_ptr()), ID, PCWSTR::null());
         if r != ERROR_NOT_FOUND.to_hresult() {
             break;
         }
     }
-    say!("toolbar {r:?}");
+    r
 }
 pub fn again(on: bool) {
     ON.store(on, Relaxed);

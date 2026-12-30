@@ -222,6 +222,10 @@ pub struct Look {
     pub folders_letters: bool,
     /// The Settings of Windows look like those of this program.
     pub rooms: bool,
+    /// Notepad, Paint, Photos, the Terminal and the like as well, and old boxes of Windows.
+    pub notepad: bool,
+    /// The buttons to minimise, maximise and close windows are round.
+    pub buttons: bool,
     /// Title bars of other programs are black.
     pub frames: bool,
     /// Right-clicks on the desktop, on files and on folders open a menu of this program.
@@ -591,6 +595,8 @@ impl Default for Look {
             folders_liquid: 0.4,
             folders_letters: false,
             rooms: false,
+            notepad: false,
+            buttons: false,
             frames: false,
             menus: false,
             asks: true,

@@ -5,8 +5,9 @@ use crate::app::App;
 use crate::jobs::Msg;
 use smooth_core::config::Folders;
 use smooth_core::folders;
-use smooth_platform::pane::{Event, Panes};
-use smooth_platform::{letters, pane, util, wins};
+use smooth_platform::buttons::{self, Bar};
+use smooth_platform::pane::{Event, Panes, Who};
+use smooth_platform::{letters, pane, rooms, util, wins};
 
 impl App {
     /// The title bars of all windows. Those of folders belong to their glass.
@@ -14,19 +15,51 @@ impl App {
         if !self.st.cfg.look.frames || self.run.trial {
             return self.frames_leave();
         }
-        let now: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).filter(|h| self.st.cfg.look.folders == Folders::Off || pane::a_view(*h) != Some(false)).collect();
-        now.iter().filter(|h| !self.framed.contains(h)).for_each(|h| wins::frame(*h, true));
-        self.framed = now.into_iter().collect();
+        // Notepad in light colours stays light.
+        let ours = |h: &isize| (self.st.cfg.look.folders == Folders::Off || pane::a_view(*h) != Some(false)) && rooms::notepad(*h) != Some(false);
+        let now: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).filter(ours).collect();
+        self.framed.retain(|h, _| {
+            let stay = now.contains(h);
+            if !stay {
+                wins::frame(*h, false);
+            }
+            stay
+        });
+        for h in now {
+            self.framed.entry(h).or_insert_with(|| wins::frame(h, true));
+        }
     }
     fn frames_leave(&mut self) {
-        self.framed.drain().for_each(|h| wins::frame(h, false));
+        self.framed.drain().for_each(|(h, _)| _ = wins::frame(h, false));
+    }
+    /// Round buttons for all windows.
+    fn buttons(&mut self) {
+        let l = &self.st.cfg.look;
+        if !l.buttons || self.run.trial {
+            self.buttons = None;
+            return;
+        }
+        let bar = |h: isize| {
+            if pane::a_view(h) == Some(false) {
+                return Some(Bar::Glass);
+            }
+            if let Some(dark) = rooms::notepad(h) {
+                return Some(if dark && l.notepad { Bar::Black } else { Bar::Own });
+            }
+            let black = self.framed.get(&h) == Some(&true) && buttons::plain(h) || l.rooms && rooms::framed_in(h);
+            // The others are asked where their buttons are. Who does not say keeps them.
+            Some(if black { Bar::Black } else { Bar::Own })
+        };
+        let all = self.st.wins.iter().filter_map(|w| Some((w.hwnd, bar(w.hwnd)?))).collect();
+        self.buttons.get_or_insert_default().set(all);
     }
     /// The list of windows, the settings or the looks of Windows are new.
     pub fn folders(&mut self) {
         self.frames();
+        self.buttons();
         let want = self.st.cfg.look.folders;
         let to = self.menus_to();
-        if self.run.hands_off || (want == Folders::Off && to == 0 && !self.st.cfg.look.rooms && self.lettered != Some(true) && self.folders.is_none()) {
+        if self.run.hands_off || (want == Folders::Off && to == 0 && !self.st.cfg.look.rooms && !self.st.cfg.look.notepad && self.lettered != Some(true) && self.folders.is_none()) {
             return;
         }
         self.letters();
@@ -38,11 +71,14 @@ impl App {
         if self.st.cfg.look.rooms {
             panes.rooms();
         }
+        if self.st.cfg.look.notepad {
+            panes.notes();
+        }
     }
     /// Windows has to know our letters before Explorer can write in them.
     fn letters(&mut self) {
         let l = &self.st.cfg.look;
-        let want = l.rooms || (l.folders_letters && l.folders != Folders::Off);
+        let want = l.rooms || l.notepad || (l.folders_letters && l.folders != Folders::Off);
         if self.run.trial || self.lettered.replace(want) == Some(want) {
             return;
         }
@@ -50,13 +86,19 @@ impl App {
             return letters::take_back(&util::data_dir());
         }
         if let Err(why) = letters::lend(&util::data_dir(), smooth_compose::painter::inter()) {
-            self.set(|c| (c.look.folders_letters, c.look.rooms) = (false, false));
+            self.set(|c| (c.look.folders_letters, c.look.rooms, c.look.notepad) = (false, false, false));
             self.say("Windows keeps its letters", &why);
         }
     }
     pub fn folders_event(&mut self, e: Event) {
-        if let Event::RoomsEnded(code, had) = e {
-            if folders::rooms_fell(code, had) && self.st.cfg.look.rooms {
+        if let Event::RoomsEnded(who, code, had) = e {
+            if !folders::rooms_fell(code, had) {
+                return;
+            }
+            if who == Who::Apps && self.st.cfg.look.notepad {
+                self.set(|c| c.look.notepad = false);
+                self.say("An app of Windows has crashed", "To be safe, Notepad, Paint and the like keep their own look from now on. You can switch it on again in Settings, Appearance.");
+            } else if who == Who::Settings && self.st.cfg.look.rooms {
                 self.set(|c| c.look.rooms = false);
                 self.say("The Settings of Windows have crashed", "To be safe, they keep their own look from now on. You can switch it on again in Settings, Appearance.");
             }
@@ -81,6 +123,7 @@ impl App {
         }
     }
     pub fn folders_leave(&mut self) {
+        self.buttons = None;
         self.frames_leave();
         if let Some(p) = self.folders.take() {
             p.leave();

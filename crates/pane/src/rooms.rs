@@ -9,26 +9,51 @@ use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 
-/// Whether this program is the Settings, and they are not dressed yet.
-pub fn here() -> bool {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    std::env::current_exe().is_ok_and(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("SystemSettings.exe"))) && !DONE.swap(true, Relaxed)
+/// The programs that are dressed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Room {
+    Settings,
+    Notepad,
+    /// Another program of Windows. The same list is in `crates/platform/src/rooms.rs`.
+    App,
+}
+/// Those that only let in what the Store has signed are not among them.
+pub const APPS: &[&str] = &["mspaint.exe", "photos.exe", "snippingtool.exe", "windowsterminal.exe"];
+/// Which of them this is.
+pub fn which() -> Option<Room> {
+    let p = std::env::current_exe().ok()?;
+    match p.file_name()?.to_string_lossy().to_ascii_lowercase().as_str() {
+        "systemsettings.exe" => Some(Room::Settings),
+        "notepad.exe" => Some(Room::Notepad),
+        n if APPS.contains(&n) => Some(Room::App),
+        _ => None,
+    }
+}
+static DONE: AtomicBool = AtomicBool::new(false);
+/// Whether its toolkit has come to us.
+pub fn begun() -> bool {
+    DONE.load(Relaxed)
+}
+/// The same, if it is not dressed yet.
+pub fn here() -> Option<Room> {
+    which().filter(|_| !DONE.swap(true, Relaxed))
 }
 
 #[implement(ICallback2, ICallback)]
 pub struct Watcher {
+    room: Room,
     /// What each part is called, and what it is in.
     all: Mutex<HashMap<Handle, (String, Handle)>>,
     /// Whether there are words in the parts of this name at this place. To look takes a while, and there are thousands.
     words: Mutex<HashMap<String, bool>>,
 }
 impl Watcher {
-    pub fn new() -> Watcher {
-        Watcher { all: Mutex::default(), words: Mutex::default() }
+    pub fn new(room: Room) -> Watcher {
+        Watcher { room, all: Mutex::default(), words: Mutex::default() }
     }
 }
 
-const BLACK: &str = "#FF0B0C10";
+pub const BLACK: &str = "#FF0B0C10";
 const CARD: &[Change] = &[("CornerRadius", "16")];
 const SMALL: &[Change] = &[("CornerRadius", "12")];
 const BOLD: &[Change] = &[("FontWeight", "SemiBold")];
@@ -64,11 +89,20 @@ fn shape(kind: &str, name: &str, up: &str) -> &'static [Change] {
 fn written(kind: &str, name: &str, up: &str) -> bool {
     matches!(kind, "TextBlock" | "RichTextBlock" | "TextBox" | "PasswordBox") && !["Icon", "Badge", "Glyph", "Chevron", "Ellipsis"].iter().any(|s| up.contains(s) || name.contains(s))
 }
+/// Whether there are signs among the words, like the one on the Windows key, which our letters do not have.
+fn signs(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '\u{2190}'..='\u{2bff}' | '\u{e000}'..='\u{f8ff}'))
+}
 impl ICallback_Impl for Watcher_Impl {
     unsafe fn OnVisualTreeChange(&self, r: Relation, e: Element, mutation: i32) -> HRESULT {
         let Ok(mut all) = self.all.try_lock() else { return S_OK };
         if mutation != 0 {
             all.remove(&e.handle);
+            match self.room {
+                Room::Notepad => crate::notepad::gone(e.handle),
+                Room::App => crate::apps::gone(e.handle),
+                Room::Settings => {}
+            }
             return S_OK;
         }
         let (whole, name) = (text(e.kind), text(e.name));
@@ -83,13 +117,25 @@ impl ICallback_Impl for Watcher_Impl {
         }
         drop(all);
         say!("+ {kind}#{name}{up}");
+        if self.room == Room::Notepad && crate::notepad::ground(kind, &name, &up) {
+            crate::notepad::paint(e.handle, &whole);
+        }
+        if self.room == Room::App && crate::apps::ground(kind, &name, &up) {
+            crate::apps::paint(e.handle, &whole);
+        }
         crate::timed("room", || {
-            for (what, value) in shape(kind, &name, &up) {
-                let done = change(e.handle, &whole, what, value, |_| true);
+            let all = match self.room {
+                Room::Settings => shape(kind, &name, &up),
+                Room::Notepad => crate::notepad::shape(kind, &name, &up),
+                Room::App => crate::apps::shape(kind, &name, &up),
+            };
+            for (what, value) in all {
+                let of = if what.starts_with('^') { r.parent } else { e.handle };
+                let done = change(of, &whole, what, value, |_| true);
                 say!("{kind}#{name}{up} {what} {value}: {done:?}");
             }
         });
-        if written(kind, &name, &up) {
+        if written(kind, &name, &up) && !(self.room == Room::App && crate::toolbar::now(e.handle, "Text").is_some_and(|t| signs(&t))) {
             crate::timed("words", || self.write(&e, &whole, format!("{kind}#{name}{up}")));
         }
         S_OK
@@ -126,6 +172,7 @@ mod tests {
     use super::*;
     #[test]
     fn signs_and_rows_stay_as_they_are() {
+        assert!(signs("Press \u{e782} + Shift + S") && !signs("Gr\u{f6}\u{df}e \u{2013} 100 %") && !signs("\u{939}\u{93f}"));
         assert!(written("TextBlock", "", " < ContentPresenter#TitleContent < StackPanel#"));
         assert!(!written("TextBlock", "", " < Grid# < FontIcon#ChevronIcon < Grid#"));
         assert!(!written("TextBlock", "", " < Grid# < ContentControl# < Grid# < ContentPresenter#IconContentPresenter < Grid#"));

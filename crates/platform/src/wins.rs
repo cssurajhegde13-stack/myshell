@@ -415,12 +415,12 @@ pub fn corners(h: isize, square: bool) {
     unsafe { drop(DwmSetWindowAttribute(hwnd(h), DWMWA_WINDOW_CORNER_PREFERENCE, &v as *const _ as _, size_of_val(&v) as u32)) }
 }
 /// Title bars that Windows paints become black with white letters, or as they were. Programs that paint their own do not mind.
-pub fn frame(h: isize, black: bool) {
+/// Tells whether this one took it: one that runs as administrator does not.
+pub fn frame(h: isize, black: bool) -> bool {
     const OWN: u32 = 0xffff_ffff;
     let [bar, words, edge] = if black { [0x0010_0c0b, 0x00ff_ffff, 0x0030_2a28] } else { [OWN; 3] };
-    for (what, v) in [(DWMWA_CAPTION_COLOR, bar), (DWMWA_TEXT_COLOR, words), (DWMWA_BORDER_COLOR, edge)] {
-        unsafe { drop(DwmSetWindowAttribute(hwnd(h), what, &v as *const _ as _, 4)) }
-    }
+    let all = [(DWMWA_CAPTION_COLOR, bar), (DWMWA_TEXT_COLOR, words), (DWMWA_BORDER_COLOR, edge)];
+    all.iter().filter(|(what, v)| unsafe { DwmSetWindowAttribute(hwnd(h), *what, v as *const _ as _, 4) }.is_ok()).count() == all.len()
 }
 pub fn minimize(h: isize) {
     unsafe {

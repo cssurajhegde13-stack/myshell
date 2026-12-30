@@ -7,6 +7,7 @@ pub mod answer;
 pub mod apps;
 pub mod asks;
 pub mod audio;
+pub mod buttons;
 pub mod calls;
 pub mod clipboard;
 pub mod console;
