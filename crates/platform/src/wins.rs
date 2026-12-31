@@ -180,6 +180,28 @@ pub fn icon(h: isize) -> Option<Pixels> {
 pub fn foreground() -> isize {
     unsafe { id(GetForegroundWindow()) }
 }
+/// A window without any size that belongs to a program with more rights than ours. While it has the keyboard, Windows keeps
+/// all keys from us, and nobody can see why.
+pub fn is_void(h: isize) -> bool {
+    let (mut r, mut p) = (RECT::default(), 0);
+    unsafe {
+        let there = GetWindowRect(hwnd(h), &mut r).is_ok() && GetWindowThreadProcessId(hwnd(h), Some(&mut p)) != 0;
+        there && (r.right <= r.left || r.bottom <= r.top) && !is_shell(p) && elevated(p)
+    }
+}
+/// Take the keyboard from such a window: to the one in front of the others, or to the desktop. `false` while it may only be
+/// there for a menu, which would close.
+pub fn leave_void(h: isize, to: Option<isize>) -> bool {
+    if foreground() != h || !is_void(h) {
+        return true;
+    }
+    let menu = unsafe { FindWindowW(w!("#32768"), None) }.is_ok_and(|m| unsafe { IsWindowVisible(m) }.as_bool());
+    if menu || menu_of(pid(hwnd(h)), |_| true) {
+        return false;
+    }
+    front(to.unwrap_or_else(|| unsafe { id(GetShellWindow()) }));
+    true
+}
 /// Does the program in front show a menu? `known` are the windows on the taskbar, which are none.
 pub fn menu_of(process: u32, known: impl Fn(isize) -> bool) -> bool {
     let h = foreground();
@@ -488,6 +510,10 @@ pub fn end_program(exe: &str) -> (usize, usize) {
     pids.retain(|p| *p > 4 && crate::util::process_path(*p).is_some_and(|x| x.eq_ignore_ascii_case(exe)));
     let gone = pids.iter().filter(|p| end_task(**p)).count();
     (pids.len(), gone)
+}
+/// End one process of this program, unless its number means another one by now.
+pub fn end_part(exe: &str, pid: u32) -> bool {
+    pid > 4 && crate::util::process_path(pid).is_some_and(|x| x.eq_ignore_ascii_case(exe)) && end_task(pid)
 }
 pub fn elevated(pid: u32) -> bool {
     use windows::Win32::Security::*;

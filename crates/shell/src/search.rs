@@ -134,7 +134,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
-    for a in &st.apps {
+    // Ours is among the tools below.
+    for a in st.apps.iter().filter(|a| !st.our_tasks(&a.id)) {
         if let Some(s) = search::score(q, &a.name) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
@@ -306,6 +307,16 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn the_task_manager_is_ours_unless_switched_off() {
+        let mut st = state();
+        st.apps.push(smooth_platform::apps::App { id: "Some.Name".into(), name: "Task Manager".into(), target: r"C:\Windows\System32\Taskmgr.exe".into(), ..Default::default() });
+        let opens = |st: &State| results(st, "task manager").iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "Some.Name"));
+        assert!(st.our_tasks("Some.Name") && st.our_tasks(r"C:\Windows\System32\Taskmgr.exe") && !st.our_tasks("taskmgr.exe.txt"));
+        assert!(!opens(&st) && results(&st, "task manager").iter().any(|h| matches!(h.act, Act::Open(What::Tool(smooth_core::config::Tool::Tasks)))));
+        st.cfg.tools.tasks_key = false;
+        assert!(!st.our_tasks("Some.Name") && opens(&st));
     }
     #[test]
     fn the_obvious_answer_comes_first() {

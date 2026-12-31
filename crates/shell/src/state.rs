@@ -162,6 +162,8 @@ pub enum Field {
     Away,
     /// A program in the task manager.
     Program,
+    /// Something to run.
+    Launch,
 }
 /// The pages of the task manager.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -170,6 +172,13 @@ pub enum TaskPage {
     Running,
     Numbers,
     Starts,
+    Services,
+}
+impl TaskPage {
+    /// Whether the computer is measured for it all the time.
+    pub fn measures(self) -> bool {
+        matches!(self, TaskPage::Running | TaskPage::Numbers)
+    }
 }
 impl Field {
     pub fn secret(self) -> bool {
@@ -285,6 +294,14 @@ pub enum Do {
     /// Ask whether to end this program, and end it.
     TaskEnd(Option<String>),
     TaskEndNow(String),
+    /// The same for one of its processes.
+    TaskEndPart(Option<u32>),
+    TaskEndPartNow(String, u32),
+    /// Efficiency mode for a program, or not any more.
+    TaskSaving(String, bool),
+    /// Type what to run, or do not. Run it, perhaps as administrator.
+    TaskNew(bool),
+    TaskRun(bool),
     StartOn(usize),
     Asker(smooth_core::config::Asker),
     AskNew,
@@ -1018,6 +1035,12 @@ impl State {
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// Whether this is the Task Manager of Windows and ours is to open in its place.
+    pub fn our_tasks(&self, id: &str) -> bool {
+        use smooth_core::config::Tool;
+        let is = |p: &str| p.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("taskmgr.exe"));
+        self.cfg.tools.tasks_key && self.cfg.tools.on(Tool::Tasks) && (is(id) || self.app(id).is_some_and(|a| is(&a.target)))
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)

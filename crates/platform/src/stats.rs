@@ -42,8 +42,17 @@ pub struct Process {
     pub moved: f64,
     /// 0–1.
     pub gpu: f32,
-    /// Of how many processes it is made.
+    /// Of how many processes it is made, and how many of them are in efficiency mode.
     pub parts: u32,
+    pub saving: u32,
+    /// They themselves, the largest first. Only if everything was asked for.
+    pub each: Vec<Part>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Part {
+    pub pid: u32,
+    pub cpu: f32,
+    pub memory: u64,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
@@ -175,7 +184,8 @@ impl Sampler {
             let exe = old.map_or_else(|| crate::util::process_path(r.pid).unwrap_or_default(), |o| o.exe);
             let name = if exe.is_empty() { r.name } else { exe.clone() };
             seen.insert(r.pid, Known { created: r.created, used: r.used, moved: r.moved, exe });
-            if !name.contains('\\') && !all {
+            let looked = name.contains('\\');
+            if !looked && !all {
                 continue;
             }
             let e = by_exe.entry(name).or_default();
@@ -183,6 +193,10 @@ impl Sampler {
             e.memory += r.memory;
             e.moved += moved as f64 / secs;
             e.parts += 1;
+            if all {
+                e.saving += (looked && crate::saving::on(r.pid) == Some(true)) as u32;
+                e.each.push(Part { pid: r.pid, cpu, memory: r.memory });
+            }
             e.gpu = (e.gpu + gpu.as_ref().and_then(|g| g.each.get(&r.pid)).copied().unwrap_or(0.0)).min(1.0);
         }
         whole.moved = by_exe.values().map(|p| p.moved).sum();
@@ -190,6 +204,9 @@ impl Sampler {
         self.process_total = total;
         self.top_at = Some(now);
         let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, p)| Process { exe, ..p }).collect();
+        for p in &mut out {
+            p.each.sort_by_key(|x| (std::cmp::Reverse(x.memory), x.pid));
+        }
         sort(&mut out, by);
         out.truncate(n);
         (out, whole)

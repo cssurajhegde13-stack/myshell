@@ -40,7 +40,12 @@ pub struct More {
     pub processor: String,
     /// The one that is about to be ended.
     pub ending: Option<String>,
+    /// The same for one process of the program that is open.
+    pub ending_part: Option<u32>,
     pub entries: Vec<os::startup::Entry>,
+    pub services: Vec<os::services::Service>,
+    /// Whether something to run is being typed.
+    pub typing: bool,
 
     pub chat: Vec<Said>,
     /// What the answer is up to: nothing if none is awaited.
@@ -129,12 +134,13 @@ impl App {
             Tool::Tasks => {
                 self.st.top.clear();
                 let m = &mut self.st.more;
-                (m.ending, m.open, m.page) = (None, None, TaskPage::Running);
+                (m.ending, m.ending_part, m.open, m.page, m.typing) = (None, None, None, TaskPage::Running, false);
                 if m.processor.is_empty() {
                     m.processor = os::stats::processor();
                 }
                 self.st.loads.clear();
                 self.st.drafts.remove(&Field::Program);
+                self.st.drafts.remove(&Field::Launch);
                 self.later(Tick::Stats, 0);
             }
             Tool::News => self.news_fetch(false),
@@ -150,17 +156,20 @@ impl App {
         match d {
             Do::TasksPage(p) => {
                 let m = &mut self.st.more;
-                (m.page, m.ending, m.open) = (p, None, None);
+                (m.page, m.ending, m.ending_part, m.open, m.typing) = (p, None, None, None, false);
+                // What was looked for on one page is not meant for another.
+                self.st.drafts.remove(&Field::Program);
                 self.set_field(self.home_field());
                 match p {
                     TaskPage::Starts => self.starts_read(),
+                    TaskPage::Services => self.st.more.services = os::services::list(),
                     _ => self.later(Tick::Stats, 0),
                 }
             }
             Do::TaskOpen(exe) => {
                 let m = &mut self.st.more;
                 m.open = Some(exe).filter(|e| m.open.as_ref() != Some(e));
-                m.ending = None;
+                (m.ending, m.ending_part) = (None, None);
             }
             Do::TaskWindow(exe) => {
                 if let Some(w) = self.st.window_of(&exe) {
@@ -170,11 +179,27 @@ impl App {
             }
             Do::TasksBy(by) => {
                 let m = &mut self.st.more;
-                (m.by, m.ending, m.open) = (by, None, None);
+                (m.by, m.ending, m.ending_part, m.open) = (by, None, None, None);
                 self.later(Tick::Stats, 0);
             }
             Do::TaskEnd(exe) => self.st.more.ending = exe,
             Do::TaskEndNow(exe) => self.program_end(&exe),
+            Do::TaskEndPart(pid) => self.st.more.ending_part = pid,
+            Do::TaskEndPartNow(exe, pid) => {
+                self.st.more.ending_part = None;
+                if !vital(&exe) && !self.run.hands_off && !wins::end_part(&exe, pid) {
+                    self.say("The process could not be ended", "It has ended already, or runs with more rights than MyShell");
+                }
+                self.later(Tick::Stats, 300);
+            }
+            Do::TaskSaving(exe, on) => self.program_saves(&exe, on),
+            Do::TaskNew(on) => {
+                self.st.more.typing = on;
+                self.st.drafts.remove(&Field::Launch);
+                self.set_field(self.home_field());
+                self.dirty |= topic::EDIT;
+            }
+            Do::TaskRun(admin) => self.task_run(admin),
             Do::StartOn(i) => {
                 let Some(e) = self.st.more.entries.get(i).cloned() else { return };
                 if !self.run.hands_off && !os::startup::set(&e, !e.on) {
@@ -278,6 +303,36 @@ impl App {
         }
         self.st.top.retain(|p| p.exe != exe);
         self.later(Tick::Stats, 300);
+    }
+
+    fn program_saves(&mut self, exe: &str, on: bool) {
+        if vital(exe) || self.run.hands_off {
+            return;
+        }
+        let Some(p) = self.st.top.iter_mut().find(|p| p.exe == exe) else { return };
+        // The number may mean another program by now.
+        let same = |pid: u32| util::process_path(pid).is_some_and(|x| x.eq_ignore_ascii_case(exe));
+        let done = p.each.iter().filter(|x| same(x.pid) && os::saving::set(x.pid, on)).count() as u32;
+        if done > 0 {
+            p.saving = if on { done } else { 0 };
+        } else {
+            let name = self.st.app_name(exe);
+            self.say(&format!("{name} stays as it is"), "It runs with more rights than MyShell");
+        }
+        self.later(Tick::Stats, 300);
+    }
+    /// Run what was typed.
+    pub fn task_run(&mut self, admin: bool) {
+        let text = util::expand(self.st.draft(Field::Launch));
+        let Some((what, words)) = smooth_core::typed::command(&text, |p| std::path::Path::new(p).exists()) else { return };
+        if !self.run.hands_off {
+            let link = self.link.clone();
+            util::thread("run", move || {
+                let ok = util::run(&what, &words, admin);
+                link.send(Msg::Ran(what, ok || admin));
+            });
+        }
+        self.close(false);
     }
 
     // Asking.

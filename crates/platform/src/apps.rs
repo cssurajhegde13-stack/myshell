@@ -49,7 +49,8 @@ fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
     v.into_iter()
         .map(|(mut a, args)| {
             let t = a.target.to_lowercase();
-            if args && (t.starts_with(&windows) || plain.contains(&t)) {
+            // The one for Task Manager only says how it is to look.
+            if args && !t.ends_with("\\taskmgr.exe") && (t.starts_with(&windows) || plain.contains(&t)) {
                 a.target.clear();
             }
             a
@@ -590,6 +591,8 @@ mod tests {
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
+        let tasks = cmd.replace("cmd.exe", "Taskmgr.exe");
+        assert_eq!(own_targets(vec![(a("Task Manager", &tasks), true)])[0].target, tasks);
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
     }

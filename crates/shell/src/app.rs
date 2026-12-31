@@ -62,6 +62,8 @@ pub enum Tick {
     Rolled,
     /// Can the keyboard be had now?
     Take,
+    /// Does something that nobody sees still have the keyboard?
+    Void,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -614,7 +616,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let programs = self.panel() == Some(&What::Tool(Tool::Tasks)) && self.st.more.page != TaskPage::Starts;
+        let programs = self.panel() == Some(&What::Tool(Tool::Tasks)) && self.st.more.page.measures();
         let stats = programs || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -698,7 +700,7 @@ impl App {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let programs = self.panel() == Some(&What::Tool(Tool::Tasks)) && self.st.more.page != TaskPage::Starts;
+                let programs = self.panel() == Some(&What::Tool(Tool::Tasks)) && self.st.more.page.measures();
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
@@ -771,6 +773,13 @@ impl App {
             Tick::Under => self.under_tick(),
             Tick::Rolled => self.rolled(),
             Tick::Take => self.take_keyboard(),
+            Tick::Void => {
+                // The list begins with whatever is in front of the others.
+                let to = self.st.wins.iter().find(|w| !w.minimized).map(|w| w.hwnd);
+                if !wins::leave_void(wins::foreground(), to) {
+                    self.after(Tick::Void, 1200);
+                }
+            }
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1116,6 +1125,11 @@ impl App {
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
+        if wins::is_void(h) {
+            self.after(Tick::Void, 1200);
+            return;
+        }
+        self.cancel(Tick::Void);
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
@@ -1267,6 +1281,11 @@ impl App {
                     st.top = t;
                 }
                 self.dirty |= topic::STATS;
+            }
+            Msg::Ran(what, ok) => {
+                if !ok {
+                    self.say(&format!("{what} did not start"), "Is the name right?");
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::PictureOpen(path, monitor, p) => self.picture_came(path, monitor, p),

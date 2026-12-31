@@ -43,6 +43,8 @@ pub enum Msg {
     Works(os::works::Event),
     Picks(os::picks::Event),
     Stats(os::stats::Stats, Option<(Vec<os::stats::Process>, os::stats::Whole)>),
+    /// Something that was typed has been started, or not.
+    Ran(String, bool),
     Copied(Copied),
     /// A picture to draw on, and for which screen; `None` if it cannot be opened.
     PictureOpen(String, isize, Option<Pixels>),

@@ -777,7 +777,8 @@ impl App {
             What::Tool(Tool::Clock) => Some(Field::Alarm),
             What::Tool(Tool::Calendar) => Some(Field::Agenda),
             What::Tool(Tool::Ask) => Some(Field::Ask),
-            What::Tool(Tool::Tasks) if self.st.more.page == TaskPage::Running => Some(Field::Program),
+            What::Tool(Tool::Tasks) if self.st.more.page == TaskPage::Running && self.st.more.typing => Some(Field::Launch),
+            What::Tool(Tool::Tasks) if matches!(self.st.more.page, TaskPage::Running | TaskPage::Services) => Some(Field::Program),
             What::Tool(Tool::Mail) if self.st.cfg.tools.mail.is_empty() => Some(Field::Mail),
             _ => None,
         }
@@ -931,7 +932,7 @@ impl App {
             Field::Note => self.note_edited(),
             Field::Calc => self.calc_edited(),
             Field::Sketch => self.sketch_written(),
-            Field::Program => self.dirty |= topic::STATS,
+            Field::Program | Field::Launch => self.dirty |= topic::STATS,
             _ => {}
         }
     }

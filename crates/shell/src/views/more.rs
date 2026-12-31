@@ -19,6 +19,18 @@ const PROGRAM: f32 = 42.0;
 const ENTRY: f32 = 46.0;
 /// The buttons under the program that was clicked.
 const MORE: f32 = 40.0;
+/// One process of a program that was clicked, and how many of them are shown.
+const PART: f32 = 26.0;
+const PARTS: usize = 40;
+/// How much higher a program is that more is shown of.
+fn more(p: &Process) -> f32 {
+    MORE + p.each.len().min(PARTS) as f32 * PART + if p.each.len() > PARTS { PART } else { 0.0 } + 6.0
+}
+/// The services the user looks for, or all of them.
+fn services(st: &State) -> impl Iterator<Item = &smooth_platform::services::Service> {
+    let q = st.draft(Field::Program).trim().to_lowercase();
+    st.more.services.iter().filter(move |s| q.is_empty() || s.title.to_lowercase().contains(&q) || s.name.to_lowercase().contains(&q))
+}
 /// How wide the numbers are: processor, memory, reading and writing, graphics card, and the button at the end.
 const COLUMNS: [f32; 5] = [68.0, 76.0, 84.0, 66.0, 34.0];
 
@@ -31,8 +43,9 @@ pub fn tasks(ui: &mut Ui, a: &mut Rect) {
     let (st, c) = (ui.st, ui.c);
     let m = &st.more;
     let mut h = head(ui, a, Tool::Tasks);
-    let items = [("Programs", TaskPage::Running), ("Performance", TaskPage::Numbers), ("At startup", TaskPage::Starts)].map(|(l, p)| (l.to_string(), m.page == p, Act::Do(Do::TasksPage(p))));
-    ui.segments(h.cut_right(330.0).inset(0.0, -1.0), &items);
+    let items = [("Programs", TaskPage::Running), ("Performance", TaskPage::Numbers), ("At startup", TaskPage::Starts), ("Services", TaskPage::Services)]
+        .map(|(l, p)| (l.to_string(), m.page == p, Act::Do(Do::TasksPage(p))));
+    ui.segments(h.cut_right(420.0).inset(0.0, -1.0), &items);
     match m.page {
         TaskPage::Starts => {
             ui.button(a.cut_bottom(36.0), None, "Store apps are in Windows Settings", Kind::Normal, Act::Url("ms-settings:startupapps".into()));
@@ -44,13 +57,40 @@ pub fn tasks(ui: &mut Ui, a: &mut Rect) {
             return;
         }
         TaskPage::Numbers => return numbers(ui, a),
+        TaskPage::Services => {
+            let mut top = a.cut_top(38.0);
+            ui.button(top.cut_right(150.0), None, "Windows' own", Kind::Normal, Act::Url("services.msc".into())).tip = Some("There they can be started and stopped, as administrator".into());
+            top.cut_right(8.0);
+            ui.field(top, Field::Program, "Find a service", Some(g::SEARCH), 13.5);
+            a.cut_top(8.0);
+            let (n, runs) = services(st).fold((0, 0), |(n, r), s| (n + 1, r + s.runs as usize));
+            if n == 0 {
+                return ui.empty(*a, g::SEARCH, "No service of that name", "");
+            }
+            ui.text(&format!("{n} services, {runs} of them running"), a.cut_top(22.0).inset(12.0, 0.0), 12.0, 400, c.dim);
+            a.cut_top(4.0);
+            ui.out.body = Some((*a, n as f32 * ENTRY));
+            return;
+        }
         TaskPage::Running => {}
     }
     let mut top = a.cut_top(38.0);
-    ui.button(top.cut_right(150.0), None, "Windows' own", Kind::Normal, Act::Url("taskmgr.exe".into())).tip =
-        Some("Opens the Task Manager of Windows, which may also end what runs with more rights".into());
-    top.cut_right(8.0);
-    ui.field(top, Field::Program, "Find a program", Some(g::SEARCH), 13.5);
+    if m.typing {
+        ui.icon_button(top.cut_right(38.0), g::CLOSE, "Do not run anything", Act::Do(Do::TaskNew(false)));
+        let any = !st.draft(Field::Launch).trim().is_empty();
+        ui.button(top.cut_right(70.0), None, "Run", if any { Kind::Primary } else { Kind::Normal }, Act::Do(Do::TaskRun(false)));
+        top.cut_right(6.0);
+        ui.button(top.cut_right(136.0), None, "As administrator", Kind::Normal, Act::Do(Do::TaskRun(true)));
+        top.cut_right(8.0);
+        ui.field(top, Field::Launch, "A program, folder, document or web page", Some(g::TERMINAL), 13.5);
+    } else {
+        ui.button(top.cut_right(116.0), None, "Windows' own", Kind::Normal, Act::Url("taskmgr.exe".into())).tip =
+            Some("Opens the Task Manager of Windows, which may also end what runs with more rights".into());
+        top.cut_right(6.0);
+        ui.button(top.cut_right(136.0), Some(g::ADD), "Run new task", Kind::Normal, Act::Do(Do::TaskNew(true)));
+        top.cut_right(8.0);
+        ui.field(top, Field::Program, "Find a program", Some(g::SEARCH), 13.5);
+    }
     a.cut_top(8.0);
     // The whole computer above the columns, which sort the list.
     let s = &st.stats;
@@ -80,8 +120,8 @@ pub fn tasks(ui: &mut Ui, a: &mut Rect) {
     if n == 0 {
         return ui.empty(*a, g::SEARCH, "Nothing of that name runs", "");
     }
-    let open = wanted(st).any(|p| m.open.as_ref() == Some(&p.exe));
-    ui.out.body = Some((*a, n as f32 * PROGRAM + if open { MORE } else { 0.0 }));
+    let open = wanted(st).find(|p| m.open.as_ref() == Some(&p.exe)).map_or(0.0, more);
+    ui.out.body = Some((*a, n as f32 * PROGRAM + open));
 }
 /// The last minute of everything, and what kind of a computer this is.
 fn numbers(ui: &mut Ui, a: &mut Rect) {
@@ -176,17 +216,35 @@ pub fn tasks_list(ui: &mut Ui) {
         }
         return;
     }
+    if st.more.page == TaskPage::Services {
+        for s in services(st) {
+            let r = a.cut_top(ENTRY).inset(0.0, 2.0);
+            ui.p.fill(r, 13.0, c.card);
+            let mut r = r.inset(14.0, 0.0);
+            ui.p.fill(r.cut_left(8.0).center(8.0, 8.0), 4.0, if s.runs { c.good } else { c.track });
+            r.cut_left(12.0);
+            let q = r.cut_right(110.0);
+            ui.right(if s.runs { "Running" } else { "Stopped" }, rect(q.x, r.y + 4.0, q.w, 18.0), 12.5, 600, if s.runs { c.text } else { c.dim });
+            if s.pid != 0 {
+                ui.right(&format!("PID {}", s.pid), rect(q.x, r.y + 21.0, q.w, 16.0), 11.5, 400, c.dim);
+            }
+            ui.text(&s.title, rect(r.x, r.y + 4.0, r.w, 18.0), 13.0, 600, if s.runs { c.text } else { c.dim });
+            ui.text(&s.name, rect(r.x, r.y + 21.0, r.w, 16.0), 11.5, 400, c.dim);
+        }
+        return;
+    }
     // In front of whoever takes a lot, the number stands out.
     let shade = |v: f32| c.accent.alpha((v * 0.9).clamp(0.0, 0.5));
     for p in wanted(st) {
         let ending = st.more.ending.as_ref() == Some(&p.exe);
         let open = st.more.open.as_ref() == Some(&p.exe);
-        let all = a.cut_top(PROGRAM + if open { MORE } else { 0.0 }).inset(0.0, 1.5);
+        let all = a.cut_top(PROGRAM + if open { more(p) } else { 0.0 }).inset(0.0, 1.5);
         ui.p.fill(all, 12.0, if ending { c.warn.alpha(0.18) } else { c.card });
         let mut r = rect(all.x, all.y, all.w, PROGRAM - 3.0);
         let name = st.app_name(&p.exe);
         let locked = vital(&p.exe);
-        let why = if p.exe.contains('\\') { "Windows needs it" } else { "Runs with more rights than MyShell" };
+        let looked = p.exe.contains('\\');
+        let why = if looked { "Windows needs it" } else { "Runs with more rights than MyShell" };
         if !ending {
             let s = ui.spot(r, &name, 12.0, Act::Do(Do::TaskOpen(p.exe.clone())));
             s.detail = format!("{}, {}", share(p.cpu), bytes(p.memory));
@@ -223,23 +281,59 @@ pub fn tasks_list(ui: &mut Ui) {
             ui.right(&text, q, 12.5, if on { 600 } else { 400 }, if on || much > 0.02 { c.text } else { c.dim });
         }
         r.cut_right(6.0);
+        if p.saving > 0 {
+            let q = r.cut_right(24.0);
+            ui.p.icon(g::LEAF, q, 13.0, c.good);
+            r.cut_right(4.0);
+        }
         let name = if p.parts > 1 { format!("{name} ({})", p.parts) } else { name };
         ui.text(&name, r, 13.0, 600, c.text);
         if !open {
             continue;
         }
-        let mut q = rect(all.x + 47.0, all.y + PROGRAM - 4.0, all.w - 59.0, MORE - 5.0);
-        if !p.exe.contains('\\') {
+        let mut under = rect(all.x + 47.0, all.y + PROGRAM - 4.0, all.w - 59.0, all.h - PROGRAM);
+        let mut q = under.cut_top(MORE - 5.0);
+        if !looked {
             ui.text("Belongs to Windows or a service, so it keeps the rest to itself", q, 12.0, 400, c.dim);
-            continue;
-        }
-        ui.button(q.cut_right(122.0).inset(0.0, 2.0), None, tr("Show in folder"), Kind::Normal, Act::Reveal(p.exe.clone()));
-        q.cut_right(6.0);
-        if st.window_of(&p.exe).is_some() {
-            ui.button(q.cut_right(92.0).inset(0.0, 2.0), None, "Go to it", Kind::Normal, Act::Do(Do::TaskWindow(p.exe.clone())));
+        } else {
+            ui.button(q.cut_right(118.0).inset(0.0, 2.0), None, tr("Show in folder"), Kind::Normal, Act::Reveal(p.exe.clone()));
             q.cut_right(6.0);
+            if st.window_of(&p.exe).is_some() {
+                ui.button(q.cut_right(74.0).inset(0.0, 2.0), None, "Go to it", Kind::Normal, Act::Do(Do::TaskWindow(p.exe.clone())));
+                q.cut_right(6.0);
+            }
+            if !locked {
+                let on = p.saving < p.parts;
+                let (label, tip) = if on { ("Efficiency mode", "It uses less power and lets others go first, so it may react more slowly") } else { ("Normal speed", "Ends efficiency mode") };
+                ui.button(q.cut_right(152.0).inset(0.0, 2.0), Some(g::LEAF), label, Kind::Normal, Act::Do(Do::TaskSaving(p.exe.clone(), on))).tip = Some(tip.into());
+                q.cut_right(8.0);
+            }
+            ui.text(&p.exe, q, 11.5, 400, c.dim);
         }
-        ui.text(&p.exe, q, 11.5, 400, c.dim);
+        under.cut_top(4.0);
+        // Its processes, in the columns of the program.
+        for x in p.each.iter().take(PARTS) {
+            let mut r = under.cut_top(PART);
+            let q = r.cut_right(COLUMNS[4]);
+            let q = rect(all.right() - 40.0, q.y, 28.0, q.h).center(24.0, 24.0);
+            let id = format!("Process {}", x.pid);
+            if st.more.ending_part == Some(x.pid) {
+                ui.button(rect(all.right() - 78.0, r.y + 1.0, 66.0, PART - 2.0), None, "End it", Kind::Primary, Act::Do(Do::TaskEndPartNow(p.exe.clone(), x.pid)));
+                ui.button(rect(all.right() - 150.0, r.y + 1.0, 66.0, PART - 2.0), None, tr("Keep"), Kind::Normal, Act::Do(Do::TaskEndPart(None)));
+                ui.text(&format!("{id}: unsaved work may be lost"), r, 12.0, 500, c.text);
+                continue;
+            }
+            if !locked && p.each.len() > 1 {
+                ui.icon_button(q, g::CLOSE, &format!("End process {}", x.pid), Act::Do(Do::TaskEndPart(Some(x.pid)))).tip = Some("End only this process".into());
+            }
+            let right = all.right() - 12.0 - COLUMNS[4];
+            ui.right(&share(x.cpu), rect(right - COLUMNS[..4].iter().sum::<f32>(), r.y, COLUMNS[0], r.h), 12.0, 400, c.dim);
+            ui.right(&bytes(x.memory), rect(right - COLUMNS[1..4].iter().sum::<f32>(), r.y, COLUMNS[1], r.h), 12.0, 400, c.dim);
+            ui.text(&id, r, 12.0, 400, c.dim);
+        }
+        if p.each.len() > PARTS {
+            ui.text(&format!("and {} more", p.each.len() - PARTS), under.cut_top(PART), 12.0, 400, c.dim);
+        }
     }
 }
 
@@ -522,6 +616,22 @@ pub fn demo(st: &mut State, name: &str) {
     match name {
         "calculator-money" => drop(st.drafts.insert(Field::Calc, smooth_core::edit::TextBox::new("100 usd to inr"))),
         "tasks-open" => m.open = st.top.get(1).map(|p| p.exe.clone()),
+        "tasks-new" => m.typing = true,
+        "tasks-part" => {
+            m.open = st.top.first().map(|p| p.exe.clone());
+            m.ending_part = Some(4101);
+        }
+        "tasks-services" => {
+            m.page = TaskPage::Services;
+            m.services = [
+                ("Audiosrv", "Windows Audio", 2300),
+                ("Dhcp", "DHCP Client", 1804),
+                ("Fax", "Fax", 0),
+                ("long", "A service with a rather long name that somebody has written without thinking of small panels", 0),
+            ]
+            .map(|(n, t, pid)| smooth_platform::services::Service { name: n.into(), title: t.into(), runs: pid != 0, pid })
+            .to_vec();
+        }
         "tasks-numbers" => m.page = TaskPage::Numbers,
         "tasks-end" => m.ending = st.top.get(1).map(|p| p.exe.clone()),
         "tasks-starts" => {

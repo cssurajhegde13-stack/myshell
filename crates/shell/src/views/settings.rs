@@ -475,7 +475,7 @@ fn rows(l: &mut List, p: Page) {
                     picks!(cfg.tools.layout, tools.layout; "One large" => Layout::Main, "Side by side" => Layout::Columns, "Grid" => Layout::Grid, "Spiral" => Layout::Spiral),
                 );
             }
-            l.toggle("Ctrl + Shift + Esc opens the task manager here", "Off: the one of Windows", cfg.tools.tasks_key, |c| c.tools.tasks_key ^= true);
+            l.toggle("Task manager of MyShell", "With Ctrl + Shift + Esc, from Start and from the search. Off: the one of Windows", cfg.tools.tasks_key, |c| c.tools.tasks_key ^= true);
             l.section("Calendar");
             l.toggle("Remind me", "When an entry of your own begins or a bill is due", cfg.tools.remind, |c| c.tools.remind ^= true);
             l.section("Mail");

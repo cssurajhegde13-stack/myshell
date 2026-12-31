@@ -297,6 +297,15 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// Put in what `%APPDATA%` and the like stand for.
+pub fn expand(s: &str) -> String {
+    use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+    let mut b = vec![0u16; 32_768];
+    if unsafe { ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut b)) } == 0 {
+        return s.into();
+    }
+    text(&b)
+}
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }

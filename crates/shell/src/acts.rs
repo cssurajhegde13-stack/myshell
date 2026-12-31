@@ -525,6 +525,9 @@ impl App {
         wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
+        if !admin && self.st.our_tasks(&id) {
+            return self.open(What::Tool(smooth_core::config::Tool::Tasks), None, None);
+        }
         self.expect();
         self.close(false);
         self.starts(&id);
@@ -605,6 +608,7 @@ impl App {
             Field::Ask => self.ask(text),
             Field::City => self.city_add(&text),
             Field::Away => self.away_add(&text),
+            Field::Launch => self.task_run(false),
             Field::Note | Field::NoteFind | Field::Sketch | Field::Program => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

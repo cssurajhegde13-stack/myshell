@@ -34,6 +34,8 @@ pub mod popups;
 pub mod power;
 pub mod privacy;
 pub mod rooms;
+pub mod saving;
+pub mod services;
 pub mod sqlite;
 pub mod startup;
 pub mod stats;

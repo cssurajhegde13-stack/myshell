@@ -49,6 +49,7 @@ pub mod tile;
 pub mod toast;
 pub mod told;
 pub mod tray_menu;
+pub mod typed;
 pub mod units;
 pub mod usage;
 pub mod workspace;
