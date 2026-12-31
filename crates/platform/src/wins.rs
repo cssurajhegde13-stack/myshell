@@ -7,7 +7,7 @@ use smooth_core::workspace::{fit, Place, Shape};
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -674,8 +674,11 @@ pub fn hide_bubble(h: isize) {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
-    /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
+    /// Something appeared, disappeared, moved between desktops or was minimised.
     List,
+    /// The user has moved this window or changed its size. With where it was seen before, unless it filled the screen,
+    /// and where it is now.
+    Dropped(isize, Option<Place>, Place),
     /// Another process took the foreground.
     Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
@@ -688,6 +691,18 @@ pub enum Change {
     Search(isize),
 }
 
+/// The window that the user holds, from the first moment until `Dropped` was dealt with.
+static HELD: AtomicIsize = AtomicIsize::new(0);
+/// Whether the user is moving a window or changing its size right now.
+pub fn held() -> bool {
+    let h = HELD.load(Relaxed);
+    h != 0 && exists(h)
+}
+/// `Dropped` was dealt with.
+pub fn let_go(h: isize) {
+    let _ = HELD.compare_exchange(h, 0, Relaxed, Relaxed);
+}
+
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 /// While a window is dragged it moves with every step of the mouse; this often is enough.
@@ -698,6 +713,8 @@ thread_local! {
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Where the window that is held was.
+    static BEFORE: Cell<Option<Place>> = const { Cell::new(None) };
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
@@ -721,8 +738,21 @@ pub fn watch(post: Post<Change>) {
                 }
                 Change::Foreground
             }
-            // It may be on another screen now, which changes the list.
-            EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_SYSTEM_MOVESIZESTART => {
+                HELD.store(id(h), Relaxed);
+                return BEFORE.set(seen(id(h)).filter(|_| !maximized(id(h))));
+            }
+            EVENT_SYSTEM_MOVESIZEEND => {
+                let was = BEFORE.take();
+                match seen(id(h)).filter(|now| HELD.load(Relaxed) == id(h) && was != Some(*now) && !maximized(id(h))) {
+                    Some(now) => Change::Dropped(id(h), was, now),
+                    None => {
+                        HELD.store(0, Relaxed);
+                        // It may be on another screen now, which changes the list.
+                        Change::List
+                    }
+                }
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -787,7 +817,7 @@ pub fn watch(post: Post<Change>) {
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
             (EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE),

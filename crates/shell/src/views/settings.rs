@@ -430,7 +430,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + Alt + 0", "Bring back the apps of last time"),
                 ("Win + Alt + 1…9", "Open a workspace"),
                 ("Ctrl + Alt + G", "Windows share the screen"),
-                ("Ctrl + Alt + ←↑→↓", "Swap with the window beside it"),
+                ("Ctrl + Alt + ←↑→↓", "Swap with the one beside it, or share again"),
                 ("Ctrl + Alt + L", "Next way to share it"),
                 ("Ctrl + Alt + + / −", "Make the large one larger or smaller"),
                 ("Win + Ctrl + V", tr("Sound")),

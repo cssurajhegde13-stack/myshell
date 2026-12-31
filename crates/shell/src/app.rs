@@ -1248,6 +1248,12 @@ impl App {
             }
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::Dropped(h, was, now)) => {
+                self.tile_dropped(h, was, now);
+                wins::let_go(h);
+                // It may be on another screen now, which changes the list.
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 if self.game {

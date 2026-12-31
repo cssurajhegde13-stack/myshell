@@ -37,6 +37,8 @@ pub struct Tiles {
     put: HashMap<isize, Place>,
     /// By screen: those that have a part of it, in turn.
     shown: HashMap<isize, Vec<isize>>,
+    /// Those the user has moved or resized. They stay where they are, and the others share the screen without them.
+    free: Vec<isize>,
     /// Since when each has been here.
     #[serde(skip)]
     since: HashMap<isize, Instant>,
@@ -270,6 +272,11 @@ impl App {
             _ => return,
         };
         let h = wins::foreground();
+        if self.tiles.free.contains(&h) {
+            // It takes part again.
+            self.tiles.free.retain(|f| *f != h);
+            return self.tile_all();
+        }
         let Some((m, i)) = self.tiles.shown.iter().find_map(|(m, v)| Some((*m, v.iter().position(|x| *x == h)?))) else { return };
         let v = self.tiles.shown[&m].clone();
         if let Some(k) = tile::beside(&self.tile_places(m, v.len()), i, way) {
@@ -373,6 +380,13 @@ impl App {
             if !full && !wins::sizable(w.hwnd) || wins::elevated(w.pid) {
                 continue;
             }
+            if self.tiles.free.contains(&w.hwnd) {
+                // It only counts when it fills the screen.
+                if full || wins::maximized(w.hwnd) {
+                    now.entry(w.monitor).or_default().push((w.hwnd, true));
+                }
+                continue;
+            }
             let known = self.tiles.order.values().any(|v| v.contains(&w.hwnd));
             let settled = self.tiles.since.entry(w.hwnd).or_insert_with(Instant::now).elapsed() > SETTLED;
             let large = known && wins::maximized(w.hwnd) && (settled || !self.tiles.put.contains_key(&w.hwnd));
@@ -413,8 +427,9 @@ impl App {
         }
         self.tiles.back.retain(|b| wins::exists(b.0));
         self.tiles.put.retain(|h, _| wins::exists(*h));
+        self.tiles.free.retain(|h| wins::exists(*h));
         // While the button is down it is still being dragged.
-        if win_button() {
+        if win_button() || wins::held() {
             return self.later(Tick::Tile, 150);
         }
         let now = self.tile_seen();
@@ -436,6 +451,40 @@ impl App {
             }
         }
         self.tile_give(&now);
+    }
+
+    /// Whether a place is one of those on another screen than this.
+    fn tile_beyond(&self, monitor: isize, now: &Place) -> bool {
+        self.tiles.shown.iter().any(|(m, v)| *m != monitor && tile::dropped_on(&self.tile_places(*m, v.len()), now).is_some())
+    }
+    /// The user has moved a window or changed its size.
+    pub fn tile_dropped(&mut self, h: isize, was: Option<Place>, now: Place) {
+        if !self.tiles.on || self.tiles.free.contains(&h) {
+            return;
+        }
+        let at = self.tiles.shown.iter().find_map(|(m, v)| Some((*m, v.iter().position(|x| *x == h)?)));
+        let (all, v) = at.map(|(m, _)| (m, self.tiles.shown[&m].clone())).map_or_else(Default::default, |(m, v)| (self.tile_places(m, v.len()), v));
+        match tile::dropped(self.st.cfg.tools.layout, &all, at.map(|a| a.1), was, &now) {
+            tile::Drop::Swap(k) => {
+                if let Some((m, _)) = at {
+                    self.tile_swap(m, h, v[k]);
+                }
+            }
+            tile::Drop::Main(share) => self.tiles.main = share,
+            // Onto the windows of another screen: it is one of them now.
+            tile::Drop::Free if was.is_some_and(|w| tile::moved(&w, &now)) && at.is_some_and(|a| self.tile_beyond(a.0, &now)) => {}
+            tile::Drop::Free => {
+                self.tiles.free.push(h);
+                for v in self.tiles.order.values_mut().chain(self.tiles.shown.values_mut()) {
+                    v.retain(|x| *x != h);
+                }
+                // Nobody brings it back to where it was before all this.
+                self.tiles.back.retain(|b| b.0 != h);
+                if self.tiles.put.remove(&h).is_some() {
+                    wins::corners(h, false);
+                }
+            }
+        }
     }
 
     // The volume of one app.

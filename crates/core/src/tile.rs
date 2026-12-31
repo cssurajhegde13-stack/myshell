@@ -3,7 +3,7 @@ use crate::config::Layout;
 use crate::workspace::Place;
 
 /// How much of the screen the first window may have when there is a main one.
-pub const MAIN: (f32, f32) = (0.3, 0.75);
+pub const MAIN: (f32, f32) = (0.2, 0.8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
@@ -104,6 +104,44 @@ pub fn dropped_on(all: &[Place], now: &Place) -> Option<usize> {
     all.iter().position(|p| (p[0]..p[2]).contains(&x) && (p[1]..p[3]).contains(&y))
 }
 
+/// What the user meant by moving a window or making it larger or smaller.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Drop {
+    /// Change places with this one.
+    Swap(usize),
+    /// Pulled at the edge of the main one: it has so much of the screen now, and the others have the rest.
+    Main(f32),
+    /// It stays exactly where it is, and has no part in this any more.
+    Free,
+}
+/// Whether it was only moved, and is as large as before.
+pub fn moved(was: &Place, now: &Place) -> bool {
+    (now[2] - now[0] - was[2] + was[0]).abs() <= 2 && (now[3] - now[1] - was[3] + was[1]).abs() <= 2
+}
+/// `all` are the places of the screen it is on now, and `mine` is which of them it had. `was` is where it stood before,
+/// if it did not fill the screen.
+pub fn dropped(kind: Layout, all: &[Place], mine: Option<usize>, was: Option<Place>, now: &Place) -> Drop {
+    let (Some(i), Some(was)) = (mine, was) else { return Drop::Free };
+    let other: Vec<usize> = (0..4).filter(|e| (now[*e] - was[*e]).abs() > 2).collect();
+    if moved(&was, now) {
+        return dropped_on(all, now).filter(|k| *k != i).map_or(Drop::Free, Drop::Swap);
+    }
+    let ([edge], [first, rest @ ..], Layout::Main | Layout::Spiral) = (&other[..], all, kind) else { return Drop::Free };
+    if rest.is_empty() {
+        return Drop::Free;
+    }
+    // The main one is at the left, or on top of a screen that stands upright.
+    let far = |e: usize| all.iter().map(|p| p[e]).max().unwrap_or(0);
+    let side = if first[2] < far(2) { 0 } else { 1 };
+    let pulled = if i == 0 { *edge == side + 2 } else { *edge == side && (all[i][side] - first[side + 2]).abs() <= 2 };
+    let long = far(side + 2) - first[side];
+    if pulled && long > 0 {
+        Drop::Main(((now[*edge] - first[side]) as f32 / long as f32).clamp(MAIN.0, MAIN.1))
+    } else {
+        Drop::Free
+    }
+}
+
 /// The order from before without those that are gone, and with the new ones at the end.
 pub fn keep_order(order: &mut Vec<isize>, now: &[isize]) {
     order.retain(|h| now.contains(h));
@@ -163,6 +201,47 @@ mod tests {
         let v = places(Layout::Columns, 3, SCREEN, 0, 0.5);
         assert_eq!(dropped_on(&v, &[1300, 100, 1900, 700]), Some(2));
         assert_eq!(dropped_on(&v, &[3000, 0, 3100, 100]), None);
+    }
+    #[test]
+    fn a_window_that_is_moved_or_resized_stays_there() {
+        let one = places(Layout::Spiral, 1, SCREEN, 0, 0.55);
+        let all = one[0];
+        let free = |now: Place| assert_eq!(dropped(Layout::Spiral, &one, Some(0), Some(all), &now), Drop::Free, "{now:?}");
+        free([-60, 200, 1860, 1200]);
+        free([0, 0, 1500, 1000]);
+        free([200, 150, 1920, 1000]);
+        free([300, 200, 1500, 800]);
+        // It was as large as the screen, or free already.
+        assert_eq!(dropped(Layout::Spiral, &one, Some(0), None, &[300, 200, 1500, 800]), Drop::Free);
+        let two = places(Layout::Spiral, 2, SCREEN, 0, 0.5);
+        assert_eq!(dropped(Layout::Spiral, &two, None, Some([300, 200, 900, 800]), &[1200, 200, 1800, 800]), Drop::Free);
+    }
+    #[test]
+    fn dropped_on_another_they_swap() {
+        let v = places(Layout::Spiral, 2, SCREEN, 0, 0.5);
+        assert_eq!(dropped(Layout::Spiral, &v, Some(0), Some(v[0]), &[900, 60, 1860, 1060]), Drop::Swap(1));
+        // Not far enough: it was only moved.
+        assert_eq!(dropped(Layout::Spiral, &v, Some(0), Some(v[0]), &[200, 60, 1160, 1060]), Drop::Free);
+        // One that does not get as small as its part has not been resized by that.
+        assert_eq!(dropped(Layout::Spiral, &v, Some(1), Some([960, 0, 2100, 1000]), &[100, 0, 1240, 1000]), Drop::Swap(0));
+    }
+    #[test]
+    fn the_line_beside_the_main_one_can_be_pulled() {
+        for kind in [Layout::Spiral, Layout::Main] {
+            let v = places(kind, 3, SCREEN, 0, 0.5);
+            assert_eq!(dropped(kind, &v, Some(0), Some(v[0]), &[0, 0, 1152, 1000]), Drop::Main(0.6));
+            assert_eq!(dropped(kind, &v, Some(1), Some(v[1]), &[768, v[1][1], 1920, v[1][3]]), Drop::Main(0.4));
+            assert_eq!(dropped(kind, &v, Some(0), Some(v[0]), &[0, 0, 100, 1000]), Drop::Main(MAIN.0));
+            // Another edge, or two at once.
+            assert_eq!(dropped(kind, &v, Some(0), Some(v[0]), &[0, 0, 960, 700]), Drop::Free);
+            assert_eq!(dropped(kind, &v, Some(0), Some(v[0]), &[0, 0, 1152, 700]), Drop::Free);
+        }
+        let v = places(Layout::Columns, 2, SCREEN, 0, 0.5);
+        assert_eq!(dropped(Layout::Columns, &v, Some(0), Some(v[0]), &[0, 0, 1152, 1000]), Drop::Free);
+        // On a screen that stands upright it is the line below.
+        let v = places(Layout::Main, 2, [0, 0, 1000, 2000], 0, 0.5);
+        assert_eq!(dropped(Layout::Main, &v, Some(0), Some(v[0]), &[0, 0, 1000, 1200]), Drop::Main(0.6));
+        assert_eq!(dropped(Layout::Main, &v, Some(1), Some(v[1]), &[0, 800, 1000, 2000]), Drop::Main(0.4));
     }
     #[test]
     fn windows_keep_their_turn() {
