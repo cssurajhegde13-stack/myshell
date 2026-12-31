@@ -8,6 +8,7 @@ use smooth_compose::glass::{fade, go, scale, still, zoom};
 use smooth_compose::painter::{Log, TextStyle};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Sung, Wave};
 use smooth_compose::play;
+use smooth_compose::slide::Slide;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::cascade::{cue, parts, Side};
 use smooth_core::color::Color;
@@ -149,6 +150,7 @@ pub enum Place {
 struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
+    slide: Slide,
     strips: BTreeMap<i32, Layer>,
     hover: Frame,
     ring: Option<Frame>,
@@ -166,6 +168,8 @@ struct Body {
     sang: Option<Sung>,
     /// What was last brought to the middle. From there the user may scroll on.
     centred: Option<Rect>,
+    /// When the mark on the right edge was last lit up.
+    lit: Option<Instant>,
 }
 
 impl Body {
@@ -184,9 +188,18 @@ impl Body {
         let thumb = c.CreateSpriteVisual()?;
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
+        // It is always where the scrolling has got to.
+        let (tall, limit) = ((area.h * area.h / total.max(1.0)).max(24.0), (total - area.h).max(1.0));
+        thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: tall * k })?;
+        thumb.SetOffset(Vector3 { X: ((area.w - 4.0) * k).round(), Y: 0.0, Z: 0.0 })?;
+        let e = c.CreateExpressionAnimationWithExpression(h!("-s.Offset.Y * r"))?;
+        e.SetReferenceParameter(h!("s"), &scroller)?;
+        e.SetScalarParameter(h!("r"), (area.h - tall) / limit)?;
+        thumb.StartAnimation(h!("Offset.Y"), &e)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
         Ok(Body {
+            slide: Slide::new(&scroller)?,
             clip,
             scroller,
             strips: BTreeMap::new(),
@@ -204,6 +217,7 @@ impl Body {
             sung: None,
             sang: None,
             centred: None,
+            lit: None,
         })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
@@ -379,21 +393,17 @@ impl Body {
     fn limit(&self) -> f32 {
         (self.total - self.area.h).max(0.0)
     }
-    /// Put the mark on the right edge where the scrolling has got to.
-    fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
-        let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
-        let y = (self.area.h - h) * self.scroll / self.limit().max(1.0);
-        self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
-        glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
-    }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
         if to == self.scroll {
             return Ok(());
         }
         self.roll(cx, w, to, spring)?;
-        // Show for a moment where we are.
-        self.mark(cx.scale, spring)?;
+        // Show for a moment where we are. Lit up again at every step of a touchpad it would never get bright.
+        if self.lit.is_some_and(|t| t.elapsed() < Duration::from_millis(150)) {
+            return Ok(());
+        }
+        self.lit = Some(Instant::now());
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
         for (t, v) in [(0.1, 1.0), (0.6, 1.0), (1.0, 0.0)] {
             a.InsertKeyFrame(t, v)?;
@@ -404,14 +414,13 @@ impl Body {
     fn roll(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         self.scroll = to.clamp(0.0, self.limit());
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), spring)
+        self.slide.go(-(self.scroll * cx.scale).round(), spring)
     }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
         self.scroll = at.clamp(0.0, self.limit());
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
-        self.mark(cx.scale, None)
+        self.slide.set(-(self.scroll * cx.scale).round())
     }
 }
 
@@ -803,10 +812,9 @@ impl Page {
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
                         b.scroll = old.scroll.clamp(0.0, b.limit());
-                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        // It must be in its place before it is seen for the first time.
+                        b.slide.set(-(b.scroll * k).round())?;
                     }
-                    // It must be in its place before it is seen for the first time.
-                    b.mark(k, None)?;
                     if self.over {
                         // The rest is on its way first.
                         let after = cx.motion.cue(45.0);
@@ -1230,22 +1238,21 @@ impl Page {
     /// Bring what is selected in the scrolled part into view.
     pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
         if let Some((r, b)) = self.body.as_mut().and_then(|b| Some((b.out.centre?, b))) {
-            let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
             if b.centred.replace(r) == Some(r) {
                 return Ok(());
             }
             // By itself, so without the mark that shows where one has scrolled to.
-            b.roll(cx, w, r.cy() - b.area.h * MIDDLE, cx.motion.feedback())?;
-            return b.mark(cx.scale, spring);
+            return b.roll(cx, w, r.cy() - b.area.h * MIDDLE, cx.motion.feedback());
         }
         match self.body.as_mut().and_then(|b| Some((b.out.ring.map(|r| r.0).or(b.out.caret)?, b))) {
             Some((r, b)) => b.show(cx, w, r),
             None => Ok(()),
         }
     }
-    /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
-    pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
-        let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+    /// Returns whether there was anything to scroll. The pointer may be anywhere on the page. `fine`: from a touchpad,
+    /// whose steps are a movement of their own, which the list has to keep up with.
+    pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32, fine: bool) -> Result<bool> {
+        let spring = cx.motion.follow().map(|s| Spring::new(s.omega * if fine { 2.4 } else { 0.77 }, 1.0));
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {
             Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
             None => Ok(false),
@@ -1273,7 +1280,8 @@ impl Page {
                 let _ = c.finish();
             }
         }
-        let coming = self.coming.iter().chain(self.body.as_ref().and_then(|b| b.coming.as_ref())).map(|c| c.until);
+        let rolling = self.body.as_mut().and_then(|b| b.slide.tick(now));
+        let coming = self.coming.iter().chain(self.body.as_ref().and_then(|b| b.coming.as_ref())).map(|c| c.until).chain(rolling);
         // Touching the compositor without need would wake this thread again, forever.
         self.gone.retain(|(host, v, t)| {
             if now >= *t {

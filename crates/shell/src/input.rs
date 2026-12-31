@@ -51,6 +51,8 @@ const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// So long after the search box of Windows let go of the keyboard, Windows may still give it to somebody.
+const HOLD: Duration = Duration::from_millis(400);
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -113,7 +115,10 @@ impl App {
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
+            // The hand on the wheel is never quite still.
+            Grab::None if self.waiting(Tick::Rolled) && self.pointer.is_some_and(|p| p.0 == h && (x - p.1).hypot(y - p.2) < 6.0) => {}
             Grab::None => {
+                self.cancel(Tick::Rolled);
                 self.point(n, Some((x, y)));
                 self.point_clip();
             }
@@ -414,6 +419,7 @@ impl App {
             return self.let_go();
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
+        self.cancel(Tick::Rolled);
         self.point(n, Some((x, y)));
         self.hide_tip();
         self.show_focus(None);
@@ -708,13 +714,30 @@ impl App {
             }
             return;
         }
-        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+        // A mouse sends whole steps, a touchpad many small ones.
+        let fine = delta % 120 != 0;
+        let rolls = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
+            let _ = s.page.hover(cx, None);
+            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH, fine)
         });
-        self.hover = None;
-        self.point(n, Some((x, y)));
-        self.point_clip();
+        if !matches!(rolls, Some(Ok(true))) {
+            self.hover = None;
+            return self.point(n, Some((x, y)));
+        }
+        // Whatever passes under the pointer meanwhile is not pointed at.
+        (self.hover, self.pointer) = (Some((h, slot, None)), Some((h, x, y)));
+        self.hide_tip();
+        self.later(Tick::Rolled, 110);
+    }
+    /// The list has come to rest under the pointer.
+    pub fn rolled(&mut self) {
+        let Some((w, x, y)) = self.pointer else { return };
+        if let Some(n) = self.index(w) {
+            self.hover = None;
+            self.point(n, Some((x, y)));
+            self.point_clip();
+        }
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
@@ -1137,7 +1160,7 @@ impl App {
             let there = self.index(w).is_some_and(|n| self.screens[n].spot(slot, p).is_some());
             self.show_focus(there.then_some((w, slot, p)));
         }
-        if let (Some((w, x, y)), Grab::None) = (self.pointer, &self.grab) {
+        if let (Some((w, x, y)), Grab::None, false) = (self.pointer, &self.grab, self.waiting(Tick::Rolled)) {
             if let Some(n) = self.index(w) {
                 let over = self.hover;
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
@@ -1182,8 +1205,7 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
-            Key::Search if crate::search::on_bar(&self.st) => toggle(self, What::Widget(Island::Search), false),
-            Key::Search => toggle(self, What::Start, false),
+            Key::Search => toggle(self, self.finder(), false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
@@ -1246,6 +1268,59 @@ impl App {
                 }
             }
         }
+    }
+    /// Where one searches.
+    pub fn finder(&self) -> What {
+        if crate::search::on_bar(&self.st) {
+            What::Widget(Island::Search)
+        } else {
+            What::Start
+        }
+    }
+    /// The search box of Windows was called for, and nobody sees it. `before` had the keyboard until then.
+    pub fn find_here(&mut self, before: isize) {
+        // It took the keyboard from ours, which closed. So this was the second time, and means "away with it".
+        let again = self.found.take().is_some_and(|t| t.elapsed() < Duration::from_millis(400)) || self.panel() == Some(&self.finder());
+        if again {
+            self.close(false);
+        } else {
+            self.key(keys::Key::Search);
+        }
+        // Not to the box, or it would be open once more.
+        self.before = if wins::exists(before) { before } else { 0 };
+        let to = if again { std::mem::take(&mut self.before) } else { self.shown.panel.as_ref().and_then(|p| self.screen(p.monitor)).map_or(0, |s| s.input) };
+        self.claim = (to != 0).then(|| (to, Instant::now() + Duration::from_millis(800)));
+        self.take_keyboard();
+    }
+    /// The search box of Windows is on its way out, which takes a moment. Once it is gone Windows gives the keyboard to
+    /// whoever had it before, even if we have it by then.
+    pub fn take_keyboard(&mut self) {
+        let Some((to, until)) = self.claim else { return };
+        let (now, has) = (Instant::now(), wins::foreground() == to);
+        let ours = self.screens.iter().any(|s| s.input == to);
+        // Closed again meanwhile, or a click somewhere else: whoever does that wants something else.
+        if ours && self.shown.panel.is_none() || has && !ours || !has && util::down(VK_LBUTTON) || now > until {
+            self.claim = None;
+            if ours && !has && self.panel() == Some(&self.finder()) {
+                self.close(false);
+            }
+            return;
+        }
+        if has {
+            self.claim = Some((to, until.min(now + HOLD)));
+        } else {
+            if ours {
+                win::focus(to);
+            } else {
+                wins::activate(to);
+            }
+            smooth_platform::finder::dismiss();
+        }
+        self.after(Tick::Take, 15);
+    }
+    /// Whether this window of ours is about to have the keyboard again.
+    pub fn claims(&self, h: isize) -> bool {
+        self.claim.is_some_and(|c| c.0 == h && Instant::now() <= c.1) && !util::down(VK_LBUTTON)
     }
     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {

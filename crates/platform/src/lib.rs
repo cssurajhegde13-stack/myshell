@@ -14,6 +14,7 @@ pub mod console;
 pub mod cursor;
 pub mod downloads;
 pub mod files;
+pub mod finder;
 pub mod gpu;
 mod hush;
 pub mod image;

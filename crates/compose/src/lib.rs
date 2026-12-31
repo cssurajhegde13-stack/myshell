@@ -10,6 +10,7 @@ pub mod moves;
 pub mod painter;
 pub mod parts;
 pub mod play;
+pub mod slide;
 pub mod thumbs;
 
 pub use gfx::{Gfx, Layer};

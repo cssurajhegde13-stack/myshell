@@ -112,6 +112,7 @@ pub fn restore() {
         if let Some(h) = window() {
             veil(h, false);
         }
+        crate::finder::restore();
         crate::hush::restore();
         crate::asks::restore();
         let _ = tx.send(());

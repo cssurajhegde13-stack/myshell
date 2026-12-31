@@ -104,7 +104,7 @@ pub struct Ring {
 }
 
 /// The size of a line of text, by its text, size and weight.
-type Widths = HashMap<(String, u32, u16), (f32, f32)>;
+type Widths = HashMap<(String, u32, u16, Option<u32>), (f32, f32)>;
 
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
@@ -276,20 +276,18 @@ impl Shared {
     }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
-        let key = (text.to_string(), (size * 100.0) as u32, weight);
-        if let Some(m) = self.widths.borrow().get(&key).filter(|_| wrap.is_none()) {
+        let key = (text.to_string(), (size * 100.0) as u32, weight, wrap.map(f32::to_bits));
+        if let Some(m) = self.widths.borrow().get(&key) {
             return *m;
         }
         let mut m = DWRITE_TEXT_METRICS::default();
         let Ok(()) = self.layout(text, size, weight, wrap).and_then(|l| unsafe { l.GetMetrics(&mut m) }) else { return (0.0, 0.0) };
         let out = (m.widthIncludingTrailingWhitespace, m.height);
-        if wrap.is_none() {
-            let mut w = self.widths.borrow_mut();
-            if w.len() > 2000 {
-                w.clear();
-            }
-            w.insert(key, out);
+        let mut w = self.widths.borrow_mut();
+        if w.len() > 2000 {
+            w.clear();
         }
+        w.insert(key, out);
         out
     }
     /// Where these parts of a wrapped text stand, given as bytes from and to. One that is broken goes to the end of its row.

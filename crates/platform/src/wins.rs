@@ -658,6 +658,8 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// The search box of Windows opened, and ours is to open instead. Which window had the keyboard before.
+    Search(isize),
 }
 
 /// Report `Change::Moved` as well.
@@ -685,6 +687,9 @@ pub fn watch(post: Post<Change>) {
                 follow(h);
                 crate::asks::seen(h);
                 crate::works::front();
+                if let Some(before) = crate::finder::front(h, &class(h)) {
+                    tell(Change::Search(before));
+                }
                 Change::Foreground
             }
             // It may be on another screen now, which changes the list.
@@ -701,7 +706,10 @@ pub fn watch(post: Post<Change>) {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
-                    crate::popups::CLASS => return crate::popups::changed(false, h),
+                    crate::popups::CLASS => {
+                        crate::finder::changed();
+                        return crate::popups::changed(false, h);
+                    }
                     "#32770" => return crate::asks::seen(h),
                     crate::works::CLASS => return crate::works::seen(h),
                     _ => return,

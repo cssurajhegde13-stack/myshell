@@ -189,6 +189,8 @@ pub struct General {
     pub light_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Our search opens instead of the one of Windows, however that was called for.
+    pub search_box: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -539,6 +541,7 @@ impl Default for General {
             media_keys: true,
             light_keys: true,
             clips_key: true,
+            search_box: true,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,

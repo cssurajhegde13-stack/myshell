@@ -58,6 +58,10 @@ pub enum Tick {
     Tip,
     /// The pointer rests on an entry with a menu of its own.
     Under,
+    /// The wheel has not been turned for a moment: what is under the pointer now?
+    Rolled,
+    /// Can the keyboard be had now?
+    Take,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -215,6 +219,10 @@ pub struct App {
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
     pub switch_cursor: Option<(i32, i32)>,
+    /// When our search was closed because something else took the keyboard.
+    pub found: Option<Instant>,
+    /// The window that is to have the keyboard once the search box of Windows lets go of it, and until when to try.
+    pub claim: Option<(isize, Instant)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
@@ -377,6 +385,8 @@ impl App {
             last: (0, 0),
             switch_cursor: None,
             key_used: false,
+            found: None,
+            claim: None,
             turned: 0,
             grab: crate::input::Grab::None,
             focus_tray: false,
@@ -759,6 +769,8 @@ impl App {
             Tick::Devices => self.devices_look(),
             Tick::Tip => self.show_tip(),
             Tick::Under => self.under_tick(),
+            Tick::Rolled => self.rolled(),
+            Tick::Take => self.take_keyboard(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -899,7 +911,13 @@ impl App {
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
+                if !on && self.claims(h) {
+                    return;
+                }
                 if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                    if self.panel() == Some(&self.finder()) {
+                        self.found = Some(Instant::now());
+                    }
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
@@ -1213,6 +1231,7 @@ impl App {
                     wins::hide_bubble(h);
                 }
             }
+            Msg::Windows(wins::Change::Search(before)) => self.find_here(before),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();
@@ -1612,6 +1631,7 @@ impl App {
         let win_only = !self.run.trial && self.game && g.win_key;
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
+        smooth_platform::finder::replace(on && !self.run.hands_off && g.win_key && g.search_box);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
@@ -2572,7 +2592,18 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.tools.clone(), c.general.remember_apps)
+            (
+                g.replace_taskbar,
+                (g.win_key, g.search_box),
+                g.alt_tab,
+                g.media_keys,
+                g.clips_key && c.feeds.clipboard,
+                c.home.notifications,
+                c.bar.reserve_space,
+                c.bar.hide,
+                c.tools.clone(),
+                c.general.remember_apps,
+            )
         };
         if g(&was) != g(&now) {
             self.take_over();
