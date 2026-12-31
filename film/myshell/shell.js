@@ -14,6 +14,7 @@ export async function ready(){
  const k={bar:3,pills:3,pages:2,tools:2,more:2,menus:3,bars:3,reply:2,find0:2,find1:2,find2:2,ask0:3,ask1:3,ask2:3,big:6};
  for(const [d,q] of Object.entries(k))Object.assign(U,await E.views(d,q));
  const pics=await Promise.all(['img104','img25','img30','img105','img33','img19','img21','img101'].map(n=>E.load(`art/web/${n}.jpg`)));
+ {const o=U['bar/wallpaper'],p=await E.load('art/w_ember.jpg'),c=document.createElement('canvas');c.width=o.w*3;c.height=o.h*3;const x=c.getContext('2d');x.scale(3,3);x.imageSmoothingQuality='high';x.beginPath();x.roundRect(5,5,o.w-10,o.h-10,15);x.clip();const h=(o.w-10)*p.height/p.width;x.drawImage(p,5,o.h/2-h/2,o.w-10,h);o.bmp=c} // it shows the wallpaper in small
  win=make(pics);const c=document.createElement('canvas');c.width=80;c.height=112;const x=c.getContext('2d');x.scale(4,4);x.beginPath();[[1.5,1],[1.5,21],[6.3,16.6],[9.4,24],[13,22.4],[10,15.4],[16.6,15.2]].forEach((p,i)=>i?x.lineTo(...p):x.moveTo(...p));x.closePath();x.fillStyle='#fff';x.strokeStyle='#111';x.lineWidth=1.5;x.lineJoin='round';x.fill();x.stroke();A.cur={bmp:c,w:20,h:28};
  const pl=document.createElement('canvas');pl.width=pl.height=360;const y=pl.getContext('2d');y.scale(3.6,3.6);y.fillStyle='#fff';y.beginPath();y.moveTo(6,46);y.lineTo(94,8);y.lineTo(60,92);y.lineTo(44,60);y.closePath();y.fill();y.fillStyle='#cfe6ff';y.beginPath();y.moveTo(94,8);y.lineTo(44,60);y.lineTo(60,92);y.closePath();y.fill();A.plane={bmp:pl,w:100,h:100};
  KEYS();
@@ -61,15 +62,17 @@ let NW,NH;const news=t=>{NW??=track([[0,0],[29.6,331,17,.62],[30.6,420,18,.8],[3
 function newsDraw(t){const b=news(t);if(b.w<6)return;const a=clamp(b.w/50);glass(b,{a,r:b.r,lens:mix(12,22,ss(60,180,b.h)),edge:mix(13,20,ss(60,180,b.h)),tint:.5,blur:.65});NEWS.forEach(([k,n],i)=>{const e=NEWS[i+1]?.[0]??1e9;if(!n||t<k||t>e+.15)return;const o=typeof n=='string'?v(n):n(t),al=clamp((t-k-.03)/.16)*(1-clamp((t-e)/.12));view(o,b.x+(i==1?0:b.w/2-o.w/2),i==1?b.y:b.y+b.h/2-o.h/2,b,{a:al*a,soft:(1-clamp((t-k)/.2))*3},t)})}
 // ---------- The islands
 const LEFT=['status','memory','cpu'],RIGHT=['apps','ai','disk'];
+// Where all of the bar is seen, it reaches from edge to edge.
+const WHOLE=[...RIGHT,'wallpaper','showdesktop'];
 const QN=['q0','q1','q2'],QT=[36,99,40.2],QE=[38.5,99,43];
 const ask=t=>{for(let i=2;i>=0;i--)if(t>=QT[i]-.3&&t<QE[i]+.3){const {s,t:L}=TM.type[QN[i]];let n=0;while(n<L.length&&t>=L[n])n++;return v(`find-bar:${n?s.slice(0,n):' '}/search`)}return v('find-bar: /search')};
 const T0=4.55;
-function islands(t,p){const list=[];const go=(names,dir)=>{let e=dir<0?960-p.half-8:960+p.half+8+(p.news?p.news+8:0);names.forEach((n,i)=>{const o=n=='search'?ask(t):n=='apps'&&t>29.6&&t<33.3?U['bar-unread/apps']:U['bar/'+n];const d=t-T0-i*.09-(dir>0?.04:0),k=sp(d,12,.68);const a=clamp(d/.2);const w=o.w,cx=dir<0?e-w/2:e+w/2;e+=dir*(w+8);if(a<=0)return;list.push({n,o,a,b:{x:mix(960,cx,k)-mix(40,w,Math.min(1,k))/2,y:Y-20,w:mix(40,w,Math.min(1.02,k)),h:40,r:20}})})};go([...LEFT,'search'],-1);go(RIGHT,1);
+function islands(t,p){const list=[];const go=(names,dir)=>{let e=dir<0?960-p.half-8:960+p.half+8+(p.news?p.news+8:0);names.forEach((n,i)=>{const o=n=='search'?(p.whole?U['bar-card/search']:ask(t)):n=='apps'&&t>29.6&&t<33.3?U['bar-unread/apps']:U['bar/'+n];const d=t-T0-i*.09-(dir>0?.04:0),k=sp(d,12,.68);const a=clamp(d/.2);if(n=='showdesktop')e+=8;const w=o.w,cx=dir<0?e-w/2:e+w/2;e+=dir*(w+8);if(a<=0)return;list.push({n,o,a,b:{x:mix(960,cx,k)-mix(40,w,Math.min(1,k))/2,y:Y-20,w:mix(40,w,Math.min(1.02,k)),h:40,r:20}})})};go([...LEFT,'search'],-1);go(p.whole?WHOLE:RIGHT,1);
  if(p.pour)E.drops([{...pill(t)},...list.map(i=>i.b)],p.pour,{lens:12,edge:13,tint:.46,blur:.55,a:p.a});
  for(const i of list){if(!p.pour)glass(i.b,{a:i.a,r:20,lens:11,edge:12,tint:.46,blur:.55,shadow:.26});const X=i.b.x+i.b.w/2-i.o.w/2,ca=i.a*ss(.7,1,i.b.w/i.o.w);img(i.o,{x:X,y:i.b.y},{a:ca,clip:i.b});
   if(i.n=='search'&&i.o.caret&&t%1<.6&&t>35.5&&t<43)rect({x:X+i.o.caret[0],y:i.b.y+i.o.caret[1],w:2,h:i.o.caret[3],r:1},{col:[.3,.76,1],a:ca});
   i.o.sprites.forEach(s=>img(s,{x:X+s.at[0],y:i.b.y+s.at[1],w:s.w,h:s.h},{a:ca}))}}
-let hw;const bar=(t,pour=0,a=1)=>{hw??=track([[0,124],...KEY.slice(1).map(k=>[k.t,Math.min(k.f(k.t).w,500)/2,20,.8])]);E.snap();const n=t>29&&t<35?news(t).w:0;islands(t,{half:hw(t),pour,a,news:n});const b=pillDraw(t,a,pour);if(n)newsDraw(t);return b};
+let hw;const bar=(t,pour=0,a=1,whole=0)=>{hw??=track([[0,124],...KEY.slice(1).map(k=>[k.t,Math.min(k.f(k.t).w,500)/2,20,.8])]);E.snap();const n=t>29&&t<35?news(t).w:0;islands(t,{half:hw(t),pour,a,news:n,whole});const b=pillDraw(t,a,pour);if(n)newsDraw(t);return b};
 // ---------- 0  A keyboard, a sentence, and one key
 const ROWS=['qwertyuiop','asdfghjkl','zxcvbnm,.'],HUE=[[1,.24,.52],[1,.52,.22],[.75,.24,1],[.20,.55,1],[0,.80,.70],[1,.76,.2]];
 const KB=(()=>{const L=[];ROWS.forEach((r,j)=>[...r].forEach((c,i)=>L.push({c,x:438+j*28+i*98,y:640+j*98,w:86,h:86})));L.push({c:'⏎',x:438+28+9*98,y:738,w:172,h:86},{c:' ',x:438+56+2*98,y:934,w:98*5-12,h:86});return L})();
