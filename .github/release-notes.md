@@ -1,29 +1,15 @@
-<!-- 0.8.4 -->
+<!-- 0.8.5 -->
 **MyShell is a desktop shell for Windows 11: one floating bar of glass, one pill that grows into whatever you need, and one look for the windows around it.**
 It is built on top of [Smooth](https://github.com/fursonek/smooth) by [fursonek](https://github.com/fursonek) and [contributors](https://github.com/fursonek/smooth/graphs/contributors), with new features.
 
 ## In short
 
-Apps can share one place on the bar, the menus of background icons look like MyShell, and the task manager shows much more.
-
-## New
-
-- **App groups.** Hold an icon of the bar over another one for a moment, and both share one place. Click it to see them, right-click it to open all, rename or ungroup.
-- **Menus of background icons** open in the style of MyShell, when *Settings → Appearance → Right-click menu* is on. Where a menu cannot be read, the original one is shown. Apps that run as administrator keep their own.
-- **Hide icons of background apps** that you never need, and show them again from the same list.
-- **Right-click a Wi-Fi network or a Bluetooth device** to connect or disconnect it, to forget a network (it asks first), or to open its settings.
-- **Task manager:** it opens instead of the one of Windows from Start and from the search too. It shows each process of a program, has efficiency mode, a list of the services of Windows, and *Run new task*. A switch in the settings brings back the one of Windows.
-- **The search of MyShell opens instead of the search box of Windows**, however that was called for. *Settings → Shortcuts → Windows’ search box* switches this off.
-
-## Improved
-
-- Wi-Fi says "Connecting…" as soon as you click a network, and both lists notice sooner when it has worked.
-- Lists scroll in one movement when you keep turning the wheel.
-- An app that takes long to open does not start a second time when you click again.
+Two things that got in the way are gone: windows that jumped back after you moved them, and the slider of Windows behind the pill.
 
 ## Fixed
 
-- The keyboard no longer stays with an invisible window of a program that runs as administrator.
+- **Windows stay where you put them.** While windows share the screen (*Ctrl+Alt+G*), File Explorer and other windows went back to their old place after you had dragged or resized them. Now they stay. *Ctrl+Alt* with an arrow key puts one back in line.
+- **Only the pill shows the brightness.** The brightness keys also brought up the slider of Windows, which flickered or stayed, above all over a video in full screen. Other notices of Windows, like airplane mode, still appear. If you prefer the slider of Windows, switch off *Brightness keys* in the settings.
 
 ## Install
 
