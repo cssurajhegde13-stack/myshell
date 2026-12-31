@@ -1,0 +1,25 @@
+<!doctype html><meta charset=utf-8><style>
+@font-face{font-family:Inter;src:url(Inter.ttf);font-weight:100 900}
+*{box-sizing:border-box;margin:0}body{width:1920px;height:1080px;overflow:hidden;font-family:Inter;color:#fff;background:#0a0618;position:relative;-webkit-font-smoothing:antialiased}
+.bg{position:absolute;inset:-60px;background-size:cover;background-position:center}.full{position:absolute;inset:0}
+.p{position:absolute;border-radius:calc(28px*var(--s));overflow:hidden;background:linear-gradient(160deg,rgba(44,34,84,.62),rgba(12,8,28,.80) 55%,rgba(20,10,38,.78));backdrop-filter:blur(34px) saturate(1.7);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.55),inset 0 0 0 1.5px rgba(255,255,255,.20),inset 0 -40px 80px rgba(255,255,255,.03),0 50px 110px rgba(4,0,22,.62),0 10px 30px rgba(4,0,22,.4)}
+.p img{width:100%;height:100%;display:block}.stage{position:absolute;inset:0;perspective:2300px;transform-style:preserve-3d}
+h1{font-weight:850;letter-spacing:-.046em;line-height:.95}.logo{display:grid;grid-template-columns:1fr 1fr;gap:12%}.logo i{aspect-ratio:1;border-radius:30%;box-shadow:inset 0 .06em .02em rgba(255,255,255,.6),0 .1em .3em rgba(0,0,60,.35)}
+.logo i:nth-child(1){background:linear-gradient(#5ed0ff,#2e98fb)}.logo i:nth-child(2){background:linear-gradient(#b4e3fb,#6fb0fb)}.logo i:nth-child(3){background:linear-gradient(#2d97ff,#1766ff)}.logo i:nth-child(4){background:linear-gradient(#7cc4ff,#3e8bff)}
+.bar{position:absolute;left:0;right:0;display:flex;justify-content:center;gap:calc(9px*var(--s))}.bar .p{position:relative;flex:none}
+.g{background:linear-gradient(92deg,#ffd45e,#ff7a5c 34%,#ff5fa8 62%,#a68bff);-webkit-background-clip:text;color:transparent;padding:0 .08em .12em 0;margin-bottom:-.12em;display:inline-block}
+</style><body><script>
+const q=new URLSearchParams(location.search),U={},B=document.body,el=(h,to=B)=>{to.insertAdjacentHTML('beforeend',h);return to.lastElementChild};
+const load=async d=>{const j=await (await fetch(`ui/${d}/layers.json`)).json();for(const k in j)if(j[k].file)U[d+'|'+k]={f:`ui/${d}/${j[k].file}`,w:j[k].at[2],h:j[k].at[3],s:j[k].sprites||[],d}};
+// A panel of glass with what MyShell has painted.
+const pan=(k,x,y,s,t='',to=B,css='')=>{const o=U[k];return el(`<div class=p style="--s:${s};left:${x}px;top:${y}px;width:${o.w*s}px;height:${o.h*s}px;transform:${t};${css}"><img src="${o.f}">${o.s.map(q=>`<img src="ui/${o.d}/${q.file}" style="position:absolute;left:${q.at[0]*s}px;top:${q.at[1]*s}px;width:${q.at[2]*s}px;height:${q.at[3]*s}px">`).join('')}</div>`,to)};
+const bar=(y,s,ids,to=B)=>{const b=el(`<div class=bar style="top:${y}px;--s:${s}"></div>`,to);for(const k of ids){const o=U[k];if(!o){console.error('FAIL missing '+k);continue}const e=pan(k,0,0,s,'',b);e.style.left=e.style.top='0';e.style.borderRadius='99px'}return b};
+const LOGO=(w,css='')=>`<div class=logo style="width:${w}px;${css}"><i></i><i></i><i></i><i></i></div>`;
+const D={
+A(){el('<div class=bg style="background-image:url(art/w_violet.jpg);filter:saturate(1.35) brightness(1.02)"></div>');
+ el('<div class=full style="background:radial-gradient(900px 760px at 74% 46%,rgba(255,96,170,.55),transparent 70%),radial-gradient(900px 700px at 100% 100%,rgba(255,150,70,.55),transparent 70%),radial-gradient(1000px 900px at 0% 0%,rgba(60,40,255,.45),transparent 70%),linear-gradient(90deg,rgba(14,4,50,.72),rgba(14,4,50,.05) 62%)"></div>');
+ const s=el('<div class=stage></div>');pan('pages|home',1480,64,1.02,'rotateY(-17deg) rotateX(3deg) translateZ(-160px)',s);pan('pages|quick',872,236,1.04,'rotateY(-17deg) rotateX(3deg) translateZ(-90px)',s);pan('tools|tool-music-timed:1',1155,60,1.32,'rotateY(-17deg) rotateX(3deg) translateZ(90px)',s).insertAdjacentHTML('beforeend',`<div style="position:absolute;left:38px;right:20px;top:160px;font-weight:800;letter-spacing:-.035em;line-height:1.1;font-size:50px"><div style="opacity:.30;filter:blur(1.2px)">Lights come on<br>across the water</div><div style="margin-top:22px;font-size:64px;line-height:1.04">Every window<br>holds <span style="opacity:.42">a star</span></div><div style="margin-top:22px;opacity:.26;filter:blur(1.2px)">All the quiet hours<br>keep us warm</div></div>`);
+ el(`<div style="position:absolute;left:96px;top:120px;display:flex;align-items:center;gap:24px;font-size:52px;font-weight:780;letter-spacing:-.04em">${LOGO(66)}MyShell</div><h1 style="position:absolute;left:88px;top:268px;font-size:182px">Make<br>Windows<br>feel <span class=g>alive.</span></h1>`);bar(958,1.62,['big|bar/status','big|pill-music','big|bar/apps','big|bar/ai'])}};
+(async()=>{try{if(q.get('jpg')){const i=new Image();i.src=q.get('jpg');await i.decode();const c=document.createElement('canvas');c.width=1920;c.height=1080;c.getContext('2d').drawImage(i,0,0);await fetch('/save?name='+q.get('out'),{method:'POST',body:await new Promise(r=>c.toBlob(r,'image/jpeg',.9))});return}
+ for(const d of ['pages','tools','big'])await load(d);await document.fonts.load('800 40px Inter');D.A();await Promise.all([...document.images].map(i=>i.decode()));document.title='ready'}catch(e){console.error('FAIL '+e)}})();
+</script>

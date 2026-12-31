@@ -19,9 +19,9 @@ python ui.py                                                          # the pane
 python times.py                                                       # when each key and click is
 python music.py && bash chrome.sh "http://127.0.0.1:8377/aac.html?in=music.wav" 30 music.json
 bash full.sh                                                          # web.mp4 for the page, master.mp4 to keep
-bash clips.sh                                                         # the short ones for docs/, from the same film without its words
+bash clips.sh                                                         # the short ones for docs/, from the same film without its words, and the picture in front of it (poster.html)
 ```
 
 A look at single moments takes seconds: `bash look.sh a 3,5.4,33` makes `a.png`. `hear.py` measures the music, and `check.html?v=web.mp4&t=3,5.4&out=c` the finished film.
 
-What is staged: the camera, the windows and the File Explorer window, the messages, their sender, the song, and effects such as the lens and the light. The panels are the real ones with made-up data.
+What is staged: the camera, the windows and the File Explorer window, the messages, their sender, the song and its words, and effects such as the lens and the light. The panels are the real ones with made-up data.
