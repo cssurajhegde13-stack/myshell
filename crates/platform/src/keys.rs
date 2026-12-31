@@ -32,6 +32,8 @@ pub enum Key {
     SwitchDone,
     /// A key pressed while the switcher is open.
     SwitchKey(u16),
+    /// A key for the menu of a background app.
+    MenuKey(u16),
     VolumeUp,
     VolumeDown,
     Mute,
@@ -58,6 +60,8 @@ pub static TOOLS: AtomicU64 = AtomicU64::new(0);
 pub static TILES: AtomicU32 = AtomicU32::new(0);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// The menu of a background app is open: it has the keyboard, but ours is the one that is seen.
+pub static MENU: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
@@ -137,6 +141,7 @@ struct On {
     notes: bool,
     tasks: bool,
     switching: bool,
+    menu: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
@@ -292,6 +297,10 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
         }
+        let steers = matches!(v, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_RETURN | VK_ESCAPE | VK_SPACE | VK_TAB);
+        if on.menu && steers && !self.win && !self.alt && !ctrl {
+            return Verdict { swallow: true, mask: false, key: down.then_some(Key::MenuKey(vk)) };
+        }
         // With the left Alt only: the right one together with Ctrl types letters on many keyboards.
         let left = self.alt && self.down[VK_LMENU.0 as usize] && !self.down[VK_RMENU.0 as usize];
         if on.tiles > 0 && left && !self.win && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
@@ -395,6 +404,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     notes: NOTES.load(Relaxed),
                     tasks: TASKS.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
+                    menu: MENU.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
                     tools: TOOLS.load(Relaxed),
@@ -480,7 +490,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tasks: false, switching: false, deaf: false, tools: 0, tiles: 0 };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tasks: false, switching: false, menu: false, deaf: false, tools: 0, tiles: 0 };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -495,6 +505,14 @@ mod tests {
         assert!(v.iter().all(|v| !v.swallow));
     }
     #[test]
+    fn an_open_menu_of_an_app_is_steered_by_us() {
+        let on = On { menu: true, ..ALL };
+        let v = run(&mut Machine::default(), &on, &[(VK_DOWN.0, true), (VK_DOWN.0, false), (0x41, true), (0x41, false)]);
+        assert_eq!(v[0], Verdict { swallow: true, mask: false, key: Some(Key::MenuKey(VK_DOWN.0)) });
+        assert!(v[1].swallow && !v[2].swallow && !v[3].swallow);
+        assert!(!run(&mut Machine::default(), &ALL, &[(VK_DOWN.0, true)])[0].swallow);
+    }
+    #[test]
     fn windows_shortcuts_stay_with_windows() {
         // Win+E, Win+Shift+S
         for keys in [&[(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]] {
@@ -503,7 +521,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, tasks: false, switching: false, deaf: false, tools: 0, tiles: 0 };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, tasks: false, switching: false, menu: false, deaf: false, tools: 0, tiles: 0 };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -552,7 +570,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, tasks: false, switching: false, deaf: false, tools: 0, tiles: 0 };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, tasks: false, switching: false, menu: false, deaf: false, tools: 0, tiles: 0 };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

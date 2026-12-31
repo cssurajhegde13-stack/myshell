@@ -20,7 +20,7 @@ pub enum Whose {
 
 /// Panels in which a message, or the app it is from, can be pointed at.
 pub fn reads(w: &What) -> bool {
-    tells(w) || *w == What::Widget(Island::Apps)
+    tells(w) || matches!(w, What::Widget(Island::Apps) | What::Group(_))
 }
 
 impl App {

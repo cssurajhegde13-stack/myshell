@@ -370,7 +370,7 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
 }
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
-    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
+    st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key && !st.cfg.bar.tray_hidden.contains(key)))
 }
 
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -662,6 +662,21 @@ fn waits(st: &State, c: &Palette, key: &str, n: usize, icon: Rect) -> Option<Spr
         _ => Some(Sprite { key: format!("unread:{key}"), r: rect(icon.right() - 6.0, icon.y - 2.0, 8.0, 8.0), draw: Drawn::Dot(c.accent), magnify: false }),
     }
 }
+/// What a right click on a button of the bar opens.
+pub(super) fn app_menu(st: &State, key: &str) -> Act {
+    Act::Open(What::Menu(st.group(key).map_or_else(|| Menu::App(key.into()), |g| Menu::Group(g.id))))
+}
+/// The picture of a button: that of the app, or several small ones for a group.
+pub(super) fn app_face(st: &State, key: &str, monitor: isize) -> Drawn {
+    let one = |id: &str| match st.icon(st.cfg.bar.icons.get(id).map_or(id, |i| i)) {
+        Some(b) => Drawn::Icon(b, 1.0),
+        None => Drawn::Letter(st.app_name(id)),
+    };
+    match st.group(key) {
+        Some(_) => Drawn::Group(st.in_group(key, monitor).iter().take(4).map(|t| one(&t.id)).collect()),
+        None => one(key),
+    }
+}
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let (icon, slot) = (st.cfg.bar.icon_size, st.cfg.bar.slot());
@@ -678,7 +693,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     let waiting = st.waiting();
-    let of = |id: &str| waiting.get(id).copied().unwrap_or(0);
+    let of = |id: &str| st.waiting_for(&waiting, id);
     for t in &tasks[..n] {
         f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
@@ -691,16 +706,17 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 n => format!(", {n} unread messages"),
             };
             let s = ui.spot(r.center(wide(38.0), 34.0), &format!("{name}{open}{unread}"), 11.0, Act::App(t.id.clone()));
-            s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+            s.alt = app_menu(st, &t.id);
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
-            };
+            if st.onto.as_ref() == Some(&t.id) {
+                // It will take in the one that is being held over it.
+                let q = icon.inset(-3.0, -3.0);
+                ui.p.fill(q, q.h * 0.28, c.accent.alpha(0.45));
+            }
+            let draw = app_face(st, &t.id, ctx.monitor);
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             ui.out.sprites.extend(waits(st, &c, &t.id, of(&t.id), icon));
             if !t.windows.is_empty() {

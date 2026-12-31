@@ -21,6 +21,7 @@ pub mod focus;
 pub mod folders;
 pub mod gear;
 pub mod gone;
+pub mod groups;
 pub mod i18n;
 pub mod ics;
 pub mod layout;

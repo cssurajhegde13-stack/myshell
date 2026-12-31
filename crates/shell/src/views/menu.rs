@@ -39,6 +39,9 @@ pub fn question(st: &State, id: &str) -> String {
     };
     tr("Uninstall {}?").replace("{}", &name)
 }
+pub fn forget(ssid: &str) -> String {
+    format!("Forget {ssid}?")
+}
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, ..Default::default() });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, ..Default::default() });
@@ -46,6 +49,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Shell(turn) => {
             let Some(c) = st.called.as_ref().filter(|c| c.turn == *turn) else { return vec![] };
             let mut v: Vec<Option<Item>> = c.plan.main.iter().map(|n| n.map(|n| entry(&c.all[n]))).collect();
+            if c.tray {
+                return v;
+            }
             // What Explorer says about it is always the last one.
             let last =
                 if v.iter().rev().take(2).map(Option::is_some).eq([true, false]) && c.plan.main.last().is_some_and(|n| n.is_some_and(|n| c.all[n].0.verb == "properties")) { v.pop() } else { None };
@@ -102,6 +108,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
+            if smooth_core::groups::of(&st.cfg.bar.groups, id).is_some() {
+                v.push(i(g::UP, "Take out of the group", Act::Do(Do::GroupLeave(id.clone()))));
+            }
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -112,6 +121,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 }
             }
             v
+        }
+        Menu::Group(id) => {
+            vec![i(g::WINDOW, "Open all of them", Act::Do(Do::GroupOpen(*id))), i(g::EDIT, "Rename", Act::Do(Do::GroupName(*id))), None, i(g::CLOSE, "Ungroup", Act::Do(Do::GroupEnd(*id)))]
         }
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
@@ -129,6 +141,34 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), ..Default::default() };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::Wifi(ssid) => {
+            let settings = i(g::SETTINGS, tr("Network settings"), Act::Url("ms-settings:network-wifi".into()));
+            // It may have gone out of reach while the menu was open.
+            let Some(w) = st.net.networks.iter().find(|w| w.ssid == *ssid) else { return vec![settings] };
+            let mut v = vec![];
+            if st.net.going.as_ref().is_none_or(|g| g.0 != *ssid) {
+                v.push(if super::quick::in_use(st, w) { i(g::CLOSE, "Disconnect", Act::Disconnect) } else { i(g::WIFI[4], tr("Connect"), Act::Connect(ssid.clone(), w.secure && !w.known)) });
+            }
+            if w.known {
+                v.push(bad(g::DELETE, "Forget this network…", Act::Open(What::Menu(Menu::WifiForget(ssid.clone())))));
+            }
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.push(settings);
+            v
+        }
+        Menu::WifiForget(ssid) => {
+            let first = Item { glyph: QUESTION, label: forget(ssid), ..Default::default() };
+            vec![Some(first), None, bad(g::DELETE, "Forget", Act::ForgetWifi(ssid.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::Device(id) => {
+            let settings = i(g::SETTINGS, "Bluetooth settings", Act::Url("ms-settings:bluetooth".into()));
+            // One at a time, and some only listen to themselves.
+            let Some(d) = st.net.devices.iter().find(|d| d.id == *id && d.able && st.net.joining.is_none()) else { return vec![settings] };
+            let (glyph, label) = if d.connected { (g::CLOSE, "Disconnect") } else { (g::BLUETOOTH, tr("Connect")) };
+            vec![i(glyph, label, Act::Join(*id, !d.connected)), None, settings]
         }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
@@ -184,7 +224,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         ],
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
-            let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];
+            let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::HIDE, "Hide this icon", super::quick::toggle_hidden(key.clone()))];
             if let Some(pid) = pid {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
@@ -368,6 +408,44 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smooth_platform::net::{Bluetooth, Wifi};
+
+    fn state() -> State {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        State::new(Default::default(), look)
+    }
+    fn labels(st: &State, m: Menu) -> Vec<String> {
+        items(st, 1, &m).into_iter().flatten().map(|i| i.label).collect()
+    }
+    #[test]
+    fn the_menu_of_a_network_offers_what_can_be_done_with_it() {
+        let mut st = state();
+        let w = |ssid: &str, known, connected| Wifi { ssid: ssid.into(), secure: true, known, connected, ..Default::default() };
+        st.net.networks = vec![w("Lighthouse", true, true), w("Library", false, false)];
+        let of = |st: &State, s: &str| labels(st, Menu::Wifi(s.into()));
+        assert_eq!(of(&st, "Lighthouse"), ["Disconnect", "Forget this network…", "Network settings"]);
+        assert_eq!(of(&st, "Library"), ["Connect", "Network settings"]);
+        assert_eq!(of(&st, "Gone"), ["Network settings"]);
+        st.net.going = Some(("Library".into(), true));
+        assert_eq!(of(&st, "Library"), ["Network settings"]);
+        // Back to the one that was in use, while another one is on its way.
+        assert_eq!(of(&st, "Lighthouse")[0], "Connect");
+        // Nothing is forgotten without a question, and the first line of that is not a button.
+        let ask = items(&st, 1, &Menu::WifiForget("Lighthouse".into()));
+        assert!(matches!(&ask[0], Some(Item { glyph: QUESTION, act: Act::None, .. })));
+        assert!(matches!(&ask[2], Some(Item { act: Act::ForgetWifi(s), .. }) if s == "Lighthouse"));
+    }
+    #[test]
+    fn a_device_that_cannot_be_reached_from_here_only_has_settings() {
+        let mut st = state();
+        let d = |id, able, connected| Bluetooth { id, able, connected, ..Default::default() };
+        st.net.devices = vec![d(1, true, true), d(2, true, false), d(3, false, false)];
+        assert_eq!(labels(&st, Menu::Device(1)), ["Disconnect", "Bluetooth settings"]);
+        assert_eq!(labels(&st, Menu::Device(2)), ["Connect", "Bluetooth settings"]);
+        assert_eq!(labels(&st, Menu::Device(3)), ["Bluetooth settings"]);
+        st.net.joining = Some((2, true));
+        assert_eq!(labels(&st, Menu::Device(1)), ["Bluetooth settings"]);
+    }
     #[test]
     fn a_menu_never_leaves_the_screen() {
         let of = |n: usize| (0..n).map(|k| Some(Item { label: k.to_string(), ..Default::default() })).collect::<Vec<_>>();

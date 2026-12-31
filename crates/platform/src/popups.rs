@@ -115,6 +115,7 @@ pub fn restore() {
         crate::finder::restore();
         crate::hush::restore();
         crate::asks::restore();
+        crate::menus::restore();
         let _ = tx.send(());
     });
     let _ = rx.recv_timeout(Duration::from_secs(2));

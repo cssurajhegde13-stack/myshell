@@ -32,8 +32,14 @@ fn devices_height(st: &State) -> f32 {
 }
 const AWAKE: f32 = 28.0 + 40.0 + 22.0 + 10.0;
 
-fn tray(st: &State) -> Vec<usize> {
-    st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
+/// The icons of programs in the background: those that are shown, or those the user has put out of sight.
+fn tray(st: &State, hidden: bool) -> Vec<usize> {
+    st.tray.iter().enumerate().filter(|(_, i)| i.available() && st.cfg.bar.tray_hidden.contains(&i.pin_key) == hidden).map(|(i, _)| i).collect()
+}
+/// How high the list is in which they are chosen.
+fn tray_height(st: &State) -> f32 {
+    let (shown, hidden) = (tray(st, false).len(), tray(st, true).len());
+    (shown + hidden) as f32 * 46.0 + if hidden > 0 { 30.0 } else { 0.0 }
 }
 
 fn tray_label(st: &State, i: usize) -> String {
@@ -45,6 +51,9 @@ fn tray_label(st: &State, i: usize) -> String {
     }
 }
 
+pub(super) fn toggle_hidden(key: String) -> Act {
+    Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_hidden(&key)))
+}
 pub(super) fn toggle_pin(key: String) -> Act {
     Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_pin(&key)))
 }
@@ -76,11 +85,11 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Call => super::call::height(st),
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + HEAD + 2.0 * (WIDE + GAP) + TILES + 12.0 + sliders * (LEVEL + GAP) + if n > 0.0 { 28.0 + n * 42.0 } else { 0.0 } + 4.0 + 40.0
+            let n = tray(st, false).len().div_ceil(TRAY_COLS) as f32;
+            PAD * 2.0 + HEAD + 2.0 * (WIDE + GAP) + TILES + 12.0 + sliders * (LEVEL + GAP) + if tray_height(st) > 0.0 { 28.0 + n * 42.0 } else { 0.0 } + 4.0 + 40.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
-        Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
+        Quick::Tray => (PAD * 2.0 + 48.0 + tray_height(st).max(46.0)).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + atmos_height(st) + 44.0 + session_height(st)).min(620.0),
         Quick::Power => {
             PAD * 2.0
@@ -105,11 +114,11 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
-            let n = tray(ui.st).len();
-            if n == 0 {
+            let h = tray_height(ui.st);
+            if h == 0.0 {
                 ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
             } else {
-                ui.out.body = Some((a, n as f32 * 46.0));
+                ui.out.body = Some((a, h));
             }
         }
         Quick::Wifi => wifi(ui, a),
@@ -182,7 +191,12 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let n = &st.net;
     top(ui, a.cut_top(HEAD));
     let row = a.cut_top(WIDE);
-    let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
+    let name = match &n.going {
+        Some((_, true)) => "Connecting…",
+        Some(_) => "Disconnecting…",
+        None if n.name.is_empty() => tr("Not connected"),
+        None => &n.name,
+    };
     match n.wifi {
         Some(on) if n.wireless || n.name.is_empty() => {
             wide(ui, row, if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
@@ -248,10 +262,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
         beside(ui, button, g::NIGHT, tr("Night light"), Act::Url("ms-settings:nightlight".into()));
         a.cut_top(GAP);
     }
-    let icons = tray(st);
-    if !icons.is_empty() {
+    let icons = tray(st, false);
+    // With all of them hidden, this is still the way back to them.
+    if tray_height(st) > 0.0 {
         let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
-        let label = tr("Pin icons");
+        let label = "Pin or hide";
         let width = ui.p.measure(label, 13.0, 600) + 40.0;
         ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
         ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
@@ -470,6 +485,23 @@ pub(super) fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     ui.spot(r, label, 12.0, act).role = Role::Radio(on);
 }
 
+/// Whether this network is to look like the one in use. It no longer is as soon as another one was chosen.
+pub fn in_use(st: &State, w: &smooth_platform::net::Wifi) -> bool {
+    w.connected && st.net.going.is_none()
+}
+/// The line under the name of a network, if there is anything to say about it.
+fn network_says(st: &State, w: &smooth_platform::net::Wifi, c: &Palette) -> Option<(&'static str, Color)> {
+    let its = |o: &Option<String>| o.as_deref() == Some(&w.ssid);
+    match &st.net.going {
+        Some((s, true)) if *s == w.ssid => Some(("Connecting…", c.accent)),
+        Some((s, false)) if *s == w.ssid => Some(("Disconnecting…", c.dim)),
+        _ if in_use(st, w) => Some((tr("Connected"), c.dim)),
+        _ if its(&st.net.failed) => Some((tr("Could not connect"), c.warn)),
+        _ if its(&st.net.kept) => Some(("Windows did not let go of it", c.warn)),
+        _ => None,
+    }
+}
+
 /// The line under the name of a Bluetooth device.
 fn device_says(st: &State, d: &smooth_platform::net::Bluetooth, c: &Palette) -> (&'static str, Color) {
     match st.net.joining {
@@ -493,37 +525,54 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let mut a = ui.p.area();
     match q {
         Quick::Tray => {
-            for i in tray(st) {
+            let (shown, hidden) = (tray(st, false), tray(st, true));
+            for &i in shown.iter().chain(&hidden) {
+                let away = hidden.contains(&i);
+                if hidden.first() == Some(&i) {
+                    ui.text("Hidden", a.cut_top(30.0).inset(6.0, 0.0), 12.5, 600, c.dim);
+                }
                 let r = a.cut_top(46.0).inset(0.0, 2.0);
                 let key = st.tray[i].pin_key.clone();
                 let label = tray_label(st, i);
-                let on = st.cfg.bar.tray_pins.contains(&key);
                 ui.p.fill(r, 13.0, c.card);
-                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
                 let mut row = r.inset(12.0, 0.0);
+                if away {
+                    let say = "Show again";
+                    let w = ui.p.measure(say, 13.0, 600) + 40.0;
+                    ui.button(row.cut_right(w).inset(0.0, 6.0), Some(g::EYE), say, Kind::Normal, toggle_hidden(key));
+                } else {
+                    ui.toggle(r, 12.0, 13.0, st.cfg.bar.tray_pins.contains(&key), &label, toggle_pin(key.clone()));
+                    row.cut_right(46.0);
+                    let s = ui.icon_button(row.cut_right(32.0).center(30.0, 30.0), g::HIDE, &format!("Hide {label}"), toggle_hidden(key));
+                    s.tip = Some("Hide this icon".into());
+                }
                 ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
                 row.cut_left(10.0);
-                row.cut_right(54.0);
-                ui.text(&label, row, 13.0, 500, c.text);
+                row.cut_right(6.0);
+                ui.text(&label, row, 13.0, 500, if away { c.dim } else { c.text });
             }
         }
         Quick::Wifi => {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let ask = w.secure && !w.known;
-                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
+                let on = in_use(st, w);
+                let act = match &st.net.going {
+                    Some((s, _)) if *s == w.ssid => Act::None,
+                    _ if on => Act::Disconnect,
+                    _ => Act::Connect(w.ssid.clone(), ask),
+                };
+                let s = ui.spot(r, &w.ssid, 12.0, act);
+                (s.role, s.alt) = (Role::Radio(on), Act::Open(What::Menu(Menu::Wifi(w.ssid.clone()))));
                 let mut r = r.inset(12.0, 0.0);
-                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
+                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if on { c.accent } else { c.text });
                 r.cut_left(12.0);
                 if w.secure {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
                 }
-                if w.connected {
-                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                    ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
-                } else if st.net.failed.as_deref() == Some(&w.ssid) {
-                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
-                    ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
+                if let Some((says, col)) = network_says(st, w, &c) {
+                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, if on { 600 } else { 400 }, c.text);
+                    ui.text(says, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
                 } else {
                     ui.text(&w.ssid, r, 13.0, 400, c.text);
                 }
@@ -543,7 +592,8 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     None if d.able => Act::Join(d.id, !d.connected),
                     None => Act::JoinHow(d.id),
                 };
-                ui.spot(r, &d.name, 12.0, act).role = Role::Radio(d.connected);
+                let s = ui.spot(r, &d.name, 12.0, act);
+                (s.role, s.alt) = (Role::Radio(d.connected), Act::Open(What::Menu(Menu::Device(d.id))));
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
                 r.cut_left(12.0);

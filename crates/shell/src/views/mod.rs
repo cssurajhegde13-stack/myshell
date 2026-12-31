@@ -77,6 +77,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
+        What::Group(id) => st.app_name(&format!("group:{id}")),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
@@ -85,6 +86,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Work => st.work.as_ref().map_or(String::new(), |a| a.w.title.clone()),
         What::Picks => st.picks.as_ref().map_or(String::new(), |p| p.title.clone()),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
+        What::Menu(Menu::WifiForget(ssid)) => menu::forget(ssid),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -128,6 +130,8 @@ pub fn topics(w: &What) -> u32 {
         What::Tool(_) => NOTES | TOOLS | VIEW | EDIT | ICONS | LISTS | AGENDA | TIMER | CLOCK | MEDIA | SOUND,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA | NOTES | CLOCK,
         What::Carried(_) => APPS | ICONS,
+        What::Group(_) => APPS | ICONS | NOTES | EDIT | VIEW,
+        What::Menu(Menu::Wifi(_) | Menu::Device(_)) => VIEW | NET,
         What::Menu(_) | What::Ask => VIEW,
         What::Work => WORK,
         What::Picks => WORK | ICONS,
@@ -226,7 +230,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Work => work::size(st, sh, ctx),
         What::Picks => picks::size(st, sh, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, sh, ctx, w),
+        What::Widget(_) | What::Weather | What::Windows(_) | What::Group(_) => widgets::size(st, sh, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tool(t) => tools::size(st, ctx, *t),
@@ -246,7 +250,8 @@ pub fn docked(w: &What) -> bool {
 }
 /// Whether its parts come in one after another. The others are small, are one picture, or have some in them that are not ours.
 pub fn parted(w: &What) -> bool {
-    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Ask | What::Work | What::Picks | What::Glance | What::Windows(_) | What::Sketch) && !player(w)
+    !matches!(w, What::Island(_) | What::Tip(_) | What::Carried(_) | What::Switcher | What::Ask | What::Work | What::Picks | What::Glance | What::Windows(_) | What::Group(_) | What::Sketch)
+        && !player(w)
 }
 /// Whether it is read from the top, and not from where the bar is.
 pub fn reads_down(st: &State, w: &What) -> bool {
@@ -276,7 +281,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
+        What::Widget(_) | What::Weather | What::Windows(_) | What::Group(_) => 24.0,
         _ => 28.0,
     }
 }
@@ -307,7 +312,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Work => work::draw(ui),
         What::Picks => picks::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
+        What::Widget(_) | What::Weather | What::Windows(_) | What::Group(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Tool(t) => tools::draw(ui, *t),
         What::Tip(t) => {

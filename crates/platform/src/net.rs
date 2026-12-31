@@ -47,8 +47,12 @@ pub struct Net {
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
     pub blocked: bool,
+    /// The network that is being joined, or with `false` left.
+    pub going: Option<(String, bool)>,
     /// The network that could not be joined last time.
     pub failed: Option<String>,
+    /// The one that Windows would not forget.
+    pub kept: Option<String>,
     pub devices: Vec<Bluetooth>,
     /// The Bluetooth device that is being connected, or with `false` let go of.
     pub joining: Option<(u128, bool)>,
@@ -70,9 +74,11 @@ pub enum Cmd {
     /// See whether that has worked; so many looks are left.
     Joined(u128, bool, u8),
     Connect(String, Option<String>),
-    /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
-    Check(String, u8, bool),
-    Disconnect,
+    /// See whether joining or leaving has worked. Which attempt it was, and how many looks are left.
+    Check(u32, u8),
+    Disconnect(String),
+    /// Leave this network, and forget its password.
+    Forget(String),
 }
 
 fn radio(kind: RadioKind) -> Option<Radio> {
@@ -220,9 +226,12 @@ impl Wlan {
         }
         Some(forget_on_fail)
     }
-    fn forget(&self, profile: &str) {
+    fn forget(&self, profile: &str) -> bool {
+        unsafe { WlanDeleteProfile(self.handle, &self.interface, &HSTRING::from(profile), None) == 0 }
+    }
+    fn leave(&self) {
         unsafe {
-            WlanDeleteProfile(self.handle, &self.interface, &HSTRING::from(profile), None);
+            WlanDisconnect(self.handle, &self.interface, None);
         }
     }
 }
@@ -351,6 +360,14 @@ fn paired() -> Vec<Bluetooth> {
     out
 }
 
+/// Whether this network has been joined, or left.
+fn arrived(all: &[Wifi], ssid: &str, on: bool) -> bool {
+    all.iter().any(|w| w.ssid == ssid && w.connected) == on
+}
+/// How often to look whether something has worked, and for how long: about a quarter of a minute.
+const LOOK: u64 = 400;
+const LOOKS: u8 = 40;
+
 /// Whether it has worked, once that is known.
 fn so_far(all: &[Bluetooth], id: u128, on: bool, left: u8) -> Option<bool> {
     match all.iter().find(|d| d.id == id) {
@@ -385,6 +402,10 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         let mut pending: Option<Scan> = None;
         let mut last = None;
         let mut cmd = Cmd::Refresh;
+        // Counts the attempts to join or leave a network, so that nobody waits for an earlier one.
+        let mut turn = 0u32;
+        // Saved with a password that has yet to prove right.
+        let mut unsure: Option<String> = None;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             let devices = matches!(cmd, Cmd::Devices | Cmd::Join(..) | Cmd::Joined(..));
@@ -396,7 +417,11 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         done.wlan.read(&mut net);
                     }
                 }
-                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
+                Cmd::WifiPower(on) => {
+                    turn += 1;
+                    net.going = None;
+                    power(RadioKind::WiFi, on);
+                }
                 Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
                 Cmd::Join(id, on) => {
                     (net.joining, net.lost) = (Some((id, on)), None);
@@ -404,42 +429,93 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                     last = Some(net.clone());
                     post(net.clone());
                     if crate::joins::join(id, on) {
-                        later(&own, 1000, Cmd::Joined(id, on, 14));
+                        later(&own, LOOK, Cmd::Joined(id, on, LOOKS));
                     } else {
                         (net.joining, net.lost) = (None, Some(id));
                     }
                 }
                 Cmd::Joined(id, on, left) => look = Some((id, on, left)),
                 Cmd::Connect(ssid, pw) => {
-                    net.failed = None;
-                    match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
-                        Some(forget_on_fail) => later(&own, 1500, Cmd::Check(ssid, 10, forget_on_fail)),
-                        None => net.failed = Some(ssid),
+                    turn += 1;
+                    (net.going, net.failed, net.kept) = (Some((ssid.clone(), true)), None, None);
+                    // Said right away, so that nobody wonders whether the click was heard.
+                    last = Some(net.clone());
+                    post(net.clone());
+                    let w = Wlan::open();
+                    // Somebody changed their mind before the password of another one was tried.
+                    if let (Some(w), Some(other)) = (&w, unsure.take_if(|u| *u != ssid)) {
+                        if w.list().is_ok_and(|l| !arrived(&l, &other, true)) {
+                            w.forget(&other);
+                        }
                     }
-                    later(&own, 2500, Cmd::Scan);
-                }
-                Cmd::Check(ssid, left, forget_on_fail) => {
-                    if let Some(w) = Wlan::open() {
-                        let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
-                        if on {
-                            later(&own, 0, Cmd::Scan);
-                        } else if left > 0 {
-                            later(&own, 1500, Cmd::Check(ssid, left - 1, forget_on_fail));
-                        } else {
-                            // A wrong password must not stay, or nobody would be asked for the right one.
-                            if forget_on_fail {
-                                w.forget(&ssid);
+                    match w.as_ref().and_then(|w| w.connect(&ssid, pw.as_deref())) {
+                        Some(new) => {
+                            if new {
+                                unsure = Some(ssid);
                             }
-                            net.failed = Some(ssid);
+                            later(&own, LOOK, Cmd::Check(turn, LOOKS));
+                        }
+                        None => {
+                            (net.going, net.failed) = (None, Some(ssid));
                             later(&own, 0, Cmd::Scan);
                         }
                     }
                 }
-                Cmd::Disconnect => unsafe {
-                    if let Some(w) = Wlan::open() {
-                        WlanDisconnect(w.handle, &w.interface, None);
+                Cmd::Check(t, left) if t == turn => {
+                    if let Some((ssid, on)) = net.going.clone() {
+                        match Wlan::open() {
+                            Some(w) if w.list().is_ok_and(|l| arrived(&l, &ssid, on)) => {
+                                net.going = None;
+                                if on {
+                                    unsure = None;
+                                }
+                                w.read(&mut net);
+                            }
+                            Some(_) if left > 0 => later(&own, LOOK, Cmd::Check(t, left - 1)),
+                            w => {
+                                net.going = None;
+                                if let Some(w) = w {
+                                    // A wrong password must not stay, or nobody would be asked for the right one.
+                                    if on && unsure.take_if(|u| *u == ssid).is_some() {
+                                        w.forget(&ssid);
+                                    }
+                                    w.read(&mut net);
+                                }
+                                if on {
+                                    net.failed = Some(ssid);
+                                }
+                                later(&own, 0, Cmd::Scan);
+                            }
+                        }
                     }
-                },
+                }
+                Cmd::Disconnect(ssid) => {
+                    turn += 1;
+                    if let Some(w) = Wlan::open() {
+                        net.going = Some((ssid, false));
+                        w.leave();
+                        later(&own, LOOK / 2, Cmd::Check(turn, LOOKS));
+                    }
+                }
+                Cmd::Forget(ssid) => {
+                    (net.failed, net.kept) = (None, None);
+                    if let Some(w) = Wlan::open() {
+                        let e = w.list().ok().and_then(|l| l.into_iter().find(|e| e.ssid == ssid));
+                        // Gone from the list means out of reach, and then there is nothing to say its name by.
+                        if e.as_ref().is_some_and(|e| e.known && w.forget(&e.profile)) {
+                            unsure.take_if(|u| *u == ssid);
+                            if e.is_some_and(|e| e.connected) || net.going.as_ref().is_some_and(|g| g.0 == ssid) {
+                                turn += 1;
+                                net.going = Some((ssid, false));
+                                w.leave();
+                                later(&own, LOOK / 2, Cmd::Check(turn, LOOKS));
+                            }
+                        } else {
+                            net.kept = Some(ssid);
+                        }
+                        w.read(&mut net);
+                    }
+                }
                 _ => {}
             }
             status(&mut net);
@@ -463,7 +539,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             if let Some((id, on, left)) = look.filter(|l| net.joining == Some((l.0, l.1))) {
                 match so_far(&net.devices, id, on, left) {
                     Some(fine) => (net.joining, net.lost) = (None, (!fine).then_some(id)),
-                    None => later(&own, 1000, Cmd::Joined(id, on, left - 1)),
+                    None => later(&own, LOOK, Cmd::Joined(id, on, left - 1)),
                 }
             }
             if last.as_ref() != Some(&net) {
@@ -508,10 +584,19 @@ mod tests {
     #[test]
     fn a_missing_notification_leaves_other_requests_free_and_still_updates_the_list() {
         let (tx, rx) = channel();
-        tx.send(Cmd::Disconnect).unwrap();
-        assert!(matches!(Scan::next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect)));
+        tx.send(Cmd::Disconnect(String::new())).unwrap();
+        assert!(matches!(Scan::next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect(_))));
         let until = Instant::now();
         assert!(matches!(Scan::next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
+    }
+    #[test]
+    fn a_network_is_joined_once_it_says_so_and_left_once_it_does_not() {
+        let w = |ssid: &str, connected| Wifi { ssid: ssid.into(), connected, ..Default::default() };
+        let all = [w("Lighthouse", true), w("Library", false)];
+        assert!(arrived(&all, "Lighthouse", true) && !arrived(&all, "Lighthouse", false));
+        assert!(!arrived(&all, "Library", true) && arrived(&all, "Library", false));
+        // Out of reach meanwhile.
+        assert!(!arrived(&all, "Harbour", true) && arrived(&all, "Harbour", false));
     }
     #[test]
     fn a_device_is_waited_for_but_not_forever() {

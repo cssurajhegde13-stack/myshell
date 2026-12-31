@@ -706,6 +706,9 @@ pub fn watch(post: Post<Change>) {
         if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
             return;
         }
+        if matches!(ev, EVENT_OBJECT_CREATE | EVENT_OBJECT_SHOW) {
+            crate::menus::seen(h, ev == EVENT_OBJECT_CREATE);
+        }
         let what = match ev {
             EVENT_OBJECT_CREATE if class(h) == crate::works::CLASS => return crate::works::made(h),
             EVENT_OBJECT_CREATE => return crate::asks::made(h),

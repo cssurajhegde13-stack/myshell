@@ -190,6 +190,7 @@ impl App {
             }
             Some(id) => {
                 self.starts(&id);
+                self.on_its_way(&id);
                 util::thread("launch", move || {
                     apps::launch(&id, false);
                 });

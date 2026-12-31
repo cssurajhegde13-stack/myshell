@@ -24,6 +24,7 @@ mod last;
 pub mod letters;
 pub mod mail;
 pub mod media;
+pub mod menus;
 pub mod names;
 pub mod net;
 pub mod notify;

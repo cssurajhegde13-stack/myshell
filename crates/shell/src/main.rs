@@ -8,6 +8,7 @@ mod deck;
 mod desk;
 mod drop;
 mod folders;
+mod groups;
 mod guard;
 mod icons;
 mod input;

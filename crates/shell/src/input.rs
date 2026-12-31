@@ -11,7 +11,6 @@ use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island, Switch, Tool};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -445,7 +444,8 @@ impl App {
             let _ = smooth_compose::glass::still(&self.gfx, std::time::Duration::from_millis(400));
         }
         // A tray right-click hands focus over on release, after the click is confirmed.
-        if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
+        // While the menu of an app is open it needs the keyboard, or it closes.
+        if !self.tray_called() && (button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_))) {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
@@ -568,6 +568,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, win) => {
+                self.unjoin();
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
@@ -640,35 +641,6 @@ impl App {
         }
     }
 
-    fn drag_app(&mut self, n: usize, x: f32) {
-        let Grab::App(id, _) = &self.grab else { return };
-        let id = id.clone();
-        let scale = self.screens[n].scale;
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
-            s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
-        });
-        // The others make room.
-        let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
-        let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
-        if to != from {
-            let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
-            if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
-                move_item(&mut self.st.order, a, b);
-                self.windows();
-            }
-        }
-    }
-    fn drop_app(&mut self, n: usize, _id: &str) {
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
-        self.dirty |= topic::APPS;
-        let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
-        if pins != self.st.pins() {
-            self.set(|c| c.bar.pins = Some(pins));
-        }
-    }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
@@ -933,6 +905,7 @@ impl App {
             Field::Calc => self.calc_edited(),
             Field::Sketch => self.sketch_written(),
             Field::Program | Field::Launch => self.dirty |= topic::STATS,
+            Field::Group => self.group_named(),
             _ => {}
         }
     }
@@ -1261,6 +1234,7 @@ impl App {
             Key::Tile(k) => self.tile_key(k),
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
+            Key::MenuKey(k) => self.key_down(k),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch(to.is_none());

@@ -178,6 +178,8 @@ pub enum Drawn {
     Count(usize),
     /// The mark of Start.
     Mark,
+    /// Up to four of them, small, on one tile.
+    Group(Vec<Drawn>),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -187,6 +189,7 @@ impl PartialEq for Drawn {
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Count(a), Drawn::Count(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Group(a), Drawn::Group(b)) => a == b,
             _ => false,
         }
     }
@@ -605,6 +608,16 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Count(n) => count(p, c, *n, r),
+        Drawn::Group(v) => {
+            p.fill(r, r.h * 0.26, c.track);
+            let gap = (r.h * 0.07).max(1.5);
+            let s = (r.h - gap * 3.0) / 2.0;
+            for (i, d) in v.iter().take(4).enumerate() {
+                // Two stand next to each other in the middle.
+                let y = if v.len() < 3 { (r.h - s) / 2.0 } else { gap + (i / 2) as f32 * (s + gap) };
+                draw_sprite(p, c, d, rect(r.x + gap + (i % 2) as f32 * (s + gap), r.y + y, s, s));
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

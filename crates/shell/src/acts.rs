@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, menus, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -31,6 +31,13 @@ impl App {
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
+    }
+    /// Shown at once, long before Windows has an answer.
+    fn join_wifi(&mut self, ssid: String, password: Option<String>) {
+        let n = &mut self.st.net;
+        (n.going, n.failed, n.kept) = (Some((ssid.clone(), true)), None, None);
+        let _ = self.to.net.send(net::Cmd::Connect(ssid, password));
+        self.dirty |= topic::NET;
     }
     pub fn act(&mut self, a: Act, at: At) {
         match a {
@@ -78,6 +85,7 @@ impl App {
                 self.close(true)
             }
 
+            Act::App(id) | Act::NewWindow(id) if self.st.group(&id).is_some() => self.group_toggle(&id, at.monitor),
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
@@ -93,7 +101,10 @@ impl App {
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    smooth_core::groups::leave(&mut c.bar.groups, &id);
+                });
             }
             Act::StartPin(id, on) => {
                 let mut v = crate::views::start::pinned(&self.st);
@@ -336,11 +347,19 @@ impl App {
                     self.dirty |= topic::VIEW;
                 } else {
                     self.st.wifi_ask = None;
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
+                    self.join_wifi(ssid, None);
                 }
             }
             Act::Disconnect => {
-                let _ = self.to.net.send(net::Cmd::Disconnect);
+                let on = self.st.net.networks.iter().find(|w| w.connected).map(|w| w.ssid.clone());
+                if let Some(ssid) = on {
+                    self.st.net.going = Some((ssid.clone(), false));
+                    let _ = self.to.net.send(net::Cmd::Disconnect(ssid));
+                    self.dirty |= topic::NET;
+                }
+            }
+            Act::ForgetWifi(ssid) => {
+                let _ = self.to.net.send(net::Cmd::Forget(ssid));
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
@@ -524,15 +543,21 @@ impl App {
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
     }
-    fn launch(&mut self, id: String, admin: bool) {
+    pub fn launch(&mut self, id: String, admin: bool) {
         if !admin && self.st.our_tasks(&id) {
             return self.open(What::Tool(smooth_core::config::Tool::Tasks), None, None);
         }
         self.expect();
         self.close(false);
         self.starts(&id);
+        if !admin && self.on_its_way(&id) {
+            return;
+        }
+        let link = self.link.clone();
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            if !apps::launch(&id, admin) {
+                link.send(jobs::Msg::Launched(id));
+            }
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
@@ -567,6 +592,8 @@ impl App {
             if c == tray::Click::Right || self.shown.panel.is_none() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
+            self.tray_at = (at.monitor, at.x, at.y);
+            self.tray_say(menus::Cmd::Watch(tray::owner_pid(&t), c == tray::Click::Right));
             tray::click(&t, c, x, y, RECT { left, top, right, bottom });
         }
     }
@@ -641,7 +668,8 @@ impl App {
             }
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
+                    let password = self.st.draft(f).to_string();
+                    self.join_wifi(ssid, Some(password));
                 }
                 clear(self);
                 self.set_field(None);
@@ -685,7 +713,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Group => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.

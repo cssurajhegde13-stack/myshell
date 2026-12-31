@@ -154,6 +154,7 @@ impl App {
     }
     pub fn more_do(&mut self, d: Do) {
         match d {
+            Do::GroupLeave(_) | Do::GroupEnd(_) | Do::GroupName(_) | Do::GroupOpen(_) => self.group_do(d),
             Do::TasksPage(p) => {
                 let m = &mut self.st.more;
                 (m.page, m.ending, m.ending_part, m.open, m.typing) = (p, None, None, None, false);

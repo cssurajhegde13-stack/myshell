@@ -499,7 +499,7 @@ impl Overlay {
             // The deck has no glass, and what has glass cannot become it or come from it.
             if let (Some(s), Some(p)) = (&*slot, &want) {
                 // A menu somewhere else is another one: this one goes back to where it came from.
-                let elsewhere = matches!((&s.what, &p.what), (What::Menu(_), What::Menu(m)) if s.what != p.what && !matches!(m, Menu::Uninstall(_) | Menu::Under(..)));
+                let elsewhere = matches!((&s.what, &p.what), (What::Menu(_), What::Menu(m)) if s.what != p.what && !matches!(m, Menu::Uninstall(_) | Menu::WifiForget(_) | Menu::Under(..)));
                 if elsewhere {
                     let s = slot.take().unwrap();
                     s.fold(&cx)?;

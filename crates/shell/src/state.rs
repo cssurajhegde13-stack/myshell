@@ -54,6 +54,8 @@ pub enum What {
     Weather,
     /// The windows of one app.
     Windows(String),
+    /// The apps that share this place on the bar.
+    Group(u32),
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Menu(Menu),
@@ -78,6 +80,8 @@ pub enum Quick {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     App(String),
+    /// Several apps in one place.
+    Group(u32),
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
@@ -87,6 +91,12 @@ pub enum Menu {
     /// The languages to choose from.
     Language,
     Stash(u64),
+    /// A Wi-Fi network.
+    Wifi(String),
+    /// Asks first: the password is gone afterwards.
+    WifiForget(String),
+    /// A Bluetooth device.
+    Device(u128),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
     /// The one of Explorer with this number, see `State::called`.
@@ -164,6 +174,8 @@ pub enum Field {
     Program,
     /// Something to run.
     Launch,
+    /// What a group of apps is called.
+    Group,
 }
 /// The pages of the task manager.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -223,6 +235,12 @@ pub enum Claude {
 /// What the panels behind Win+Alt can do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
+    /// This app gets its own place on the bar again, or all of a group do.
+    GroupLeave(String),
+    GroupEnd(u32),
+    GroupName(u32),
+    /// Start what is not open yet.
+    GroupOpen(u32),
     /// Ask Claude or Codex this.
     AskThis(String),
     /// Search for this example.
@@ -427,6 +445,8 @@ pub enum Act {
     JoinHow(u128),
     Connect(String, bool),
     Disconnect,
+    /// Leave this network for good.
+    ForgetWifi(String),
     Output(String),
     Mixer,
     Mute,
@@ -733,6 +753,8 @@ pub struct State {
     pub kept: Option<Kept>,
     /// The screen on which the search field on the bar is in use.
     pub finding: Option<isize>,
+    /// The icon that will take in the one being dragged.
+    pub onto: Option<String>,
     /// The latest answers that were handed to a program, newest first, in case one did not go out.
     pub handed: Vec<Toast>,
     /// The one that is being read.
@@ -877,6 +899,7 @@ impl State {
             toast: None,
             kept: None,
             finding: None,
+            onto: None,
             handed: vec![],
             peek: None,
             glance: None,
@@ -1010,6 +1033,11 @@ impl State {
         }
         out
     }
+    /// How many of these messages belong to a button of the bar.
+    pub fn waiting_for(&self, waiting: &HashMap<String, usize>, key: &str) -> usize {
+        let of = |a: &String| waiting.get(a).copied().unwrap_or(0);
+        self.group(key).map_or_else(|| waiting.get(key).copied().unwrap_or(0), |g| g.apps.iter().map(of).sum())
+    }
     /// What pointing at the pill or an app lists: the messages, and after them the answers that were just given.
     pub fn listed(&self, app: Option<&str>) -> Vec<Toast> {
         let recent = |t: &&Toast| t.until > Instant::now() && app.is_none_or(|a| self.sender(&t.note) == a);
@@ -1028,6 +1056,10 @@ impl State {
         t
     }
     pub fn app_name(&self, id: &str) -> String {
+        if let Some(g) = self.group(id) {
+            let some: Vec<String> = g.apps.iter().take(3).map(|a| self.app_name(a)).collect();
+            return if g.name.is_empty() { format!("{}{}", some.join(", "), if g.apps.len() > 3 { "…" } else { "" }) } else { g.name.clone() };
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }
@@ -1050,8 +1082,20 @@ impl State {
         let b = &self.cfg.bar;
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
-    /// The app buttons of one screen.
+    pub fn group(&self, key: &str) -> Option<&smooth_core::groups::Group> {
+        smooth_core::groups::find(&self.cfg.bar.groups, key)
+    }
+    /// What is in a group on this screen, in its own order.
+    pub fn in_group(&self, key: &str, monitor: isize) -> Vec<Task> {
+        let Some(g) = self.group(key) else { return vec![] };
+        let all = self.singles_on(monitor);
+        g.apps.iter().filter_map(|a| all.iter().find(|t| t.id == *a).cloned()).collect()
+    }
+    /// The app buttons of one screen. Several apps may share one.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
+        smooth_core::groups::fold(self.singles_on(monitor), &self.cfg.bar.groups)
+    }
+    fn singles_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
@@ -1205,6 +1249,9 @@ impl State {
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
+        if let Some(g) = self.group(&t.id) {
+            return self.tasks.iter().filter(|x| g.apps.contains(&x.id)).any(|x| self.alert(x));
+        }
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
     /// The first event starting within the hour, own ones included.

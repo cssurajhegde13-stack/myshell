@@ -279,17 +279,31 @@ pub struct Bar {
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
+    /// Apps that share one place.
+    pub groups: Vec<crate::groups::Group>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Those that are not shown anywhere.
+    pub tray_hidden: Vec<String>,
 }
 
 impl Bar {
+    /// Put an icon out of sight, or show it again. One that is hidden is not pinned either.
+    pub fn toggle_tray_hidden(&mut self, key: &str) {
+        if self.tray_hidden.iter().any(|k| k == key) {
+            self.tray_hidden.retain(|k| k != key);
+        } else if !key.is_empty() {
+            self.tray_pins.retain(|k| k != key);
+            self.tray_hidden.push(key.to_owned());
+        }
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
         } else {
+            self.tray_hidden.retain(|k| k != key);
             self.tray_pins.push(key.to_owned());
             if !self.order.contains(&Island::Tray) {
                 let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
@@ -638,9 +652,11 @@ impl Default for Bar {
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
+            groups: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_hidden: vec![],
         }
     }
 }
@@ -769,6 +785,7 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        crate::groups::tidy(&mut self.bar.groups);
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.tools.cities.retain(|c| crate::zones::zone(c).is_some());
         self.tools.distractions.truncate(crate::focus::MOST);
@@ -814,6 +831,18 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn hidden_icons_are_not_pinned() {
+        let mut c = Config::default();
+        c.bar.toggle_tray_pin("a");
+        c.bar.toggle_tray_hidden("a");
+        c.bar.toggle_tray_hidden("");
+        assert!(c.bar.tray_pins.is_empty() && c.bar.tray_hidden == ["a"]);
+        c.bar.groups = vec![crate::groups::Group { id: 1, name: "Work".into(), apps: vec!["x".into(), "y".into()] }];
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.toggle_tray_pin("a");
+        assert!(c.bar.tray_pins == ["a"] && c.bar.tray_hidden.is_empty());
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");

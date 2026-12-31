@@ -408,6 +408,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "windows" => What::Windows("Notes".into()),
+        "group" | "group-named" | "group-menu" | "group-bar" | "group-onto" => {
+            let id = |i: usize| st.apps[i].id.clone();
+            let two = smooth_core::groups::Group { id: 2, name: String::new(), apps: vec![id(5), id(6)] };
+            let four = smooth_core::groups::Group { id: 1, name: if name == "group" { String::new() } else { "Work".into() }, apps: vec![id(1), id(2), id(3), id(4)] };
+            st.cfg.bar.groups = vec![four, two];
+            st.drafts.insert(Field::Group, TextBox::new(&st.cfg.bar.groups[0].name));
+            (st.code, st.shot) = (None, None);
+            match name {
+                "group-bar" => return Some(vec![]),
+                "group-onto" => {
+                    st.onto = Some(id(0));
+                    return Some(vec![]);
+                }
+                "group-menu" => What::Menu(Menu::Group(1)),
+                _ => What::Group(1),
+            }
+        }
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
@@ -429,7 +446,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             sketch(st, name == "sketch-hide");
             What::Sketch
         }
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-hidden" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -458,11 +475,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     return Some(vec![]);
                 }
                 "tray-quick" => What::Quick(Quick::Main),
+                "tray-hidden" => {
+                    let key = st.tray[1].pin_key.clone();
+                    st.cfg.bar.toggle_tray_hidden(&key);
+                    What::Quick(Quick::Tray)
+                }
                 _ => What::Quick(Quick::Tray),
             }
         }
-        "wifi" | "wifi-refreshing" => {
+        "wifi" | "wifi-refreshing" | "wifi-joining" => {
             st.net.scanning = name == "wifi-refreshing";
+            if name == "wifi-joining" {
+                (st.net.going, st.net.failed, st.wifi_ask) = (Some(("Harbour Guest".into(), true)), None, None);
+            }
             What::Quick(Quick::Wifi)
         }
         "bluetooth" => What::Quick(Quick::Bluetooth),
@@ -501,6 +526,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-tray" => {
+            st.called = Some(called_tray());
+            What::Menu(Menu::Shell(1))
+        }
         "menu-file" | "menu-desktop" | "menu-more" => {
             st.called = Some(called(name == "menu-desktop"));
             What::Menu(if name == "menu-more" { Menu::Under(1, crate::called::MORE) } else { Menu::Shell(1) })
@@ -519,6 +548,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-wifi" => What::Menu(Menu::Wifi("Lighthouse".into())),
+        "menu-wifi-forget" => What::Menu(Menu::WifiForget("Lighthouse".into())),
+        "menu-device" => What::Menu(Menu::Device(1)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
@@ -887,6 +919,20 @@ fn worked(name: &str) -> smooth_platform::works::Work {
     Work { window: 1, title: title.into(), jobs, front: name != "work-small", ..Default::default() }
 }
 
+/// What a background app could have sent.
+fn called_tray() -> crate::called::Called {
+    use smooth_core::entries::{Entry, Sheet};
+    let all = "Add a device|!Allow a device to connect|Show devices|-|*Start with Windows|>Send to|-|Open settings|-|Quit".split('|').enumerate();
+    let one = |(i, s): (usize, &str)| {
+        let (label, i) = (s.trim_start_matches(['>', '*', '!']).to_string(), i as u32 + 1);
+        match s.as_bytes()[0] {
+            b'-' => Entry::default(),
+            b'>' => Entry { sub: i as u64, label, ..Default::default() },
+            c => Entry { id: i, label, off: c == b'!', ticked: c == b'*', ..Default::default() },
+        }
+    };
+    crate::called::Called::tray(Sheet { turn: 1, all: all.map(one).collect(), ..Default::default() })
+}
 /// What Explorer could have sent.
 fn called(desktop: bool) -> crate::called::Called {
     use smooth_core::entries::{Entry, Icon, Sheet};
@@ -1137,7 +1183,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         bluetooth: Some(true),
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
         blocked: false,
+        going: None,
         failed: Some("Harbour Guest".into()),
+        kept: None,
         devices: vec![bt(1, "Headphones", true, Some(80)), bt(2, "Speaker", false, None), bt(3, "Earbuds", false, None), bt(4, "Keyboard", false, None)],
         joining: Some((2, true)),
         lost: Some(3),

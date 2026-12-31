@@ -40,9 +40,12 @@ pub enum Msg {
     Windows(os::wins::Change),
     Folders(os::pane::Event),
     Asked(os::asks::Event),
+    TrayMenu(os::menus::Event),
     Works(os::works::Event),
     Picks(os::picks::Event),
     Stats(os::stats::Stats, Option<(Vec<os::stats::Process>, os::stats::Whole)>),
+    /// This app could not be started.
+    Launched(String),
     /// Something that was typed has been started, or not.
     Ran(String, bool),
     Copied(Copied),

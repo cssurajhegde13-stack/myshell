@@ -17,6 +17,9 @@ const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
+/// The line with the name over the apps of a group.
+const NAME: f32 = 40.0;
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
@@ -33,6 +36,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             let wide = cols * 236.0 + 20.0;
             (if said > 0.0 { wide.max(super::reply::W) } else { wide }, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys + said).min(max))
+        }
+        What::Group(id) => {
+            let n = st.in_group(&format!("group:{id}"), ctx.monitor).len().max(1);
+            (n.clamp(3, 5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0 + NAME).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -69,6 +76,16 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let i = match w {
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
+        What::Group(id) => {
+            let area = ui.p.area();
+            let mut top = rect(12.0, 12.0, area.w - 24.0, NAME - 6.0);
+            ui.icon_button(top.cut_right(32.0), g::MORE, "What to do with this group", Act::Open(What::Menu(Menu::Group(*id))));
+            top.cut_right(4.0);
+            ui.field(top, Field::Group, "Name this group", None, 13.5);
+            let tasks = st.in_group(&format!("group:{id}"), ui.ctx.monitor);
+            let n = tasks.len().clamp(1, 5) as f32;
+            return buttons(ui, &tasks, rect((area.w - n * 84.0) / 2.0, 12.0 + NAME, 0.0, 0.0));
+        }
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
                 preview(ui, w, ui.p.area(), false, None);
@@ -155,26 +172,33 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
-            let waiting = st.waiting();
-            for (n, t) in rest.iter().enumerate() {
-                let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
-                let name = st.app_name(&t.id);
-                let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
-                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
-                match waiting.get(&t.id) {
-                    Some(k) if st.cfg.bar.counts => draw_sprite(ui.p, &c, &Drawn::Count(*k), over_icon(rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0))),
-                    Some(_) => ui.p.circle(r.cx() + 16.0, r.y + 14.0, 4.5, c.accent),
-                    None => {}
-                }
-                ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
-                if !t.windows.is_empty() {
-                    let col = if st.alert(t) { c.warn } else { c.accent };
-                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
-                }
-            }
+            buttons(ui, rest, rect(12.0, 12.0, 0.0, 0.0));
         }
         _ => {}
+    }
+}
+
+/// Apps with their names, five in a row.
+fn buttons(ui: &mut Ui, tasks: &[smooth_core::tasks::Task], at: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let waiting = st.waiting();
+    for (n, t) in tasks.iter().enumerate() {
+        let r = rect(at.x + (n % 5) as f32 * 84.0, at.y + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
+        let name = st.app_name(&t.id);
+        let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
+        s.alt = super::bar::app_menu(st, &t.id);
+        let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+        draw_sprite(ui.p, &c, &super::bar::app_face(st, &t.id, ui.ctx.monitor), icon);
+        match st.waiting_for(&waiting, &t.id) {
+            0 => {}
+            k if st.cfg.bar.counts => draw_sprite(ui.p, &c, &Drawn::Count(k), over_icon(icon)),
+            _ => ui.p.circle(r.cx() + 16.0, r.y + 14.0, 4.5, c.accent),
+        }
+        ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
+        if !t.windows.is_empty() {
+            let col = if st.alert(t) { c.warn } else { c.accent };
+            ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+        }
     }
 }
 

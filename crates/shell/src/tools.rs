@@ -446,6 +446,9 @@ impl App {
             return false;
         }
         let Some(Act::App(id)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|s| s.0.act.clone()) else { return false };
+        if self.st.group(&id).is_some() {
+            return false;
+        }
         self.turned += delta;
         let steps = self.turned / 60;
         if steps != 0 {

@@ -1,6 +1,7 @@
 //! Right-click on the desktop, on files and on folders. A library inside Explorer (`crates/pane/src/menu.rs`) asks for the
 //! entries and sends them here; this shows them, and tells it what was chosen.
 use crate::app::{App, Tick};
+use crate::jobs::Msg;
 use crate::overlay::{Panel, Slot};
 use crate::state::*;
 use crate::views::topic;
@@ -9,7 +10,7 @@ use smooth_compose::Bitmap;
 use smooth_core::entries::{self, Entry, Plan, Sheet};
 use smooth_core::{rect, Rect};
 use smooth_platform::pane::{self, Answer};
-use smooth_platform::wins;
+use smooth_platform::{keys, menus, wins};
 use std::rc::Rc;
 
 /// The menu with everything that is not in the first one. No menu of Windows has this number.
@@ -21,6 +22,8 @@ pub struct Called {
     pub turn: u32,
     pub view: isize,
     pub desktop: bool,
+    /// It belongs to a background app.
+    pub tray: bool,
     pub all: Vec<Row>,
     pub plan: Plan,
     /// Menus behind entries, as far as they were looked into.
@@ -36,7 +39,12 @@ fn rows(all: Vec<Entry>) -> Vec<Row> {
 }
 impl Called {
     pub fn new(s: Sheet, desktop: bool) -> Called {
-        Called { turn: s.turn, view: s.window as isize, desktop, plan: entries::arrange(&s), all: rows(s.all), under: vec![], path: vec![], done: false }
+        Called { turn: s.turn, view: s.window as isize, desktop, tray: false, plan: entries::arrange(&s), all: rows(s.all), under: vec![], path: vec![], done: false }
+    }
+    /// The menu of a background app: all its entries, in its own order.
+    pub fn tray(s: Sheet) -> Called {
+        let main = s.all.iter().enumerate().map(|(i, e)| (!e.line()).then_some(i)).collect();
+        Called { turn: s.turn, view: s.window as isize, desktop: false, tray: true, plan: Plan { main, ..Default::default() }, all: rows(s.all), under: vec![], path: vec![], done: false }
     }
     /// The entries of a menu that opens from this one; `None` for a line.
     pub fn behind(&self, sub: u64) -> Vec<Option<&Row>> {
@@ -68,12 +76,7 @@ impl App {
     pub fn called(&mut self, s: Sheet) {
         let (turn, view) = (s.turn, s.window as isize);
         if s.sub != 0 {
-            let Some((sub, row)) = self.wish.asked.take_if(|a| a.0 == s.sub) else { return };
-            if let Some(c) = self.st.called.as_mut().filter(|c| c.turn == turn && c.view == view && !c.done) {
-                c.told(s);
-                self.show_under(sub, row);
-            }
-            return;
+            return self.called_under(s);
         }
         let place = self.screens.iter().position(|o| {
             let m = &o.m;
@@ -83,10 +86,7 @@ impl App {
             return pane::answer(view, turn, Answer::Yours);
         };
         // Whoever has just clicked somewhere else is not to be sent back.
-        if let Some(c) = self.st.called.as_mut().filter(|c| !c.done) {
-            c.done = true;
-            pane::answer(c.view, c.turn, Answer::Close);
-        }
+        self.called_end();
         self.close(false);
         self.close_menu();
         let (x, y) = self.screens[n].desktop_point(s.at.0, s.at.1);
@@ -102,12 +102,88 @@ impl App {
             win::focus(self.screens[n].input);
         }
     }
+    fn called_under(&mut self, s: Sheet) {
+        let Some((sub, row)) = self.wish.asked.take_if(|a| a.0 == s.sub) else { return };
+        if let Some(c) = self.st.called.as_mut().filter(|c| c.turn == s.turn && c.view == s.window as isize && !c.done) {
+            c.told(s);
+            self.show_under(sub, row);
+        }
+    }
+    fn called_end(&mut self) {
+        if let Some(c) = self.st.called.as_mut().filter(|c| !c.done) {
+            c.done = true;
+            let (view, turn, tray) = (c.view, c.turn, c.tray);
+            self.reply(view, turn, tray, Answer::Close);
+        }
+    }
+    /// Tell whoever has the real menu.
+    fn reply(&self, view: isize, turn: u32, tray: bool, a: Answer) {
+        if !tray {
+            return pane::answer(view, turn, a);
+        }
+        self.tray_say(match a {
+            Answer::Close => menus::Cmd::Close(turn),
+            Answer::Do(id) => menus::Cmd::Do(turn, id),
+            Answer::Under(sub) => menus::Cmd::Under(turn, sub),
+            Answer::Yours => menus::Cmd::Back(turn),
+        });
+    }
+
+    /// The menus of background apps. The settings may be new.
+    pub fn menus(&mut self) {
+        let want = self.st.cfg.look.menus && !self.run.hands_off && !self.run.trial;
+        if want && self.to.menus.is_none() {
+            self.to.menus = Some(menus::start(self.link.post(Msg::TrayMenu)));
+        } else if !want && self.to.menus.take().is_some() {
+            menus::stop();
+        }
+    }
+    pub fn tray_say(&self, c: menus::Cmd) {
+        if let Some(to) = &self.to.menus {
+            let _ = to.send(c);
+        }
+    }
+    /// Is the menu of a background app shown here? Its own is open too, and has the keyboard.
+    pub fn tray_called(&self) -> bool {
+        self.shown.menu.is_some() && self.st.called.as_ref().is_some_and(|c| c.tray && !c.done)
+    }
+    pub fn tray_event(&mut self, e: menus::Event) {
+        let s = match e {
+            menus::Event::Open(s) if s.sub != 0 => return self.called_under(s),
+            menus::Event::Open(s) => s,
+            menus::Event::Gone(turn) => {
+                if let Some(c) = self.st.called.as_mut().filter(|c| c.tray && c.turn == turn && !c.done) {
+                    c.done = true;
+                    self.close_menu();
+                }
+                return;
+            }
+        };
+        let (turn, (monitor, x, y)) = (s.turn, self.tray_at);
+        if self.screen(monitor).is_none() {
+            return self.tray_say(menus::Cmd::Back(turn));
+        }
+        // The panel its icon is in stays.
+        self.called_end();
+        self.close_menu();
+        self.st.called = Some(Called::tray(s));
+        self.wish = Wish::default();
+        self.focus = None;
+        self.shown.tip = None;
+        self.shown.menu = Some(Panel { what: What::Menu(Menu::Shell(turn)), monitor, from: rect(x, y, 0.0, 0.0) });
+        self.dirty |= topic::VIEW;
+        self.aside();
+        keys::MENU.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.tray_say(menus::Cmd::Shown(turn));
+    }
+
     /// The menu is closed. What was not answered yet is over.
     pub fn called_over(&mut self) {
         self.shown.sub = None;
         self.wish = Wish::default();
         self.cancel(Tick::Under);
         self.called_say(Answer::Close);
+        keys::MENU.store(false, std::sync::atomic::Ordering::Relaxed);
         self.aside();
     }
     fn called_say(&mut self, a: Answer) {
@@ -115,10 +191,11 @@ impl App {
         let ours = self.screens.iter().any(|s| s.input == front);
         let Some(c) = self.st.called.as_mut().filter(|c| !c.done) else { return };
         c.done = true;
-        if ours && !self.run.hands_off {
-            pane::back_to(c.view);
+        let (view, turn, tray) = (c.view, c.turn, c.tray);
+        if ours && !tray && !self.run.hands_off {
+            pane::back_to(view);
         }
-        pane::answer(c.view, c.turn, a);
+        self.reply(view, turn, tray, a);
     }
     pub fn entry(&mut self, id: u32) {
         self.called_say(if id == 0 { Answer::Yours } else { Answer::Do(id) });
@@ -139,8 +216,9 @@ impl App {
         if c.knows(sub) {
             self.show_under(sub, row);
         } else {
-            pane::answer(c.view, c.turn, Answer::Under(sub));
+            let (view, turn, tray) = (c.view, c.turn, c.tray);
             self.wish.asked = Some((sub, row));
+            self.reply(view, turn, tray, Answer::Under(sub));
         }
     }
     fn show_under(&mut self, sub: u64, row: Rect) {

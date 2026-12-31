@@ -64,6 +64,8 @@ pub enum Tick {
     Take,
     /// Does something that nobody sees still have the keyboard?
     Void,
+    /// An icon has been held over another one for a while.
+    Join,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -167,6 +169,7 @@ pub struct Services {
     pub clips: Sender<()>,
     pub loader: Loader,
     pub asks: Option<Sender<os::asks::Cmd>>,
+    pub menus: Option<Sender<os::menus::Cmd>>,
     pub works: Option<Sender<os::works::Cmd>>,
     pub picks: Option<Sender<os::picks::Cmd>>,
 }
@@ -242,6 +245,8 @@ pub struct App {
     pub before: isize,
     active: bool,
     tray_menu: Option<TrayMenu>,
+    /// The icon that was clicked last: the screen, and where on it.
+    pub tray_at: (isize, f32, f32),
     passing: Option<Passing>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
@@ -265,6 +270,11 @@ pub struct App {
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
+    /// What was started and shows no window yet.
+    pub launched: Vec<(String, Instant)>,
+    /// The icon under the one being dragged, and where the pointer is.
+    pub joining: Option<String>,
+    pub dragged_to: f32,
     pub switch_all: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
@@ -359,6 +369,7 @@ impl App {
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
             asks: None,
+            menus: None,
             works: None,
             picks: None,
         };
@@ -400,6 +411,7 @@ impl App {
             passing: None,
             active: false,
             tray_menu: None,
+            tray_at: (0, 0.0, 0.0),
             covered: vec![],
             reached: vec![],
             revealed: None,
@@ -413,6 +425,9 @@ impl App {
             failed: 0,
             tray_click: None,
             starting: vec![],
+            launched: vec![],
+            joining: None,
+            dragged_to: 0.0,
             switch_all: vec![],
             pasting: None,
             flight: None,
@@ -763,6 +778,7 @@ impl App {
                 // A new Explorer has a new desktop.
                 self.folders();
                 self.asks();
+                self.menus();
                 self.works();
             }
             Tick::Hush => self.hush(false),
@@ -773,6 +789,7 @@ impl App {
             Tick::Under => self.under_tick(),
             Tick::Rolled => self.rolled(),
             Tick::Take => self.take_keyboard(),
+            Tick::Join => self.join_ready(),
             Tick::Void => {
                 // The list begins with whatever is in front of the others.
                 let to = self.st.wins.iter().find(|w| !w.minimized).map(|w| w.hwnd);
@@ -953,6 +970,7 @@ impl App {
                 // Whether apps are dark is not part of the look below.
                 self.folders();
                 self.asks();
+                self.menus();
                 self.works();
                 // SPI_SETCURSORS, and the size of the pointer.
                 if matches!(what, 0x57 | 0x2029) {
@@ -1088,8 +1106,13 @@ impl App {
     }
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
+        // An app in a group has no icon of its own, unless the others are not there.
+        let group = smooth_core::groups::of(&self.st.cfg.bar.groups, id).map(|g| g.key());
         for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
-            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
+            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| {
+                s.page.poke(cx, id, p)?;
+                group.iter().try_for_each(|g| s.page.poke(cx, g, p))
+            });
         }
     }
     /// The icon hops until the app has a new window, or it takes too long.
@@ -1233,6 +1256,7 @@ impl App {
             }
             Msg::Folders(e) => self.folders_event(e),
             Msg::Asked(e) => self.ask_event(e),
+            Msg::TrayMenu(e) => self.tray_event(e),
             Msg::Works(e) => self.work_event(e),
             Msg::Picks(e) => self.picks_event(e),
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
@@ -1282,6 +1306,7 @@ impl App {
                 }
                 self.dirty |= topic::STATS;
             }
+            Msg::Launched(id) => self.launched.retain(|l| l.0 != id),
             Msg::Ran(what, ok) => {
                 if !ok {
                     self.say(&format!("{what} did not start"), "Is the name right?");
@@ -1337,6 +1362,7 @@ impl App {
                         c.bar.pins = bar.or(c.bar.pins.take());
                     });
                 }
+                self.set(|c| smooth_core::groups::leave(&mut c.bar.groups, &id));
                 self.windows();
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH | topic::ICONS;
@@ -1527,6 +1553,7 @@ impl App {
     pub fn restyle(&mut self) {
         self.folders();
         self.asks();
+        self.menus();
         self.works();
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
@@ -1736,8 +1763,9 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        let groups: Vec<_> = st.cfg.bar.groups.iter().map(|g| smooth_core::groups::Group { apps: mend(&g.apps), ..g.clone() }).collect();
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.groups) = (bar, start, groups));
     }
 
     /// Read the list of windows and match them with apps.
@@ -1783,7 +1811,12 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.launched.retain(|l| !self.st.owner.values().any(|o| *o == l.0));
         self.activated();
+        // The group that is open has been dissolved.
+        if matches!(self.panel(), Some(What::Group(id)) if !self.st.cfg.bar.groups.iter().any(|g| g.id == *id)) {
+            self.close(true);
+        }
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id) && self.st.listed(Some(id)).is_empty()) {
             self.close(!self.soft);
@@ -1797,6 +1830,7 @@ impl App {
         self.tile_windows();
         self.folders();
         self.asks();
+        self.menus();
         self.works();
     }
 
@@ -1872,7 +1906,7 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().filter(|p| p.monitor == id).map(|p| matches!(p.what, What::Menu(Menu::Shell(_))));
+            let menu = self.shown.menu.as_ref().filter(|p| p.monitor == id).map(|p| matches!(p.what, What::Menu(Menu::Shell(_))) && !self.tray_called());
             // A screenshot preview can float above the pill while the other islands stay hidden, and so can a message.
             let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Peek | What::Unread));
             // Nor does the pill, while it is pointed at.
@@ -2028,7 +2062,7 @@ impl App {
             What::Quick(Quick::Call) => Island::Pill,
             What::Weather | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
-            What::Windows(_) => Island::Apps,
+            What::Windows(_) | What::Group(_) => Island::Apps,
             w => crate::overlay::panel_owner(&self.st, w).unwrap_or(Island::Pill),
         };
         let from = from.or_else(|| {
@@ -2154,6 +2188,10 @@ impl App {
             }
             What::Update if self.st.update.newer().is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Group(id) => {
+                let name = self.st.cfg.bar.groups.iter().find(|g| g.id == *id).map_or("", |g| &g.name);
+                self.st.drafts.insert(Field::Group, TextBox::new(name));
+            }
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2726,6 +2764,9 @@ impl App {
         self.folders_leave();
         if self.to.asks.take().is_some() {
             os::asks::stop();
+        }
+        if self.to.menus.take().is_some() {
+            os::menus::stop();
         }
         if self.to.works.take().is_some() {
             os::works::stop();
