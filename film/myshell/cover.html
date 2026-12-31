@@ -1,0 +1,19 @@
+<script type=module>
+import * as E from './engine.js';
+const q=new URLSearchParams(location.search),F=await import('./film.js'),post=(n,b,add)=>fetch('/save?name='+n+(add?'&add=1':''),{method:'POST',body:b});
+try{
+ const k=+(q.get('k')||1);E.start(k);await F.ready();
+ if(q.get('stills')){const ts=q.get('stills').split(',').map(Number),cols=+(q.get('cols')||4),w=+(q.get('w')||480),h=w*9/16,c=document.createElement('canvas');c.width=cols*w;c.height=Math.ceil(ts.length/cols)*h;const x=c.getContext('2d');x.imageSmoothingQuality='high';
+  for(let i=0;i<ts.length;i++){F.draw(ts[i]);x.drawImage(E.canvas,(i%cols)*w,(i/cols|0)*h,w,h);x.fillStyle='#ff0';x.font='13px Arial';if(!q.get('clean'))x.fillText(ts[i],(i%cols)*w+5,(i/cols|0)*h+14)}
+  await post(q.get('out'),await new Promise(r=>c.toBlob(r,q.get('type')||'image/png',+(q.get('q')||.9))));
+ }else{const a=+q.get('from'),b=+q.get('to'),fps=60;let looks=0;
+  // One film in several sizes at once: rate=big,small writes out0, out1 …
+  const films=(q.get('rate')||'12e6').split(',').map((rate,no,all)=>{const out=q.get('out')+(all.length>1?no:''),meta={sizes:[],keys:[]};let parts=[],bytes=0,desc,wait=Promise.resolve(),first=1;
+  const flush=()=>{const p=new Blob(parts);parts=[];bytes=0;const f=first;first=0;wait=wait.then(()=>post(out+'.h264',p,!f))};
+  const enc=new VideoEncoder({error:e=>console.error('FAIL '+e),output:(c,m)=>{if(m?.decoderConfig?.description&&!desc)desc=btoa(String.fromCharCode(...new Uint8Array(m.decoderConfig.description)));const u=new Uint8Array(c.byteLength);c.copyTo(u);parts.push(u);bytes+=u.length;meta.sizes.push(u.length);meta.keys.push(c.type=='key'?1:0);if(bytes>8e6)flush()}});
+  enc.configure({codec:'avc1.64002a',width:E.canvas.width,height:E.canvas.height,framerate:fps,bitrate:+rate,bitrateMode:'variable',latencyMode:'quality',hardwareAcceleration:'prefer-hardware',avc:{format:'avc'}});return{enc,done:async()=>{await enc.flush();flush();await wait;meta.desc=desc;meta.w=E.canvas.width;meta.h=E.canvas.height;meta.ms=(performance.now()-t0)/(b-a);meta.looks=looks/(b-a);await post(out+'.json',JSON.stringify(meta))}}});
+  const cov=q.get('cover')&&await createImageBitmap(await(await fetch(q.get('cover'))).blob());const t0=performance.now();for(let f=a;f<b;f++){looks+=F.draw(f/fps*F.SPEED);const v=new VideoFrame(cov&&f==a?cov:E.canvas,{timestamp:Math.round((f-a)*1e6/fps),duration:Math.round(1e6/fps)});for(const x of films)x.enc.encode(v,{keyFrame:(f-a)%120==0});v.close();while(films.some(x=>x.enc.encodeQueueSize>6))await new Promise(r=>setTimeout(r,1))}
+  for(const x of films)await x.done();
+ }
+}catch(e){console.error('FAIL '+e+' '+(e.stack||''))}
+</script>

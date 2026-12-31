@@ -25,6 +25,7 @@ export const PAL=Object.fromEntries(Object.entries({
 }).map(([k,v])=>[k,v.map(hx).flat()]));
 // Running colours: five that move, and one that waits at the foot of the picture.
 export const MESH=Object.fromEntries(Object.entries({
+ grey:['#3b3e46','#4b4f58','#2f3239','#555a64','#41454e','#26282e'],
  night:['#1a0f4a','#0d1c5c','#2a1070','#0a2a66','#3d1468','#070720'],
  candy:['#ff2f7d','#ff7a35','#c02bff','#ff4a63','#ff9a2e','#8a1fd8'],
  ocean:['#0091ff','#1f4dff','#00c2c7','#5a46ff','#00a3e8','#0a2fb8'],

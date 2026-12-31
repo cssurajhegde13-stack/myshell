@@ -4,9 +4,9 @@ try{const v=document.createElement('video');v.muted=true;v.preload='auto';v.src=
  const ts=q.get('t').split(',').map(Number),cols=8,w=240,h=135,c=document.createElement('canvas');c.width=cols*w;c.height=Math.ceil(ts.length/cols)*h;const x=c.getContext('2d');
  for(let i=0;i<ts.length;i++){v.currentTime=ts[i]+.004;await new Promise(r=>v.onseeked=r);x.drawImage(v,i%cols*w,(i/cols|0)*h,w,h);x.fillStyle='#ff0';x.font='12px Arial';x.fillText(ts[i],i%cols*w+4,(i/cols|0)*h+13)}
  await post(q.get('out')+'.png',await new Promise(r=>c.toBlob(r)));
- const a=new OfflineAudioContext(2,48000*93,48000),get=async u=>(await a.decodeAudioData(await(await fetch(u)).arrayBuffer()));const A=await get(q.get('v')),B=await get('music.wav');const x1=A.getChannelData(0),x2=B.getChannelData(0);
+ const a=new OfflineAudioContext(2,48000*72,48000),get=async u=>(await a.decodeAudioData(await(await fetch(u)).arrayBuffer()));const A=await get(q.get('v')),B=await get('music.wav');const x1=A.getChannelData(0),x2=B.getChannelData(0);
  const lag=(at)=>{let best=-1,bl=0;for(let l=-2400;l<=2400;l+=2){let s=0,p=0,o=0;for(let i=0;i<24000;i+=3){const p1=x1[at+i+l]||0,p2=x2[at+i];s+=p1*p2;p+=p1*p1;o+=p2*p2}const k=s/Math.sqrt(p*o+1e-9);if(k>best){best=k;bl=l}}return (bl/48).toFixed(2)+' ms (like '+best.toFixed(3)+')'};
  let pk=0;for(const s of x1)pk=Math.max(pk,Math.abs(s));
- await post(q.get('out')+'.txt',`video ${v.videoWidth}x${v.videoHeight} ${v.duration.toFixed(2)} s, sound ${A.duration.toFixed(2)} s ${A.numberOfChannels} ch, peak ${(20*Math.log10(pk)).toFixed(2)} dB, against music.wav: ${[3.4,30,62.5,88].map(s=>lag(s*48000|0)).join('; ')}`);
+ await post(q.get('out')+'.txt',`video ${v.videoWidth}x${v.videoHeight} ${v.duration.toFixed(2)} s, sound ${A.duration.toFixed(2)} s ${A.numberOfChannels} ch, peak ${(20*Math.log10(pk)).toFixed(2)} dB, against music.wav: ${[3,14,28,39,58,64].map(s=>lag(s*48000|0)).join('; ')}`);
 }catch(e){console.error('FAIL '+e)}
 </script>

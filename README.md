@@ -5,7 +5,7 @@
 <p align="center">
 <a href="https://github.com/cssurajhegde13-stack/myshell/releases/latest/download/MyShell.zip"><b>Download</b></a> ·
 <a href="https://cssurajhegde13-stack.github.io/myshell/">Website</a> ·
-<a href="https://cssurajhegde13-stack.github.io/myshell/#film">Film (92 seconds)</a> ·
+<a href="https://cssurajhegde13-stack.github.io/myshell/#film">Film (70 seconds)</a> ·
 <a href="https://github.com/cssurajhegde13-stack/myshell/releases">Releases</a>
 </p>
 

@@ -1,5 +1,6 @@
 import {WALL,PAL,MESH} from './wall.js';
 export const W=1920,H=1080;
+export const clock={now:0,clicks:[]};
 export const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), mix=(a,b,t)=>a+(b-a)*t, ss=(a,b,x)=>{x=clamp((x-a)/(b-a));return x*x*(3-2*x)};
 // The springs of the program: how far something has come after t seconds.
 export function sp(t,w=18,z=.8){if(t<=0)return 0;if(z>=1)return 1-Math.exp(-w*t)*(1+w*t);const d=w*Math.sqrt(1-z*z);return 1-Math.exp(-z*w*t)*(Math.cos(d*t)+z*w/d*Math.sin(d*t))}

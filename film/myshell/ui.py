@@ -13,6 +13,8 @@ J={
  'more':(2,['settings-look','settings-general','settings-tools','settings-bar','sketch','clips','widget-ai','unread','peek','glance','find','find-question']),
  'menus':(3,['menu-file','menu-more','menu-desktop','menu','ask','ask-file','work','work-two','picks']),
  'bars':(3,['bar-unread','bar-news','bar-kept','bar-card']),
+ 'new':(3,['group','group-named','group-menu','menu-wifi','menu-device','wifi','wifi-joining','bluetooth','menu-tray','tray-quick','tray-hidden','update','updated','tool-tasks-open','tool-tasks']),
+ 'newbar':(4,['bar','group-bar','group-onto','tray-bar']),
  'reply':(2,['reply']+typed('reply','Yes, see you at noon!')),
 }
 for i,q in enumerate(Q): J[f'find{i}']=(2,typed('find',q)); J[f'ask{i}']=(3,['find-bar: ']+typed('find-bar',q))

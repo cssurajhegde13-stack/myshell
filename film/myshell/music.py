@@ -2,7 +2,7 @@
 # Times are those of film.js and times.json: 120 beats a minute, so a beat is half a second and a bar two. It gets loud and quiet with the pictures.
 # Keys and clicks have a mixing channel of their own, and the music steps back a little for them, so they are always clear.
 import numpy as np, wave, json, time
-SR=48000; SP=1.; L=93.; END=92; TM=json.load(open('times.json')); N=int(SR*L); rng=np.random.default_rng(11); T=2*np.pi; T0=time.time()
+SR=48000; SP=1.; L=73.; END=70.5; TM=json.load(open('times.json')); N=int(SR*L); rng=np.random.default_rng(11); T=2*np.pi; T0=time.time()
 st={k:np.zeros((N,2)) for k in 'pad saw arp gtr pno lead sub bass kick drum hat fx sfx'.split()}
 hz=lambda n:440*2**((n-69)/12); tt=lambda d:np.arange(int(d*SR))/SR
 def put(bus,x,t,g=1.,pan=0.,late=0.):
@@ -131,90 +131,74 @@ def bells(t,ns,step=.0625,g=.2): [put('arp',glassy(n),t+i*step,g*(1-.04*i),.6*np
 def roll(a,b,g=.05,n=None): n=n or int(round((b-a)*16)); [put('drum',SN,a+i*(b-a)/n,g*(.3+1.5*i/n)) for i in range(n)]
 def shake(a,b,g=.1): [put('hat',SH,a+i*S16,g*[1,.45,.75,.5][i%4],-.35,.01*(i%2)) for i in range(int(round((b-a)/S16)))]
 def low(c,t,d,g=.8,mid=.4): sub(C[c][0],t,d,g,mid)
-# 0  Somebody types a sentence in the dark: the keys are the music, and one chord waits behind them
-put('pad',chord((57,64,69),3.3,'pad'),.1,.32); [put('pno',piano(n,.4,4.),t,g) for t,n,g in((.5,73,.42),(.5,57,.30),(1.5,76,.36),(2.5,80,.40),(2.5,64,.26))]; put('drum',SNAP,3.,.22); rise(3.52,4.,.16); back(4,.20,.45)
-# 4  Colour runs over the screen, the name falls into place
-boom(4,.6); crash(4,.20); kick(4); put('pad',chord((57,62,66,69,76),1.95,'pad'),4,1.); low('D',4,1.3,.8,.3); [put('pno',piano(n,.85,4.),4,.42) for n in(50,57,62,66,69,74)]
-bells(4.35,(81,85,88,93),.07,.26); [put('pno',piano(n,.95,3.),4.75,.46) for n in(76,81,85)]; back2(4.75,.6); shake(5,6,.10); groove(6,'E',2); bells(6,(80,83,88),.125,.14)
-# 8  Built on Smooth: warm, and slower
-crash(8,.08); boom(8,.3)
-for t,c,d in((8,'Fm',1.),(9,'D',1.),(10,'A',.95)): put('pad',chord(C[c][1],d,'pad'),t,.9); low(c,t,d*.9,.7,.2); [put('pno',piano(n,.65,3.),t,.34,late=.02*i) for i,n in enumerate(C[c][1])]
-for t,n in((8.25,81),(8.75,80),(9,78),(9.5,76),(10,78),(10.25,81),(10.5,85)): put('pno',piano(n,.75,3.),t,.5)
-for t in(8.5,9.5,10.5): put('drum',SNAP,t,.42)
-shake(9,11,.09); kick(10,.7); kick(10.25,.8); rise(10.2,11,.08); roll(10.5,11,.06,6)
-# 11  One bar. One pill.
-word(11,'D',81,.9); shake(11,13,.14); kick(11.5,.7); [put('gtr',guitar(n),11.25+i*.125,.26,-.4+.8*(i%2)) for i,n in enumerate((74,78,81,78,74))]
-word(12,'E',83,.95); kick(12.5,.7); [put('gtr',guitar(n),12.25+i*.125,.26,-.4+.8*(i%2)) for i,n in enumerate((76,80,83,80))]; roll(12.5,13,.08); back(13,.22,.6)
-# 13  Eight things a pill can be: a step higher with each
-crash(13,.18); boom(13,.35)
-for i,c in enumerate(('A','E','Fm')): groove(13+2*i,c,3,fill=i==2)
-for i,(a,b) in enumerate(((73,81),(76,83),(76,80),(78,83),(80,85),(81,85),(83,88),(85,90))):
-    u=13+i*.75; [put('pno',piano(n,.95,1.8),u+j*S16*2,.5) for j,n in enumerate((a,b,a+12 if a+12<94 else b))]; put('arp',pluck(a,1.),u,.30,-.3); put('arp',pluck(b,1.),u+.25,.24,.3); put('arp',pluck(b,.6),u+.5,.14)
-# 19  Click. Home.
-word(19,'D',81,1.,.14); boom(19.5,.45); crash(19.5,.12); put('pad',chord(C['D'][1]+(76,),1.4,'pad'),19.5,.9); low('D',19.5,1.2,.8,.5); bells(19.55,(69,74,76,78,81,86),.05,.18); shake(20,21,.12); kick(20,.8); back2(20.25,.6); kick(20.625,.7); roll(20.5,21,.07); rise(20,21,.08)
-# 21  Seven tools, one a second
-HOOKS=((73,76,81),(71,76,80),(73,78,81),(74,78,81),(76,81,85),(76,80,83),(78,81,86))
-crash(21,.16)
-for i,c in enumerate(('A','E','Fm','D','A','E','D')):
-    u=21+i; root,ns=C[c]; kick(u); kick(u+.625,.7); back2(u+.5,.9); low(c,u,.34,.9,.9); low(c,u+.375,.18,.8,.7); low(c,u+.625,.25,.85,.9); put('saw',chord(tuple(ns)+(ns[1]+12,),.14,'stab'),u,.72); put('saw',chord(tuple(ns)+(ns[1]+12,),.10,'stab'),u+.375,.5); put('pad',chord(ns,1.,'pad'),u,.35); shake(u,u+1,.22)
-    [put('hat',HH[j],u+.125+j*.25,.20,.25) for j in range(4)]; [put('pno',piano(n,.95,1.6),u+q*S16,.5) for q,n in zip((0,3,6),HOOKS[i])]; put('arp',pluck(HOOKS[i][0],1.),u,.24)
-# 28  A message. Answered.
-word(28,'Fm',78,1.,.2); word(28.8,'D',81,1.,.2); back(29.25,.10,.3)
-# 29.25  The reply: soft, or the keys could not be heard
-put('pad',chord(C['D'][1],1.75,'pad'),29.25,.7); put('pad',chord(C['A'][1],2.,'pad'),31,.65); put('pad',chord(C['E'][1],.9,'pad'),33.,.6); low('D',29.3,1.2,.55,.1); low('A',31,1.4,.55,.1); low('E',33,.7,.6,.2)
-bells(29.6,(88,93),.09,.34); [put('gtr',guitar(n,0),29.5+i*.25,.16,.5*(-1)**i) for i,n in enumerate((69,74,78,74,69,74,73,69,64,69,73,69,64,68))]; [put('drum',SNAP,t,.26) for t in(30,31,32,33)]; [kick(t,.45) for t in(29.5,30.5,31.5,32.5)]
-rise(33.24,34,.13); [put('arp',pluck(n,.9),33.25+i*.0625,.16+.01*i,-.8+.15*i) for i,n in enumerate((69,71,73,76,78,81,83,85,88,90,93))]
-# 34  Sent.
-crash(34,.2); boom(34,.4); word(34,'A',85,1.,.3); put('pad',chord(C['A'][1],.95,'pad'),34,.6); bells(34,(81,85,88,93,97,100),.06,.24); kick(34.5,.8); back2(34.5,.7); shake(34,35,.16); roll(34.75,35,.08,4)
-# 35  Ask it anything.
-word(35,'Fm',78,.95); word(35.25,'E',83,.95); low('D',35.5,.3,.8); back(36,.12,.4)
-# 36  A question, and its answer lands on the beat
-for a,z,c,k,top in((36,37.4,'D','Fm',85),(38.25,39.6,'E','A',85),(40.2,42.35,'Fm','D',86)):
-    put('pad',chord(C[c][1],z-a,'pad'),a,.5); n=int((z-a)/.25)
-    for i in range(n): put('gtr',guitar(C[c][1][(0,2,4,3)[i%4]]+12),a+i*.25,.20,.4*(-1)**i)
-    [kick(a+i*.5,.55) for i in range(int((z-a)/.5+.2))]; low(c,a,.4,.7,.2); low(c,a+.75,.3,.7,.2); shake(a,z-.15,.09); back(z,.17,.35)
-    crash(z,.13); boom(z,.4); word(z,k,top,1.05,.3); put('pad',chord(C[k][1],.75,'pad'),z,.7); bells(z,[top-12,top-9 if top!=86 else top-8,top-5,top],.07,.24)
-kick(38.,.7); back2(37.9,.4); back2(40,.4); kick(42.85,.8)
-# 43  Every word, in time.
-for i,(c,n) in enumerate((('Fm',78),('D',81),('A',85),('E',88))): word(43+i*.5,c,n,.9+.06*i,.26); tom(43.25+i*.5,(165,196,220,247)[i],.36); tom(43.375+i*.5,(165,196,220,247)[i],.24); shake(43+i*.5,43.5+i*.5,.16)
-back(45,.18,.5)
-# 45  A song that does not exist, sung by nobody
-crash(45,.13); boom(45,.4)
-for i,c in enumerate(('A','E','Fm','D')):
-    root,ns=C[c]; u=45+2*i; e=16 if i<3 else 8; put('pad',chord(ns,e*S16,'pad'),u,.9); groove(u,c,2,0,e)
+# 0  Grey: muffled, as if from the next room
+put('pad',chord((57,61,64),1.8,'pad'),0,.5); [put('pno',piano(n,.35,2.),t,.34) for t,n in((0,69),(.5,68),(1.,69),(1.5,68))]; rise(1.1,1.93,.12); back(2,.24,.6)
+# 2  One click, and there is colour
+boom(2,.7); crash(2,.26); groove(2,'A',3); hook(2,0,.95); bells(2.02,(81,85,88,93,97),.05,.24); groove(4,'E',3); hook(4,1,.95); bells(4.02,(80,83,88,92),.07,.24); crash(4,.12); roll(5.5,6,.08); back(6,.16,.4)
+# 6  One pill
+word(6,'D',81,1.); shake(6,7,.14); kick(6.5,.7); [put('gtr',guitar(n),6.25+i*.125,.26,-.4+.8*(i%2)) for i,n in enumerate((74,78,81,85))]; roll(6.5,7,.08); back(7,.2,.5)
+# 7  Eight things a pill can be, each a step higher
+crash(7,.18); boom(7,.35); groove(7,'A',3); groove(9,'Fm',3,fill=True)
+for i,(a,b) in enumerate(((73,81),(76,83),(76,81),(80,85),(78,85),(81,85),(83,88),(85,90))):
+    u=7+i*.5; [put('pno',piano(n,.95,1.6),u+j*S16,.48) for j,n in enumerate((a,b))]; put('arp',pluck(a,1.),u,.30,-.3); put('arp',pluck(b,1.),u+.25,.22,.3)
+# 11  Everything at hand
+word(11,'D',81,1.,.14); boom(11.5,.45); crash(11.5,.14); put('pad',chord(C['D'][1]+(76,),1.4,'pad'),11.5,.9); low('D',11.5,1.2,.8,.5); bells(11.55,(69,74,76,78,81,86),.05,.18); shake(12,13,.12); kick(12,.8); back2(12.25,.6); kick(12.625,.7); roll(12.5,13,.07); rise(12,13,.08)
+# 13  Groups: a chord when the icons meet
+crash(13,.18); boom(13,.45); groove(13,'A',3); hook(13,0,.85); groove(15,'E',3); hook(15,1,.85)
+for t,n in((14.,85),(14.5,88),(14.75,93)): put('arp',glassy(n),t,.34)
+bells(15.52,(76,80,83,88,92),.05,.22); back(17,.12,.4)
+# 17  The reply: soft, or the keys could not be heard
+for t,c,d in((17,'D',2.),(19,'A',2.),(21,'E',.9)): put('pad',chord(C[c][1],d,'pad'),t,.7); low(c,t,min(1.3,d*.8),.55,.1)
+bells(17.5,(88,93),.09,.34); [put('gtr',guitar(n,0),17.25+i*.25,.16,.5*(-1)**i) for i,n in enumerate((69,74,78,74,69,74,73,69,64,69,73,69,64,68,71))]
+[put('drum',SNAP,t,.26) for t in(17.5,18.5,19.5,20.5)]; [kick(t,.45) for t in(17,18,19,20)]
+rise(21.2,22,.13); [put('arp',pluck(n,.9),21.2+i*.0625,.16+.01*i,-.8+.15*i) for i,n in enumerate((69,71,73,76,78,81,83,85,88,90,93))]
+# 22  A question, and its answer lands with a chord
+for a,z,e,c,k,top in((22,23.4,24.5,'D','Fm',85),(24.5,25.75,27,'E','D',86)):
+    crash(a,.14); word(a,c,top-5,.85,.18); put('pad',chord(C[c][1],z-a,'pad'),a,.5); n=int((z-a)/.25)
+    for i in range(1,n): put('gtr',guitar(C[c][1][(0,2,4,3)[i%4]]+12),a+i*.25,.20,.4*(-1)**i)
+    [kick(a+i*.5,.55) for i in range(1,int((z-a)/.5+.2))]; low(c,a+.75,.3,.7,.2); shake(a,z-.15,.09); back(z,.17,.35)
+    crash(z,.15); boom(z,.4); word(z,k,top,1.05,.3); put('pad',chord(C[k][1],e-z-.05,'pad'),z,.7); bells(z,[top-12,top-9 if top!=86 else top-8,top-5,top],.07,.24)
+kick(24,.7); back2(24.25,.5); kick(26.25,.7); back2(26.5,.5); roll(26.5,27,.06); back(27,.16,.4)
+# 27  A song that does not exist, sung by nobody
+crash(27,.13); boom(27,.4)
+for i,c in enumerate(('A','E','Fm')):
+    root,ns=C[c]; u=27+2*i; e=16 if i<2 else 8; put('pad',chord(ns,e*S16,'pad'),u,.9); groove(u,c,2,0,e)
     for q in range(e): put('gtr',guitar(ns[(0,2,4,3,1,3,2,4)[q%8]]+12*(q%8==6),0),u+q*S16,.22*rng.uniform(.8,1.05),-.5 if q%2 else .4,.008*(q%2))
     [put('pno',piano(q,.5,2.4),u,.28,late=.012*j) for j,q in enumerate(ns)]
-SING=[(46.6,(76,81,80,76,78,80)),(48.1,(80,83,81,80,78)),(49.6,(78,81,85,83,81,80,78)),(51.1,(81,80,78,76,74,73))]
-put('lead',line([(t-46.6+i*1.2/len(ns),n,1.2/len(ns)*(.95 if i<len(ns)-1 else 1.15)) for t,ns in SING for i,n in enumerate(ns)],'voice',76),46.6,.46)
-# 52  Glass: no drums at all, and air
-boom(52,.3)
-for t,ns,r,d in((52,(57,62,66,69,73),38,2.4),(54.25,(56,61,64,68,71),37,2.4),(56.5,(54,59,62,69,73),35,2.4)): put('pad',chord(ns,d,'pad'),t,1.); put('sub',subbass(r,d),t,.55)
-for i,n in enumerate((85,90,93,97,93,90,85,88,92,95,92,88,85,83,86,90,93,97,93,90,86,90,85,81,86,90,93)): put('arp',glassy(n),52+i*.25,.28*(.7+.3*(i%3==0)),.7*np.sin(i*1.9))
-for o,n in((.0,81),(1.25,85),(2.25,80),(3.25,76),(4.5,78),(5.25,81),(6,76)): put('pno',piano(n,.55,4.),52+o,.50)
-back(59,.14,.9)
-# 59  And now, everywhere.
-word(59,'D',81,1.,.18); word(59.5,'E',83,1.05,.24); roll(59.5,60,.10); back(60,.2,.4)
-# 60  Windows itself
-crash(60,.2); boom(60,.4)
-for i,(c,e) in enumerate((('A',16),('E',16),('Fm',16))): groove(60+2*i,c,3,0,e); hook(60+2*i,i,.75,0,0,e)
-put('pad',chord(C['D'][1],1.3,'pad'),66,.9); low('D',66,.6,.8,.5); kick(66); [put('pno',piano(n,.95,2.),t,.55) for t,n in((66,78),(66.35,81),(66.62,83),(66.88,86))]; shake(66,67.2,.16); kick(66.5,.8); rise(66.2,67.25,.10); roll(66.75,67.25,.08); word(67.25,'D',86,1.05,.12)
-# 68  Windows fly, one to every beat
-crash(68,.22); boom(68,.5)
-for i,(c,e) in enumerate((('Fm',16),('D',12),('A',16),('E',12))):
-    u=(68,70,71.5,73.5)[i]; groove(u,c,4,0,e); hook(u,i,1.,0,0,e)
-for i,n in enumerate((78,81,85,88,90,88)): t=(68.02,68.5,69,69.5,70,70.5)[i]; put('arp',pluck(n,1.),t,.36,-.6+.24*i)
-for t,c,n in((71.5,'A',85),(72.5,'A',88),(73.5,'E',88)): word(t,c,n,.8,.25)
-roll(74.5,75,.12); rise(74,75,.09)
-# 75  Everything at once
-crash(75,.24); boom(75,.55)
-for i,(c,e) in enumerate((('A',16),('E',16),('Fm',16),('D',8))):
-    u=75+2*i; groove(u,c,4,0,e); hook(u,i,1.,0,0,e); hook(u,i,.42,12,0,e); put('lead',line([(q*S16,n,.17) for q,n in HOOK[i%2] if q<e],'saw',73),u,.30)
-for i,n in enumerate((69,71,73,76,78,81,83,85,88,90,93,95,97,100,102)): put('arp',pluck(n,1.),75+i*.25,.20,.8*np.sin(i*2.1))
-roll(81.25,82,.14); rise(80.6,82,.12); back(82,.22,.8)
-# 82  The name again, a thank-you, and room to breathe
-boom(82,.65); crash(82,.24); kick(82); put('pad',chord((50,57,62,66,69,76),4.1,'pad'),82,1.05); put('pad',chord((49,56,61,64,69),2.,'pad'),86,.8); put('pad',chord((45,57,61,64,69),3.,'pad'),88,.8); put('sub',subbass(38,3.4),82,.75); put('sub',subbass(37,1.8),86,.5); put('sub',subbass(33,2.6),88,.55); [put('pno',piano(n,.9,5.),82,.46) for n in(50,57,62,66,69,74)]; bells(82.05,(81,85,88,93),.07,.24)
-for t,n in((84,78),(84.5,81),(85,85),(86,83),(86.5,80),(87.5,76),(88,81)): put('pno',piano(n,.65,4.),t,.56); put('pno',piano(n-12,.45,4.),t,.30)
-[put('drum',SNAP,t,.24) for t in(84,84.5,85)]; bells(88,(88,93,97),.12,.16)
+SING=[(28.6,(76,81,80,76,78,80),6),(30.1,(80,83,81,80,78),5),(31.6,(78,81),7)]
+put('lead',line([(t-28.6+i*1.2/m,n,1.2/m*(.95 if i<len(ns)-1 else 1.15)) for t,ns,m in SING for i,n in enumerate(ns)],'voice',76),28.6,.46)
+back(32,.18,.5)
+# 32  Menus: up a step
+crash(32,.18); boom(32,.35); groove(32,'Fm',3); hook(32,0,.9); groove(34,'D',3,fill=True); hook(34,1,.9); bells(32.52,(78,81,85),.05,.2); bells(34.52,(81,86,90),.05,.2); bells(35.25,(86,90,93),.05,.22); rise(35.2,36,.09)
+# 36  The task manager
+crash(36,.24); boom(36,.55); groove(36,'A',4); hook(36,0,1.); hook(36,0,.4,12); groove(38,'E',4); hook(38,1,1.)
+put('lead',line([(q*S16,n,.17) for q,n in HOOK[0]],'saw',73),36,.26); bells(39.,(88,92,95,100),.05,.26); roll(39.5,39.95,.09); rise(39,39.95,.10)
+# 40  Glass: no drums at all, and air
+boom(40,.4)
+for t,ns,r in((40,(57,62,66,69,73),38),(42,(54,59,62,69,73),35)): put('pad',chord(ns,1.95,'pad'),t,1.); put('sub',subbass(r,1.9),t,.55)
+for i,n in enumerate((85,90,93,97,93,90,85,88,90,86,90,93,97,93,90)): put('arp',glassy(n),40+i*.25,.28*(.7+.3*(i%3==0)),.7*np.sin(i*1.9))
+for t,n in((40,81),(41.25,85),(42,78),(43,81)): put('pno',piano(n,.55,4.),t,.50)
+back(44,.2,.9); rise(43,43.95,.08)
+# 44  Windows itself
+crash(44,.22); boom(44,.5); groove(44,'A',3); hook(44,0,.85); groove(46,'E',3); hook(46,1,.85); crash(46,.10)
+put('pad',chord(C['D'][1],.95,'pad'),48,.9); low('D',48,.4,.8,.5); kick(48); [put('pno',piano(n,.95,2.),t,.55) for t,n in((48,81),(48.25,85))]; shake(48,48.9,.16); rise(47.8,48.45,.10); word(48.5,'D',86,1.05,.2); roll(48.625,49,.10); back(49,.18,.3)
+# 49  Windows fly, one to every beat
+crash(49,.22); boom(49,.5)
+for i,(c,e) in enumerate((('Fm',16),('D',12),('A',16),('E',12))): u=(49,51,52.5,54.5)[i]; groove(u,c,4,0,e); hook(u,i,1.,0,0,e)
+for i,n in enumerate((78,81,85,88,90,88)): t=(49.02,49.5,50,50.5,51,51.5)[i]; put('arp',pluck(n,1.),t,.36,-.6+.24*i)
+for t,c,n in((52.5,'A',85),(53.5,'A',88),(54.5,'E',88)): word(t,c,n,.8,.25)
+roll(55.5,56,.12); rise(55,56,.09)
+# 56  Everything at once
+crash(56,.24); boom(56,.55)
+for i,(c,e) in enumerate((('A',16),('E',16),('Fm',8))): u=56+2*i; groove(u,c,4,0,e); hook(u,i,1.,0,0,e); hook(u,i,.42,12,0,e); put('lead',line([(q*S16,n,.17) for q,n in HOOK[i%2] if q<e],'saw',73),u,.30)
+for i,n in enumerate((69,71,73,76,78,81,83,85,88,90,93,95,97,100,102)): put('arp',pluck(n,1.),56+i*.25,.20,.8*np.sin(i*2.1))
+roll(60.5,61,.12); rise(60,61,.10); back(61,.18,.5)
+# 61  One click
+word(61,'Fm',78,1.,.2); word(61.25,'Fm',81,.8,.16); shake(61,62,.16); kick(61.625,.7); word(62,'D',86,1.05,.3); bells(62.02,(81,86,90,93,98),.05,.24); shake(62,62.85,.16); kick(62.5,.8); back2(62.5,.7); roll(62.5,62.86,.08); rise(62.1,62.95,.10); back(63,.2,.6)
+# 63  The name, and room to breathe
+boom(63,.65); crash(63,.24); kick(63); put('pad',chord((50,57,62,66,69,76),3.,'pad'),63,1.05); put('pad',chord((49,56,61,64,69),1.,'pad'),66,.8); put('pad',chord((45,57,61,64,69),3.2,'pad'),67,.8); put('sub',subbass(38,2.8),63,.75); put('sub',subbass(37,.95),66,.5); put('sub',subbass(33,2.8),67,.55); [put('pno',piano(n,.9,5.),63,.46) for n in(50,57,62,66,69,74)]; bells(63.05,(81,85,88,93),.07,.24)
+for t,n in((64,81),(64.5,85),(65,78),(65.25,80),(65.5,81),(66,83),(66.5,80),(67,76),(67.5,81)): put('pno',piano(n,.65,4.),t,.56); put('pno',piano(n-12,.45,4.),t,.30)
+[put('drum',SNAP,t,.24) for t in(64,65,65.5,66)]; bells(67,(88,93,97),.12,.16)
 # ---------- Keys and clicks: soft, round, and close to the ear
 Q=np.random.default_rng(3)
 def key(t,g=1.,f=1.,big=0.):   # the finger lands, the key meets the bottom, and a little later it comes up again
@@ -229,25 +213,24 @@ def mouse(t,g=1.,f=1.):
     z=np.clip(x-.088,0,None); y+=(x>.088)*(band(w(),1900,7000,2)*np.exp(-z*520)*.40+np.sin(T*1820*f*z)*np.exp(-z*300)*.17+np.sin(T*780*f*z)*np.exp(-z*180)*.14); put('sfx',y,t,g,.06)
 def air(t,d=.5,g=.05,way=1): n=int(d*SR); u=np.arange(n)/n; y=sweep(Q.standard_normal(n),700+4200*np.sin(np.pi*u)**2)*np.sin(np.pi*u)**2; p=u if way>0 else 1-u; put('sfx',np.stack([y*np.cos(p*np.pi/2),y*np.sin(p*np.pi/2)],1),t-d*.5,g)
 for n,o in TM['type'].items():
-    for c,t in zip(o['s'],o['t']): key(t,{'open':1.0,'reply':1.35}.get(n,1.15)*(1.08 if c==' ' else 1),.75 if c==' ' else (1,1,1.125,1,.89)[(ord(c)*7)%5],.35 if c==' ' else 0)
-for t in TM['enter']: key(t,1.7,.70,1.)
-for t in TM['click']: mouse(t,2.1 if 60<t else 1.6)
-for t in TM['right']: mouse(t,2.4,.86)
-for t in TM['tab']: key(t,2.0,.75,.4)
-for i in range(1,7): air(21+i,.42,.10,(-1)**i)
-for t,d,g in((11.1,.6,.06),(33.6,.8,.13),(48.6,.7,.06),(53.4,1.2,.04),(56,1.2,.04),(66.15,.6,.09),(71.55,.4,.08),(72.5,.3,.06),(73.5,.3,.06),(82,.7,.08)): air(t,d,g)
-for a in(37.4,39.6,42.35): [put('sfx',shape(np.sin(T*2100*tt(.03))*np.exp(-tt(.03)*260),hi(400,2)),a+.05+j*.034,.10*(1-j/16),-.4+.05*j) for j in range(14)]
+    for c,t in zip(o['s'],o['t']): key(t,{'reply':1.6,'q0':1.4,'q2':1.1}.get(n,2.2)*(1.08 if c==' ' else 1),.75 if c==' ' else (1,1,1.125,1,.89)[(ord(c)*7)%5],.35 if c==' ' else 0)
+for t in TM['enter']: key(t,1.15,.70,1.)
+for t in TM['click']: mouse(t,2.0 if 17<t<27.5 or 40<t<44 else 3.7)
+for t in TM['right']: mouse(t,4.8,.86)
+for t in TM['tab']: key(t,3.0,.75,.4)
+for t,d,g in((2.3,.8,.10),(4.,.5,.08),(6.2,.6,.07),(11.6,.6,.08),(13.75,.4,.05),(14.5,.25,.05),(14.75,.25,.05),(17.,.5,.07),(21.5,.8,.13),(27.1,.6,.07),(29.95,.7,.07),(32.,.5,.08),(34.,.5,.08),(36.,.6,.10),(37.,.4,.07),(38.4,.8,.08),(41.2,1.,.04),(44.,.6,.09),(46.,.5,.08),(47.4,.6,.09),(52.55,.4,.08),(53.5,.3,.06),(54.5,.3,.06),(56.,.7,.09),(61.,.5,.08),(63.,.7,.08)): air(t,d,g)
+for a in(23.4,25.75): [put('sfx',shape(np.sin(T*2100*tt(.03))*np.exp(-tt(.03)*260),hi(400,2)),a+.05+j*.034,.10*(1-j/16),-.4+.05*j) for j in range(14)]
 print('played %.0f s'%(time.time()-T0))
 # ---------- The mixing desk
 tm=np.arange(N)/SR; film=tm*SP
 auto=lambda P:np.interp(film,[a for a,_ in P],[b for _,b in P])
-PLAN=[('open',0,4),('title',4,8),('built',8,11),('bar',11,13),('pill',13,19),('home',19,21),('tools',21,28),('message',28,29.25),('reply',29.25,34),('sent',34,35),('ask',35,36),('find',36,43),('every',43,45),('song',45,52),('glass',52,59),('now',59,60),('files',60,67.4),('deck',68,75),('all',75,82),('end',82,91)]
+PLAN=[('grey',0,2),('alive',2,6),('pill',6,7),('states',7,11),('home',11,13),('groups',13,17),('reply',17,22),('ask',22,27),('song',27,32),('menus',32,36),('tasks',36,40),('glass',40,44),('files',44,49),('deck',49,56),('all',56,61),('update',61,63),('end',63,70)]
 st['pad']=shape(shape(st['pad'],lo(3200,2)),hi(130,2)); st['saw']=shape(shape(st['saw'],lo(6000,2)),hi(170,2))
 st['bass']=shape(st['bass'],hi(85,2)); st['pno']=shape(st['pno'],lambda f:hi(75,2)(f)*bell(320,-2.5)(f)*bell(4200,3,1)(f)); st['gtr']=shape(st['gtr'],hi(140,2)); st['arp']=shape(st['arp'],hi(260,2))
 g=np.ones(N); n=int(.36*SR); e=np.arange(n)/SR; dip=np.clip(1-e/.26,0,1)**1.6*np.clip(e/.004,0,1)
 for t,a in hits: i=int(t/SP*SR); m=min(n,N-i); g[i:i+m]=np.minimum(g[i:i+m],1-.72*a*dip[:m])
 hole=np.ones(N)   # silence: the music stops, and with it nearly all of the room
-for a,b in ((13.42,13.70),(13.86,14),(35.5,36),(44,44.5),(53.55,54),(63.9,64)): hole*=1-np.clip((film-a)/.05,0,1)*(film<b)
+for a,b in ((1.93,2),(43.93,44),(62.88,63)): hole*=1-np.clip((film-a)/.05,0,1)*(film<b)
 D={'pad':(1.05,.0,.30,0),'saw':(2.7,.0,.16,.06),'arp':(1.7,0,.30,.50),'gtr':(1.4,.20,.22,.25),'pno':(.44,.12,.34,.14),'lead':(1.2,0,.28,.26),'sub':(.32,0,0,0),'bass':(.80,0,0,0),'kick':(.62,.03,0,0),'drum':(1.55,.22,.06,0),'hat':(1.35,.08,0,0),'fx':(.8,0,.35,.15)}
 DU={'pad':1,'saw':1,'arp':.7,'gtr':.35,'bass':.8,'sub':.9,'lead':.25,'pno':.2}
 dry=np.zeros((N,2)); room=np.zeros((N,2)); hall=np.zeros((N,2)); echo=np.zeros((N,2)); level={}
@@ -266,16 +249,15 @@ X=dry+ec*.8+verb(room,.55,.9,.004)*.75+verb(hall,3.0,.7,.024)*.62*(1-.45*(1-g))[
 # Every scene as loud as it should feel: quiet at first, a rest in the middle, the lift near the end
 KW=lambda f:hi(60,1)(f)*(1+.58/(1+(1500/f)**4))
 def lufs(x): y=shape(x,KW); h=int(.4*SR); p=np.array([(y[i:i+h]**2).mean(0).sum() for i in range(0,max(1,len(y)-h),h//4)])+1e-12; l=-.691+10*np.log10(p); a=p[l>-70]; r=-.691+10*np.log10(a.mean())-10; return -.691+10*np.log10(p[l>max(r,-70)].mean())
-FEEL=dict(open=-25,title=-13.5,built=-17,bar=-14.5,pill=-13,home=-15,tools=-12.3,message=-13.5,reply=-19,sent=-13,ask=-13.5,find=-15.5,every=-12.3,song=-13.8,glass=-20.5,now=-13,files=-13.8,deck=-11.6,all=-11,end=-17); G=[]
+FEEL=dict(grey=-23,alive=-12.4,pill=-13.5,states=-13,home=-14.5,groups=-13,reply=-18,ask=-14.8,song=-13.8,menus=-13,tasks=-11.6,glass=-19,files=-13.2,deck=-11.4,all=-11,update=-12.6,end=-16.5); G=[]
 # While the lens turns milky, the music sounds as if it came through it, and then it clears
-haze=np.exp(auto([(53.1,np.log(16000)),(53.9,np.log(1300)),(55.6,np.log(1300)),(56.5,np.log(16000))])); a,b=int(52*SR),int(59*SR); X[a:b]=np.where((haze[a:b]<15000)[:,None],sweep(X[a:b],haze[a:b]),X[a:b])
 for n,s_,e in PLAN: v=np.clip(FEEL[n]-lufs(X[int(s_*SR):int(e*SR)]),-14,14); G+=[(s_+.004 if s_ else 0,v),(e-.03,v)]; print(n,'%+.1f'%v,end=' ')
 X*=10**(auto(G)/20)[:,None]
 # The deep tones stay in the middle; the whole is held together, evened out and kept below the edge
 low=shape(X,lo(130,2)); X=X-low+low.mean(1,keepdims=True)
 def bands(x): 
     F=np.abs(np.fft.rfft(x.mean(1)))**2; f=np.fft.rfftfreq(len(x),1/SR); c=np.geomspace(40,14000,18); return c,np.array([10*np.log10(F[(f>=a/1.19)&(f<a*1.19)].sum()/len(x)+1e-12) for a in c])
-c,b=bands(X[int(6*SR):int(82*SR)]); want=np.interp(np.log2(c),np.log2([40,60,110,250,1000,4000,14000]),[-3,-1.2,-2.4,-6,-7,-8,-12]); diff=want-b; diff-=np.median(diff); fix=np.clip(diff*.75,-6,6); fix=np.convolve(np.pad(fix,1,mode='edge'),[.25,.5,.25],'valid')
+c,b=bands(X[int(2*SR):int(63*SR)]); want=np.interp(np.log2(c),np.log2([40,60,110,250,1000,4000,14000]),[-3,-1.2,-2.4,-6,-7,-8,-12]); diff=want-b; diff-=np.median(diff); fix=np.clip(diff*.75,-6,6); fix=np.convolve(np.pad(fix,1,mode='edge'),[.25,.5,.25],'valid')
 X=shape(X,lambda f:10**(np.interp(np.log2(f),np.log2(c),fix)/20)*hi(28,3)(f)*lo(18500,4)(f)); print('evened out, dB:',' '.join(f'{int(a)}:{q:+.1f}' for a,q in zip(c,fix)))
 def smooth(p,a,r):   # rises within a, falls within r (in steps of 1 ms)
     y=np.zeros_like(p); v=p[0]
@@ -290,7 +272,7 @@ q=shape(st['sfx'],lambda f:hi(75,2)(f)*lo(12000,2)(f)); size=10**(auto([p for n,
 SFX=(q+near)*size[:,None]*.40; w_=np.sqrt(smooth((ms(SFX)**2).mean(1),.6,.018)); duck=1-.42*np.clip(w_/.035,0,1); MUS=X.copy(); X=X*np.interp(np.arange(N),np.arange(nb)*B,duck)[:,None]; level['sfx']=SFX; X+=SFX
 X=np.where(np.abs(X)>.6,np.sign(X)*(.6+.4*np.tanh((np.abs(X)-.6)/.4)),X)
 p=np.minimum(1,.84/np.maximum(ms(X).max(1),1e-6)); p=np.min([np.roll(p,k) for k in range(-4,5)],0); p=1-smooth(1-p,.7,.012); p=np.minimum(p,np.minimum(1,.84/np.maximum(ms(X).max(1),1e-6))); X*=np.interp(np.arange(N),np.arange(nb)*B,p)[:,None]
-X*=(np.clip(tm/.15,0,1)*np.clip((91.9-tm)/2.8,0,1)**1.3)[:,None]; X=np.clip(X,-.89,.89)
+X*=(np.clip(tm/.15,0,1)*np.clip((70.4-tm)/2.6,0,1)**1.3)[:,None]; X=np.clip(X,-.89,.89)
 # ---------- Measured, since it cannot be heard here
 print('loudness %.1f LUFS, peak %.2f dB, held back at most %.1f dB'%(lufs(X),20*np.log10(np.abs(X).max()),-20*np.log10(p.min())))
 cutout=lambda a,b,Y=X:Y[int(a/SP*SR):int(b/SP*SR)]
@@ -309,4 +291,4 @@ V=np.apply_along_axis(lambda a:np.convolve(np.pad(a,2,mode='edge'),[.1,.2,.4,.2,
 json.dump([[round(float(x),3) for x in a] for a in V],open('beat.json','w')); print('done in %.0f s'%(time.time()-T0))
 # How far every key and click stands out of the music, in the range where a click is heard
 hf=lambda x:shape(x.mean(1),lambda f:hi(900,2)(f)*lo(6000,2)(f)); a_,b_=hf(SFX),hf(MUS); rel=lambda t:20*np.log10((np.sqrt((a_[int(t*SR):int((t+.03)*SR)]**2).mean())+1e-6)/(np.sqrt((b_[int((t-.02)*SR):int((t+.05)*SR)]**2).mean())+1e-6))
-for n,o in [(k,v['t']) for k,v in TM['type'].items()]+[(k,TM[k]) for k in('enter','click','right','tab')]: r=[rel(t) for t in o]; print(f'{n:6s} above the music: middle {np.median(r):.0f} dB, least {min(r):.0f} dB at {o[int(np.argmin(r))]}')
+for n,o in [(k,v['t']) for k,v in TM['type'].items()]+[(k,TM[k]) for k in('click','right','enter','tab')]: r=[rel(t) for t in o]; print(f'{n:6s} above the music: middle {np.median(r):.0f} dB, least {min(r):.0f} dB at {o[int(np.argmin(r))]}')
