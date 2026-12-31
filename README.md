@@ -38,9 +38,10 @@ Changes began on 29 December 2026.
 
 ### The pill and the bar
 
-- **Tools inside the pill.** Notes, calculator, alarms and stopwatch, calendar, music with lyrics, downloads, mail, workspaces, news, a terminal and a task manager open in place, not in windows of their own.
+- **Tools inside the pill.** Notes, calculator, alarms and stopwatch, calendar, music with lyrics, downloads, mail, workspaces, news, a terminal and a task manager that can take the place of the one of Windows open in place, not in windows of their own.
 - **Ask it anything.** The search field on the bar answers sums, units, money, the time and the weather anywhere, then finds apps, settings and files on the whole PC. Only what is left goes to Wikipedia, and that can be switched off.
 - **Music with synced lyrics**, lit up word by word. The words come from [LRCLIB](https://lrclib.net) (off by default). Where a source only knows the time of a line, the time of each word is estimated.
+- **App groups.** Hold an icon of the bar over another one, and both share one place.
 - **AI limits** with the 5-hour and the weekly window side by side, and **Ask**, a chat through an installed Claude Code or Codex.
 - **Screenshots** to draw on, to black out, and to copy text from; **Stay awake**; volume and brightness; Bluetooth devices that connect with a click.
 
@@ -63,7 +64,7 @@ Everything here is a switch under *Settings → Appearance*. All but the questio
 - **File Explorer** made of glass, with round tabs, address bar and buttons.
 - **Windows Settings, Notepad, Paint, Photos, Snipping Tool, Terminal** and older boxes of Windows: black, round and in the same letters.
 - **Round window buttons and black title bars** in the programs that allow it.
-- **Right-click menus** on the desktop, on files and on folders. Hold <kbd>Ctrl</kbd> for the one of Windows.
+- **Right-click menus** on the desktop, on files and on folders (hold <kbd>Ctrl</kbd> for the one of Windows), and those of the icons of background apps.
 - **Question, copy and delete boxes** as panels. The real box stays open behind them and is answered with its own buttons.
 
 ### Windows

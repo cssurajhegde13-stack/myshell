@@ -1,22 +1,29 @@
-<!-- 0.8.2 -->
+<!-- 0.8.3 -->
 **MyShell is a desktop shell for Windows 11: one floating bar of glass, one pill that grows into whatever you need, and one look for the windows around it.**
 It is built on top of [Smooth](https://github.com/fursonek/smooth) by [fursonek](https://github.com/fursonek) and [contributors](https://github.com/fursonek/smooth/graphs/contributors), with new features.
 
 ## In short
 
-Closing a window looks right now: the round buttons stay round until the window is gone.
+Apps can share one place on the bar, the menus of background icons look like MyShell, and the task manager shows much more.
+
+## New
+
+- **App groups.** Hold an icon of the bar over another one for a moment, and both share one place. Click it to see them, right-click it to open all, rename or ungroup.
+- **Menus of background icons** open in the style of MyShell, when *Settings → Appearance → Right-click menu* is on. Where a menu cannot be read, the original one is shown. Apps that run as administrator keep their own.
+- **Hide icons of background apps** that you never need, and show them again from the same list.
+- **Right-click a Wi-Fi network or a Bluetooth device** to connect or disconnect it, to forget a network (it asks first), or to open its settings.
+- **Task manager:** it opens instead of the one of Windows from Start and from the search too. It shows each process of a program, has efficiency mode, a list of the services of Windows, and *Run new task*. A switch in the settings brings back the one of Windows.
+- **The search of MyShell opens instead of the search box of Windows**, however that was called for. *Settings → Shortcuts → Windows’ search box* switches this off.
 
 ## Improved
 
-- A window that you close with its round button fades away with the round buttons on it. The square ones of Windows are not seen any more. Programs that answer very slowly keep their own buttons, and those that run as administrator may still show theirs while they close.
-- The window behind keeps its round buttons when it gets more room.
-- Programs that answer slowly no longer hold up the round buttons of all other windows.
+- Wi-Fi says "Connecting…" as soon as you click a network, and both lists notice sooner when it has worked.
+- Lists scroll in one movement when you keep turning the wheel.
+- An app that takes long to open does not start a second time when you click again.
 
 ## Fixed
 
-- The round close button turns red again after a window was made full screen with its round button.
-- It also turns red at the very edge of a full screen, in File Explorer too.
-- No square light below the round buttons to minimise and to close.
+- The keyboard no longer stays with an invisible window of a program that runs as administrator.
 
 ## Install
 
