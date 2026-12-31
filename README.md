@@ -1,4 +1,4 @@
-<p align="center"><a href="https://cssurajhegde13-stack.github.io/myshell/#film"><img src="docs/media/poster.jpg" width="100%" alt="Make Windows feel alive: the music player, quick settings and the floating bar of MyShell"></a></p>
+<p align="center"><a href="https://cssurajhegde13-stack.github.io/myshell/#film"><img src="docs/media/poster.jpg" width="100%" alt="Bye-bye, boring taskbar: the floating glass bar of MyShell, with the clock, a song and apps"></a></p>
 <h1 align="center">MyShell</h1>
 <p align="center">A desktop shell for Windows 11, made of glass.<br>One floating bar, one pill that grows into whatever you need, and one look for the windows around it.</p>
 <p align="center"><b>Built on top of <a href="https://github.com/fursonek/smooth">Smooth</a> by fursonek and contributors, with new features.</b></p>
