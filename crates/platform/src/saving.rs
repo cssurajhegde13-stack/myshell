@@ -55,6 +55,9 @@ mod tests {
         let _ = c.wait();
         assert_eq!(before, Some(false));
         assert!(there && back);
-        assert_eq!(on(4), None, "the core of Windows is not looked into");
+        // An administrator may ask about it.
+        if !crate::wins::elevated(std::process::id()) {
+            assert_eq!(on(4), None, "the core of Windows is not looked into");
+        }
     }
 }
