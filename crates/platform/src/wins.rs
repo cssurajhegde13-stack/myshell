@@ -48,7 +48,7 @@ pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
 }
 
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
@@ -646,32 +646,6 @@ pub fn listed_game(exe: &str) -> bool {
     })
 }
 
-/// What Explorer puts its own surfaces in: the bubbles for volume and brightness, but also Alt+Tab and Task View.
-const ISLAND: &str = "XamlExplorerHostIslandWindow";
-/// Small enough for a bubble. The others cover the screen, or most of it.
-fn bubble_size(r: RECT, screen: RECT) -> bool {
-    let size = |r: RECT| (r.right - r.left, r.bottom - r.top);
-    let ((w, h), (sw, sh)) = (size(r), size(screen));
-    w > 0 && h > 0 && w * 3 < sw && h * 6 < sh
-}
-fn is_bubble(h: HWND) -> bool {
-    unsafe {
-        let mut r = RECT::default();
-        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() && bubble_size(r, m.rcMonitor)
-    }
-}
-/// Hide it, if it is still what it was. Explorer shows it again by itself the next time, whether we are there or not.
-pub fn hide_bubble(h: isize) {
-    let h = hwnd(h);
-    unsafe {
-        if IsWindowVisible(h).as_bool() && class(h) == ISLAND && is_bubble(h) {
-            // Not waiting: if Explorer hangs, the bar must not hang with it.
-            let _ = ShowWindowAsync(h, SW_HIDE);
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops or was minimised.
@@ -687,6 +661,8 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// What `bubbles::ask` found out about one.
+    About(isize, crate::bubbles::About),
     /// The search box of Windows opened, and ours is to open instead. Which window had the keyboard before.
     Search(isize),
 }
@@ -727,8 +703,13 @@ pub fn watch(post: Post<Change>) {
             crate::menus::seen(h, ev == EVENT_OBJECT_CREATE);
         }
         let what = match ev {
-            EVENT_OBJECT_CREATE if class(h) == crate::works::CLASS => return crate::works::made(h),
-            EVENT_OBJECT_CREATE => return crate::asks::made(h),
+            EVENT_OBJECT_CREATE => {
+                return match class(h).as_str() {
+                    crate::works::CLASS => crate::works::made(h),
+                    crate::bubbles::CLASS => crate::bubbles::made(h),
+                    _ => crate::asks::made(h),
+                }
+            }
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 crate::asks::seen(h);
@@ -764,7 +745,10 @@ pub fn watch(post: Post<Change>) {
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
-                    ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                    crate::bubbles::CLASS if crate::bubbles::small(h) => {
+                        crate::bubbles::seen(h);
+                        return tell(Change::Bubble(id(h)));
+                    }
                     crate::popups::CLASS => {
                         crate::finder::changed();
                         return crate::popups::changed(false, h);
@@ -901,14 +885,6 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
-    }
-    #[test]
-    fn a_bubble_is_small() {
-        let screen = RECT { left: 1920, top: 0, right: 3840, bottom: 1080 };
-        assert!(bubble_size(RECT { left: 2734, top: 960, right: 3026, bottom: 1037 }, screen));
-        assert!(!bubble_size(screen, screen), "Task View");
-        assert!(!bubble_size(RECT { left: 2200, top: 300, right: 3500, bottom: 700 }, screen), "Alt+Tab");
-        assert!(!bubble_size(RECT::default(), screen));
     }
     #[test]
     fn click_through_and_overlay_styles() {

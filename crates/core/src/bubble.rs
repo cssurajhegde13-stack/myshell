@@ -26,6 +26,12 @@ impl Bubble {
         self.window = Some(now);
         self.take(now)
     }
+    /// It is on the screen while what it is about changes. Windows shows it once and leaves it there for as long as the
+    /// key is pressed again and again, so it may have come long before: at a hundred per cent, for example, where the key
+    /// for more has nothing left to change.
+    pub fn still_there(&mut self, now: Instant) {
+        (self.window, self.taken) = (Some(now), Some(now));
+    }
     fn take(&mut self, now: Instant) -> bool {
         let within = |t: Option<Instant>, d| t.is_some_and(|t| now.saturating_duration_since(t) <= d);
         let ours = within(self.change, TOGETHER) && within(self.window, TOGETHER) || within(self.taken, GOES_ON);
@@ -58,6 +64,17 @@ mod tests {
         let mut b = Bubble::default();
         assert!(!b.changed(t) && !b.changed(at(t, 100)));
         assert!(!b.window(at(t, 2000)) && !b.window(at(t, 2100)));
+    }
+    /// Brighter at a hundred per cent, and then darker.
+    #[test]
+    fn it_came_when_there_was_nothing_to_change() {
+        let t = Instant::now();
+        let mut b = Bubble::default();
+        assert!(!b.window(t));
+        assert!(!b.changed(at(t, 1500)), "too long ago to be sure");
+        b.still_there(at(t, 1500));
+        // From now on it is ours, whichever comes first.
+        assert!(b.window(at(t, 1700)) && b.changed(at(t, 1720)));
     }
     #[test]
     fn a_gesture_that_goes_on() {

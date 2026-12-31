@@ -25,6 +25,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
+use smooth_platform::bubbles::{self, About};
 use smooth_platform::stats::Sort;
 use smooth_platform::{audio, keys, media, net, notify, popups, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
@@ -1012,8 +1013,13 @@ impl App {
                 if turned {
                     let _ = self.to.light.send(power::Cmd::Refresh);
                     if self.light_ours() {
-                        if self.light_bubble.changed(Instant::now()) {
-                            wins::hide_bubble(self.bubble.0);
+                        let now = Instant::now();
+                        // It may have come long before, while there was nothing to change.
+                        if bubbles::there(self.bubble.0) {
+                            self.light_bubble.still_there(now);
+                        }
+                        if self.light_bubble.changed(now) {
+                            bubbles::hide(self.bubble.0);
                         }
                         self.light_shown();
                     }
@@ -1268,13 +1274,29 @@ impl App {
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
-                let light = self.light_bubble.window(Instant::now());
-                if self.bubble.1.window(Instant::now()) {
+                let (light, volume) = (self.light_bubble.window(Instant::now()), self.bubble.1.window(Instant::now()));
+                if volume && self.volume_ours() {
                     self.instead_of_bubble();
                 } else if light && self.light_ours() {
-                    wins::hide_bubble(h);
+                    // The key goes on, though it may be as bright or as dark as it gets.
+                    bubbles::hide(h);
+                    self.light_shown();
+                } else if self.light_ours() || self.volume_ours() {
+                    bubbles::ask(h, self.link.post(Msg::Windows));
                 }
             }
+            Msg::Windows(wins::Change::About(h, what)) => match what {
+                About::Light if self.light_ours() => {
+                    self.light_bubble.still_there(Instant::now());
+                    bubbles::hide(h);
+                    self.light_shown();
+                }
+                About::Volume if self.volume_ours() => {
+                    self.bubble.1.still_there(Instant::now());
+                    self.instead_of_bubble();
+                }
+                _ => bubbles::through(h),
+            },
             Msg::Windows(wins::Change::Search(before)) => self.find_here(before),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
@@ -1669,11 +1691,14 @@ impl App {
     fn light_ours(&self) -> bool {
         !self.run.trial && !self.game && self.st.cfg.general.light_keys
     }
+    /// Whoever leaves the volume keys to Windows wants its bubble.
+    fn volume_ours(&self) -> bool {
+        keys::VOLUME.load(Relaxed) && !self.game
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
-        // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
-        if keys::VOLUME.load(Relaxed) && !self.game {
-            wins::hide_bubble(self.bubble.0);
+        if self.volume_ours() {
+            bubbles::hide(self.bubble.0);
             self.volume_shown();
         }
     }
@@ -1687,6 +1712,7 @@ impl App {
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
+        bubbles::keep(on && !self.run.hands_off && (g.media_keys || g.light_keys));
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
@@ -2659,7 +2685,7 @@ impl App {
                 g.replace_taskbar,
                 (g.win_key, g.search_box),
                 g.alt_tab,
-                g.media_keys,
+                (g.media_keys, g.light_keys),
                 g.clips_key && c.feeds.clipboard,
                 c.home.notifications,
                 c.bar.reserve_space,

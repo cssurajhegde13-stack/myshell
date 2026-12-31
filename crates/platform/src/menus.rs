@@ -81,7 +81,7 @@ fn until(ms: u64, mut f: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(2));
     }
 }
-fn windows_of(name: PCWSTR) -> Vec<HWND> {
+pub(crate) fn windows_of(name: PCWSTR) -> Vec<HWND> {
     let (mut all, mut last) = (vec![], None);
     while let Ok(h) = unsafe { FindWindowExW(None, last, name, None) } {
         if h.is_invalid() || all.len() > 500 {

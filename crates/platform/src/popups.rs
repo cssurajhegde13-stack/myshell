@@ -104,7 +104,7 @@ pub(crate) fn changed(gone: bool, h: HWND) {
         look();
     }
 }
-/// Put it back as it was, and the sounds and question boxes as well. Safe to call at any time, from any process.
+/// Put it back as it was, and the bubbles, sounds and question boxes as well. Safe to call at any time, from any process.
 pub fn restore() {
     WANTED.store(false, SeqCst);
     let (tx, rx) = channel();
@@ -112,6 +112,7 @@ pub fn restore() {
         if let Some(h) = window() {
             veil(h, false);
         }
+        crate::bubbles::restore();
         crate::finder::restore();
         crate::hush::restore();
         crate::asks::restore();
